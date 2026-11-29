@@ -17,12 +17,9 @@ import {
   Play,
   Lightbulb,
   Bot,
-  Languages,
-  Mic
+  Languages
 } from 'lucide-react';
-import { PronunciationTrainerModal } from './PronunciationTrainerModal';
 import { getEnglishGrammarExplanation } from '../utils/grammarExplanationService';
-import { normalizeSpanishForComparison, calculateWordSimilarity } from '../services/spanishVoiceRecognitionService';
 
 interface BossMissionModalProps {
   bossMission: BossMission;
@@ -66,9 +63,6 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   // Post-answer Full Question Translation state (0 coins)
   const [showFullTranslation, setShowFullTranslation] = useState<boolean>(false);
 
-  // Pronunciation & Voice Recognition modal state
-  const [showPronunciationTrainer, setShowPronunciationTrainer] = useState<boolean>(false);
-
   const currentQuestion: Question = bossMission.questions[currentIndex];
   const currentVocabHints = useMemo(() => currentQuestion ? getQuestionVocabHints(currentQuestion) : [], [currentQuestion]);
 
@@ -92,7 +86,6 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
     setVocabHintError(null);
     setIsPurchasingHint(false);
     setShowFullTranslation(false);
-    setShowPronunciationTrainer(false);
 
     if (currentQuestion?.id) {
       const already = (progress.purchasedVocabHints || []).includes(currentQuestion.id);
@@ -173,86 +166,6 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   const handleToggleFullTranslation = () => {
     if (!hasSubmitted) return;
     setShowFullTranslation(prev => !prev);
-  };
-
-  // Apply Spoken Answer from Voice Recognition
-  const handleApplySpokenAnswer = (spokenAnswer: string) => {
-    if (hasSubmitted || !currentQuestion) {
-      setShowPronunciationTrainer(false);
-      return;
-    }
-
-    const normSpoken = normalizeSpanishForComparison(spokenAnswer);
-
-    // Letter and ordinal alias mapping
-    const letterMap: Record<number, string[]> = {
-      0: ['a', 'la a', 'opcion a', 'letra a', 'primera', 'uno', 'primero'],
-      1: ['b', 'la b', 'opcion b', 'letra b', 'segunda', 'dos', 'segundo'],
-      2: ['c', 'la c', 'opcion c', 'letra c', 'tercera', 'tres', 'tercero'],
-      3: ['d', 'la d', 'opcion d', 'letra d', 'cuarta', 'cuatro', 'cuarto']
-    };
-
-    // Match MCQ
-    if (currentQuestion.type === 'multiple-choice' && currentQuestion.options) {
-      // 1. Check letter/ordinal alias
-      for (const [idxStr, aliases] of Object.entries(letterMap)) {
-        const idx = Number(idxStr);
-        if (aliases.includes(normSpoken) && currentQuestion.options[idx]) {
-          setSelectedOption(currentQuestion.options[idx]);
-          setShowPronunciationTrainer(false);
-          return;
-        }
-      }
-
-      // 2. Check text similarity or containment
-      const matched = currentQuestion.options.find(opt => {
-        const normOpt = normalizeSpanishForComparison(opt);
-        return normOpt === normSpoken ||
-               calculateWordSimilarity(opt, spokenAnswer) >= 0.68 ||
-               (normSpoken.length >= 3 && normOpt.includes(normSpoken)) ||
-               (normOpt.length >= 3 && normSpoken.includes(normOpt));
-      });
-      if (matched) {
-        setSelectedOption(matched);
-        setShowPronunciationTrainer(false);
-        return;
-      }
-    }
-
-    // Match Dialogue
-    if (currentQuestion.type === 'dialogue' && currentQuestion.dialogue?.choices) {
-      // 1. Check letter/ordinal alias
-      for (const [idxStr, aliases] of Object.entries(letterMap)) {
-        const idx = Number(idxStr);
-        if (aliases.includes(normSpoken) && currentQuestion.dialogue.choices[idx]) {
-          setSelectedOption(currentQuestion.dialogue.choices[idx].text);
-          setShowPronunciationTrainer(false);
-          return;
-        }
-      }
-
-      const matched = currentQuestion.dialogue.choices.find(c => {
-        const normChoice = normalizeSpanishForComparison(c.text);
-        return normChoice === normSpoken ||
-               calculateWordSimilarity(c.text, spokenAnswer) >= 0.68 ||
-               (normSpoken.length >= 3 && normChoice.includes(normSpoken)) ||
-               (normChoice.length >= 3 && normSpoken.includes(normChoice));
-      });
-      if (matched) {
-        setSelectedOption(matched.text);
-        setShowPronunciationTrainer(false);
-        return;
-      }
-    }
-
-    // Match Fill in the blank
-    if (currentQuestion.type === 'fill-blank') {
-      setFillBlankInput(spokenAnswer.trim());
-      setShowPronunciationTrainer(false);
-      return;
-    }
-
-    setShowPronunciationTrainer(false);
   };
 
   const handleCheck = () => {
@@ -506,18 +419,6 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                       >
                         <Lightbulb className="w-3.5 h-3.5 text-slate-950 fill-amber-300" />
                         <span>Pista de vocabulario (500 🪙)</span>
-                      </button>
-
-                      {/* Voice Pronunciation Button */}
-                      <button
-                        type="button"
-                        data-testid="boss-pronunciation-btn"
-                        onClick={() => setShowPronunciationTrainer(true)}
-                        className="inline-flex items-center space-x-1 px-3 py-1 rounded-full text-xs font-black border transition-all shadow-sm bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white border-purple-300 hover:scale-105 active:scale-95 cursor-pointer shadow-purple-500/20"
-                        title="Practicar pronunciación o responder con la voz"
-                      >
-                        <Mic className="w-3.5 h-3.5 text-white animate-pulse" />
-                        <span>🎤 Voz</span>
                       </button>
 
                       {/* Tutor IA Button in Boss Modal */}
@@ -976,33 +877,6 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
         </div>
       )}
 
-      {/* ========================================================
-          PRONUNCIATION TRAINER MODAL FOR BOSS CHALLENGE
-          ======================================================== */}
-      {showPronunciationTrainer && currentQuestion && (
-        <PronunciationTrainerModal
-          targetText={
-            hasSubmitted
-              ? (Array.isArray(currentQuestion.correctAnswer)
-                  ? currentQuestion.correctAnswer.join(' ')
-                  : (currentQuestion.correctAnswer || currentQuestion.prompt))
-              : (selectedOption || currentQuestion.options?.[0] || currentQuestion.prompt)
-          }
-          englishMeaning={
-            hasSubmitted
-              ? (questionEnglishText || currentQuestion.explanation)
-              : (questionEnglishText ? questionEnglishText : undefined)
-          }
-          title={
-            hasSubmitted
-              ? 'Práctica de Pronunciación (Desafío del Jefe)'
-              : 'Desafío Oral en Español'
-          }
-          options={!hasSubmitted ? currentQuestion.options : undefined}
-          onClose={() => setShowPronunciationTrainer(false)}
-          onApplySpokenAnswer={handleApplySpokenAnswer}
-        />
-      )}
     </div>
   );
 };

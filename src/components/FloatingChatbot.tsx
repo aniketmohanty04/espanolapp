@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useGame, ActiveQuizState } from '../context/GameContext';
-import { askCaminoGemini, CaminoResponse, CaminoContext, transcribeSpanishAudioWithGemini } from '../services/geminiService';
+import { askCaminoGemini, CaminoResponse, CaminoContext } from '../services/geminiService';
 import { speakSpanish } from '../services/spanishSpeechService';
 import { getSpanishCardHeading } from '../services/caminoKnowledgeService';
 import { getCityById } from '../data/citiesData';
@@ -18,19 +18,8 @@ import {
   RotateCcw, 
   BookOpen, 
   HelpCircle, 
-  GripHorizontal,
-  Mic,
-  MicOff,
-  Loader2
+  GripHorizontal
 } from 'lucide-react';
-import { 
-  startSpanishListening, 
-  stopSpanishListening,
-  startAudioRecordingSession,
-  AudioRecordingSession,
-  isSpeechRecognitionSupported
-} from '../services/spanishVoiceRecognitionService';
-import { PronunciationTrainerModal } from './PronunciationTrainerModal';
 
 export interface ChatMessage {
   id: string;
@@ -236,15 +225,6 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [lastFailedQuery, setLastFailedQuery] = useState<string | null>(null);
 
-  // Voice recognition & Pronunciation practice modal
-  const [isListeningToVoice, setIsListeningToVoice] = useState<boolean>(false);
-  const [isDictationProcessing, setIsDictationProcessing] = useState<boolean>(false);
-  const chatSessionRef = useRef<AudioRecordingSession | null>(null);
-  const [pronunciationModalTarget, setPronunciationModalTarget] = useState<{
-    text: string;
-    meaning?: string;
-  } | null>(null);
-
   // Dragging state for Picture-in-Picture window
   const [position, setPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -362,94 +342,6 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
   }, [isDragging]);
 
   // Stop voice recognition on unmount or when chat closes
-  useEffect(() => {
-    return () => {
-      stopSpanishListening();
-      if (chatSessionRef.current) {
-        chatSessionRef.current.abort();
-        chatSessionRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isOpen || isMinimized) {
-      stopSpanishListening();
-      setIsListeningToVoice(false);
-      if (chatSessionRef.current) {
-        chatSessionRef.current.abort();
-        chatSessionRef.current = null;
-      }
-    }
-  }, [isOpen, isMinimized]);
-
-  // Voice dictation toggle for chat input
-  const handleToggleVoiceDictation = async () => {
-    if (isLocked || isLoading || isDictationProcessing) return;
-
-    if (isListeningToVoice) {
-      setIsListeningToVoice(false);
-      stopSpanishListening();
-      const session = chatSessionRef.current;
-      chatSessionRef.current = null;
-
-      if (session) {
-        setIsDictationProcessing(true);
-        try {
-          const blob = await session.stop();
-          if (!inputValue.trim() && blob.size > 1000) {
-            const geminiRes = await transcribeSpanishAudioWithGemini(blob);
-            if (geminiRes?.transcript) {
-              setInputValue(geminiRes.transcript);
-            }
-          }
-        } catch (err) {
-          console.warn('Audio dictation error:', err);
-        }
-        setIsDictationProcessing(false);
-      }
-      return;
-    }
-
-    // Branch 1: Modern Native Web Speech API
-    if (isSpeechRecognitionSupported()) {
-      const started = startSpanishListening({
-        lang: 'es-ES',
-        continuous: true,
-        interimResults: true,
-        onStart: () => {
-          setIsListeningToVoice(true);
-        },
-        onResult: (transcript) => {
-          if (transcript.trim()) {
-            setInputValue(transcript);
-          }
-        },
-        onError: (err) => {
-          console.warn('SpeechRecognition dictation notice:', err);
-          setIsListeningToVoice(false);
-        },
-        onEnd: () => {
-          // Allow player to pause without prematurely killing dictation session
-        }
-      });
-      if (started) {
-        setIsListeningToVoice(true);
-        return;
-      }
-    }
-
-    // Branch 2: Fallback for non-WebSpeech browsers
-    try {
-      const session = await startAudioRecordingSession();
-      chatSessionRef.current = session;
-      setIsListeningToVoice(true);
-    } catch {
-      // Audio capture failed
-      setIsListeningToVoice(false);
-    }
-  };
-
   // Send message
   const handleSendMessage = async (customText?: string) => {
     // STRICT LOCK CHECK: Never send or process if locked!
@@ -730,16 +622,6 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                             >
                               <Volume2 className="w-3.5 h-3.5" />
                             </button>
-                            <button
-                              onClick={() => setPronunciationModalTarget({
-                                text: msg.spanishText!,
-                                meaning: msg.englishText
-                              })}
-                              title="Practicar pronunciación de esta frase"
-                              className="p-1.5 rounded-lg bg-white hover:bg-purple-100 text-purple-700 shadow-xs transition hover:scale-110 cursor-pointer"
-                            >
-                              <Mic className="w-3.5 h-3.5" />
-                            </button>
                           </div>
                         </div>
                       )}
@@ -872,40 +754,10 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                   placeholder={
                     isLocked 
                       ? '🔒 Responde la pregunta para consultar...' 
-                      : isListeningToVoice
-                      ? '🎧 Escuchando tu voz en español...'
                       : 'Pregunta sobre vocabulario o gramática...'
                   }
                   className="flex-1 bg-[#FAF7F2] border border-[#E0D5C7] rounded-xl px-3 py-2 text-xs sm:text-sm text-[#24140E] placeholder:text-[#94877D] focus:outline-hidden focus:border-[#E05615] focus:ring-1 focus:ring-[#E05615] disabled:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-400"
                 />
-                <button
-                  type="button"
-                  data-testid="chatbot-mic-btn"
-                  disabled={isLocked || isLoading || isDictationProcessing}
-                  onClick={handleToggleVoiceDictation}
-                  className={`p-2.5 rounded-xl border transition hover:scale-105 active:scale-95 cursor-pointer shrink-0 ${
-                    isListeningToVoice
-                      ? 'bg-red-500 border-red-300 text-white animate-pulse shadow-md shadow-red-500/30'
-                      : isDictationProcessing
-                      ? 'bg-amber-300 text-slate-900 border-amber-500'
-                      : 'bg-amber-100 hover:bg-amber-200 border-amber-300 text-amber-900 shadow-xs'
-                  }`}
-                  title={
-                    isLocked
-                      ? 'Bloqueado durante pregunta activa'
-                      : isListeningToVoice
-                      ? 'Detener escucha'
-                      : 'Hablar en español con el micrófono'
-                  }
-                >
-                  {isDictationProcessing ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-amber-950" />
-                  ) : isListeningToVoice ? (
-                    <MicOff className="w-4 h-4" />
-                  ) : (
-                    <Mic className="w-4 h-4" />
-                  )}
-                </button>
                 <button
                   data-testid="chatbot-send-btn"
                   disabled={isLocked || isLoading || !inputValue.trim()}
@@ -977,16 +829,6 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
           </div>
         </button>
       </div>
-
-      {/* Pronunciation Practice Modal from Camino */}
-      {pronunciationModalTarget && (
-        <PronunciationTrainerModal
-          targetText={pronunciationModalTarget.text}
-          englishMeaning={pronunciationModalTarget.meaning}
-          title="Práctica de Pronunciación con Camino"
-          onClose={() => setPronunciationModalTarget(null)}
-        />
-      )}
     </>
   );
 };
