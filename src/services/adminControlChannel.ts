@@ -57,8 +57,11 @@ export async function notifySubAdminChange(email: string, action: AdminControlAc
               payload
             })
             .finally(() => {
-              void client.removeChannel(channel);
-              done();
+              // Allow WebSocket frame to flush before tearing down sender channel
+              setTimeout(() => {
+                void client.removeChannel(channel);
+                done();
+              }, 250);
             });
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           clearTimeout(timeout);
@@ -102,6 +105,17 @@ export function subscribeSubAdminChanges(
     ? client
         .channel(CHANNEL_NAME)
         .on('broadcast', { event: EVENT_NAME }, ({ payload }) => handlePayload(payload))
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'player_progress' },
+          (change: any) => {
+            const rowEmail = String(change?.old?.email || change?.new?.email || '').trim().toLowerCase();
+            if (!rowEmail) return;
+            if (change?.eventType === 'DELETE' || (change?.new?.role && change.new.role !== 'admin')) {
+              handlePayload({ email: rowEmail, action: 'revoked', ts: Date.now() });
+            }
+          }
+        )
         .subscribe()
     : null;
 

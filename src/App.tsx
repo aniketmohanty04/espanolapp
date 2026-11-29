@@ -134,8 +134,11 @@ const GameMain: React.FC = () => {
   const isDirectAdminUrl = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
 
   if (currentScreen === 'admin' || currentScreen === 'admin-login' || currentScreen === 'admin-dashboard' || isDirectAdminUrl) {
+    const isRevokedRedirect =
+      typeof window !== 'undefined' && window.sessionStorage?.getItem('aventura_admin_revoked') === '1';
+
     // ROUTE CLOAKING: If unauthenticated user tries to probe /admin without access token, cloak with 404
-    if (!isAdminAuthenticated() && !hasAdminPortalAccess()) {
+    if (!isAdminAuthenticated() && !hasAdminPortalAccess() && !isRevokedRedirect) {
       return (
         <NotFoundScreen
           onBackToHome={() => {
