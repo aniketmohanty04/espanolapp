@@ -114,6 +114,15 @@ async function supabaseGet(path: string): Promise<any> {
   return res.json();
 }
 
+function hashSubAdminPassword(password: string): string {
+  const saltHex = crypto.randomBytes(16).toString('hex');
+  const iterations = 100000;
+  const derivedHex = crypto
+    .pbkdf2Sync(password, Buffer.from(saltHex, 'hex'), iterations, 32, 'sha256')
+    .toString('hex');
+  return `pbkdf2_sha256$${iterations}$${saltHex}$${derivedHex}`;
+}
+
 // ─── Rate limiting ────────────────────────────────────────────────────────────
 
 interface RLRecord { attempts: number; firstAt: number; }
@@ -332,6 +341,147 @@ export default async function handler(req: any, res: any) {
           curriculumByAdmin
         }
       });
+    }
+
+    // ── POST /api/admin/superadmin?action=create-admin ───────────────────────
+    if (req.method === 'POST' && action === 'create-admin') {
+      const pl = requireSuperAdmin(req, res);
+      if (!pl) return;
+
+      const ct = String(req.headers?.['content-type'] || '').toLowerCase();
+      if (!ct.startsWith('application/json')) {
+        return res.status(415).json({ error: 'Content-Type must be application/json' });
+      }
+
+      let body = req.body;
+      if (typeof body === 'string') {
+        try { body = JSON.parse(body); } catch { return res.status(400).json({ error: 'Invalid JSON' }); }
+      }
+      if (!body || typeof body !== 'object') {
+        return res.status(400).json({ error: 'Invalid request body' });
+      }
+
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      const displayNameRaw = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+
+      if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: 'Bad Request', message: 'Please enter a valid email ID for the sub-admin.' });
+      }
+      if (!password || password.length < 8 || password.length > 128) {
+        return res.status(400).json({ error: 'Bad Request', message: 'Password must be between 8 and 128 characters.' });
+      }
+
+      const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!supabaseUrl || !serviceKey) {
+        return res.status(503).json({ error: 'Service Unavailable', message: 'Supabase service key not configured.' });
+      }
+
+      const displayName = (displayNameRaw || email.split('@')[0]).slice(0, 80);
+      const passwordHash = hashSubAdminPassword(password);
+      const nowIso = new Date().toISOString();
+
+      const existingRows = await supabaseGet(
+        `player_progress?email=eq.${encodeURIComponent(email)}&select=id,email,role`
+      );
+      const exists = Array.isArray(existingRows) && existingRows.length > 0;
+
+      if (exists) {
+        const patchRes = await fetch(
+          `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(email)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: serviceKey,
+              Authorization: `Bearer ${serviceKey}`,
+              Prefer: 'return=minimal'
+            },
+            body: JSON.stringify({
+              role: 'admin',
+              password_hash: passwordHash,
+              display_name: displayName,
+              updated_at: nowIso
+            })
+          }
+        );
+        if (!patchRes.ok) {
+          return res.status(500).json({ error: 'Database Error', message: 'Failed to update sub-admin account.' });
+        }
+      } else {
+        const insertRes = await fetch(`${supabaseUrl}/rest/v1/player_progress`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+            Prefer: 'return=minimal'
+          },
+          body: JSON.stringify({
+            email,
+            display_name: displayName,
+            password_hash: passwordHash,
+            role: 'admin',
+            progress: {},
+            created_at: nowIso,
+            updated_at: nowIso
+          })
+        });
+        if (!insertRes.ok) {
+          return res.status(500).json({ error: 'Database Error', message: 'Failed to create sub-admin account.' });
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        updated: exists,
+        admin: { email, displayName }
+      });
+    }
+
+    // ── POST /api/admin/superadmin?action=remove-admin ───────────────────────
+    if (req.method === 'POST' && action === 'remove-admin') {
+      const pl = requireSuperAdmin(req, res);
+      if (!pl) return;
+
+      let body = req.body;
+      if (typeof body === 'string') {
+        try { body = JSON.parse(body); } catch { return res.status(400).json({ error: 'Invalid JSON' }); }
+      }
+      const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: 'Bad Request', message: 'Invalid email address.' });
+      }
+
+      const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!supabaseUrl || !serviceKey) {
+        return res.status(503).json({ error: 'Service Unavailable', message: 'Supabase service key not configured.' });
+      }
+
+      const patchRes = await fetch(
+        `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(email)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+            Prefer: 'return=minimal'
+          },
+          body: JSON.stringify({
+            role: 'user',
+            updated_at: new Date().toISOString()
+          })
+        }
+      );
+
+      if (!patchRes.ok) {
+        return res.status(500).json({ error: 'Database Error', message: 'Failed to revoke sub-admin privileges.' });
+      }
+
+      return res.status(200).json({ success: true });
     }
 
     return res.status(404).json({ error: 'Not Found' });

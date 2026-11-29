@@ -18,7 +18,12 @@ import {
   AlertTriangle,
   ChevronRight,
   CheckCircle2,
-  Clock
+  Clock,
+  UserPlus,
+  UserMinus,
+  Eye,
+  EyeOff,
+  X
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -112,6 +117,42 @@ async function saDashboard(): Promise<DashboardData | null> {
   }
 }
 
+async function saCreateAdmin(
+  email: string,
+  password: string,
+  displayName: string
+): Promise<{ success: boolean; updated?: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${BASE}?action=create-admin`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, displayName })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) return { success: true, updated: Boolean(data.updated) };
+    return { success: false, error: data.message || data.error || `Failed (${res.status})` };
+  } catch {
+    return { success: false, error: 'Network error creating sub-admin.' };
+  }
+}
+
+async function saRemoveAdmin(email: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${BASE}?action=remove-admin`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) return { success: true };
+    return { success: false, error: data.message || data.error || `Failed (${res.status})` };
+  } catch {
+    return { success: false, error: 'Network error revoking sub-admin.' };
+  }
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 interface SuperAdminScreenProps {
@@ -133,6 +174,17 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
   const [detailTab, setDetailTab] = useState<DetailTab>('assignments');
   const [selectedAdminEmail, setSelectedAdminEmail] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Add / Update Sub-Admin modal state
+  const [showAddAdminModal, setShowAddAdminModal] = useState(false);
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [showNewAdminPassword, setShowNewAdminPassword] = useState(false);
+  const [addAdminSaving, setAddAdminSaving] = useState(false);
+  const [addAdminError, setAddAdminError] = useState('');
+  const [adminActionMessage, setAdminActionMessage] = useState('');
+  const [revokingAdmin, setRevokingAdmin] = useState(false);
 
   useEffect(() => {
     saSession().then((ok) => setPhase(ok ? 'dashboard' : 'login'));
@@ -410,7 +462,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
         {/* ── OVERVIEW WORKSPACE ─────────────────────────────────────────────── */}
         {data && !selectedAdmin && (
           <>
-            {/* Page Title */}
+            {/* Page Title + Add Sub-Admin Action */}
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <h1 className="font-serif font-bold text-2xl text-[#24140E] tracking-tight">
@@ -420,7 +472,38 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                   Monitor instructor rosters, custom assignments, student submissions, and curriculum overrides.
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddAdminError('');
+                  setNewAdminEmail('');
+                  setNewAdminName('');
+                  setNewAdminPassword('');
+                  setShowNewAdminPassword(false);
+                  setShowAddAdminModal(true);
+                }}
+                className="px-4 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Add Sub-Admin</span>
+              </button>
             </div>
+
+            {adminActionMessage && (
+              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-xs font-medium text-emerald-900 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  {adminActionMessage}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAdminActionMessage('')}
+                  className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             {/* Unified KPI Strip */}
             <div className="bg-white rounded-xl border border-[#E0D5C7] grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-[#EFE5D8]">
@@ -639,7 +722,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                 </h2>
                 <p className="text-xs font-mono text-[#7A6B60] mt-0.5">{selectedAdmin.email}</p>
               </div>
-              <div className="flex items-center gap-6 text-xs">
+              <div className="flex flex-wrap items-center gap-6 text-xs">
                 <div>
                   <span className="text-[#7A6B60] block">Roster</span>
                   <span className="font-bold text-base text-[#24140E] tabular-nums">{selectedAdmin.rosterCount}</span>
@@ -654,6 +737,28 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                   <span className="text-[#7A6B60] block">Cities Edited</span>
                   <span className="font-bold text-base text-[#E05615] tabular-nums">{selectedAdmin.curriculumEditCount}</span>
                 </div>
+                <div className="h-8 w-px bg-[#EFE5D8]" />
+                <button
+                  type="button"
+                  disabled={revokingAdmin}
+                  onClick={async () => {
+                    if (!window.confirm(`Revoke sub-admin access for ${selectedAdmin.email}?`)) return;
+                    setRevokingAdmin(true);
+                    const res = await saRemoveAdmin(selectedAdmin.email);
+                    setRevokingAdmin(false);
+                    if (res.success) {
+                      setAdminActionMessage(`Sub-admin access revoked for ${selectedAdmin.email}.`);
+                      setSelectedAdminEmail(null);
+                      void loadDashboard(true);
+                    } else {
+                      setDataError(res.error || 'Failed to revoke sub-admin access.');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                >
+                  <UserMinus className="w-3.5 h-3.5" />
+                  <span>{revokingAdmin ? 'Revoking...' : 'Revoke Admin'}</span>
+                </button>
               </div>
             </div>
 
@@ -859,6 +964,140 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
           </div>
         )}
       </main>
+
+      {/* Add / Update Sub-Admin Modal */}
+      {showAddAdminModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowAddAdminModal(false)}
+        >
+          <div
+            className="max-w-md w-full bg-white rounded-2xl border border-[#E0D5C7] shadow-xl p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#E05615]/10 border border-[#E05615]/20 text-[#E05615] flex items-center justify-center">
+                  <UserPlus className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-serif font-bold text-base text-[#24140E]">
+                    Add / Update Sub-Admin
+                  </h3>
+                  <p className="text-[11px] text-[#7A6B60]">
+                    Set instructor login ID (email) and password for /admin/login.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddAdminModal(false)}
+                className="p-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#7A6B60] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {addAdminError && (
+              <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{addAdminError}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setAddAdminError('');
+                setAddAdminSaving(true);
+                const res = await saCreateAdmin(newAdminEmail, newAdminPassword, newAdminName);
+                setAddAdminSaving(false);
+                if (res.success) {
+                  setShowAddAdminModal(false);
+                  setAdminActionMessage(
+                    res.updated
+                      ? `Sub-admin credentials updated for ${newAdminEmail.trim().toLowerCase()}.`
+                      : `Sub-admin account created for ${newAdminEmail.trim().toLowerCase()}.`
+                  );
+                  void loadDashboard(true);
+                } else {
+                  setAddAdminError(res.error || 'Failed to save sub-admin.');
+                }
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B32] mb-1">
+                  Instructor Email ID *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={newAdminEmail}
+                  onChange={(e) => setNewAdminEmail(e.target.value)}
+                  placeholder="instructor@school.edu"
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm text-[#24140E] focus:outline-none focus:ring-2 focus:ring-[#E05615]/40"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B32] mb-1">
+                  Instructor Name
+                </label>
+                <input
+                  type="text"
+                  value={newAdminName}
+                  onChange={(e) => setNewAdminName(e.target.value)}
+                  placeholder="e.g. Prof. Elena Gómez"
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm text-[#24140E] focus:outline-none focus:ring-2 focus:ring-[#E05615]/40"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B32] mb-1">
+                  Password * (min 8 characters)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showNewAdminPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={newAdminPassword}
+                    onChange={(e) => setNewAdminPassword(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    className="w-full pl-3.5 pr-10 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm text-[#24140E] focus:outline-none focus:ring-2 focus:ring-[#E05615]/40"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewAdminPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7A6B60] hover:text-[#24140E] cursor-pointer"
+                    aria-label={showNewAdminPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showNewAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddAdminModal(false)}
+                  className="px-4 py-2 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#4A3B32] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={addAdminSaving}
+                  className="px-4 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-semibold shadow-xs transition cursor-pointer disabled:opacity-50"
+                >
+                  {addAdminSaving ? 'Saving...' : 'Save Sub-Admin'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
