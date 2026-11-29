@@ -140,9 +140,10 @@ export default async function handler(req: any, res: any) {
     if (req.method === 'OPTIONS') return res.status(204).end();
 
     const url: string = req.url || '';
+    const action: string = String(req.query?.action || '').toLowerCase();
 
-    // ── POST /api/admin/superadmin/login ─────────────────────────────────────
-    if (req.method === 'POST' && url.includes('/login')) {
+    // ── POST /api/admin/superadmin?action=login ──────────────────────────────
+    if (req.method === 'POST' && (action === 'login' || url.includes('/login'))) {
       const ct = String(req.headers?.['content-type'] || '').toLowerCase();
       if (!ct.startsWith('application/json'))
         return res.status(415).json({ error: 'Content-Type must be application/json' });
@@ -223,8 +224,8 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({ success: true, role: 'superadmin', username });
     }
 
-    // ── POST /api/admin/superadmin/logout ────────────────────────────────────
-    if (req.method === 'POST' && url.includes('/logout')) {
+    // ── POST /api/admin/superadmin?action=logout ─────────────────────────────
+    if (req.method === 'POST' && (action === 'logout' || url.includes('/logout'))) {
       const isSecure = process.env.VERCEL === '1' || process.env.NODE_ENV === 'production' || req.headers?.['x-forwarded-proto'] === 'https';
       const expireParts = [
         `${COOKIE_NAME}=`,
@@ -238,19 +239,19 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({ success: true });
     }
 
-    // ── GET /api/admin/superadmin/session ────────────────────────────────────
-    if (req.method === 'GET' && url.includes('/session')) {
+    // ── GET /api/admin/superadmin?action=session ─────────────────────────────
+    if (req.method === 'GET' && (action === 'session' || url.includes('/session'))) {
       const pl = requireSuperAdmin(req, res);
       if (!pl) return;
       return res.status(200).json({ authenticated: true, email: pl.email, role: pl.role, expiresAt: pl.expiresAt });
     }
 
-    // ── GET /api/admin/superadmin/dashboard ──────────────────────────────────
-    if (req.method === 'GET' && url.includes('/dashboard')) {
+    // ── GET /api/admin/superadmin?action=dashboard ───────────────────────────
+    if (req.method === 'GET' && (action === 'dashboard' || url.includes('/dashboard'))) {
       const pl = requireSuperAdmin(req, res);
       if (!pl) return;
 
-      // Fetch all data from Supabase curriculum_content in parallel
+      // Fetch all data from Supabase curriculum_content (column is `data`) in parallel
       const [
         rostersRow,
         assignmentsRow,
@@ -259,22 +260,22 @@ export default async function handler(req: any, res: any) {
         allAdminsRow,
         allPlayersRow
       ] = await Promise.all([
-        supabaseGet('curriculum_content?id=eq.admin_teachership_rosters&select=content'),
-        supabaseGet('curriculum_content?id=eq.active_assignments&select=content'),
-        supabaseGet('curriculum_content?id=eq.assignment_submissions&select=content'),
-        supabaseGet('curriculum_content?id=eq.curriculum_by_admin&select=content'),
+        supabaseGet('curriculum_content?id=eq.admin_teachership_rosters&select=data'),
+        supabaseGet('curriculum_content?id=eq.active_assignments&select=data'),
+        supabaseGet('curriculum_content?id=eq.assignment_submissions&select=data'),
+        supabaseGet('curriculum_content?id=eq.curriculum_by_admin&select=data'),
         supabaseGet('player_progress?role=eq.admin&select=id,email,display_name,role,created_at'),
         supabaseGet('player_progress?select=id,email,display_name,role,created_at&limit=1000')
       ]);
 
       const rosters: Record<string, string[]> =
-        Array.isArray(rostersRow) && rostersRow[0]?.content ? rostersRow[0].content : {};
+        Array.isArray(rostersRow) && rostersRow[0]?.data ? rostersRow[0].data : {};
       const allAssignments: any[] =
-        Array.isArray(assignmentsRow) && assignmentsRow[0]?.content ? assignmentsRow[0].content : [];
+        Array.isArray(assignmentsRow) && assignmentsRow[0]?.data ? assignmentsRow[0].data : [];
       const allSubmissions: Record<string, Record<string, any>> =
-        Array.isArray(submissionsRow) && submissionsRow[0]?.content ? submissionsRow[0].content : {};
+        Array.isArray(submissionsRow) && submissionsRow[0]?.data ? submissionsRow[0].data : {};
       const curriculumByAdmin: Record<string, any[]> =
-        Array.isArray(curriculumRow) && curriculumRow[0]?.content ? curriculumRow[0].content : {};
+        Array.isArray(curriculumRow) && curriculumRow[0]?.data ? curriculumRow[0].data : {};
       const admins: any[] = Array.isArray(allAdminsRow) ? allAdminsRow : [];
       const allPlayers: any[] = Array.isArray(allPlayersRow) ? allPlayersRow : [];
 

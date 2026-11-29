@@ -55,20 +55,24 @@ interface DashboardData {
 const BASE = '/api/admin/superadmin';
 
 async function saLogin(username: string, password: string): Promise<{ success: boolean; error?: string }> {
-  const res = await fetch(`${BASE}/login`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password })
-  });
-  const data = await res.json();
-  if (res.ok && data.success) return { success: true };
-  return { success: false, error: data.message || data.error || 'Login failed' };
+  try {
+    const res = await fetch(`${BASE}?action=login`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) return { success: true };
+    return { success: false, error: data.message || data.error || `Login failed (${res.status})` };
+  } catch {
+    return { success: false, error: 'Network error connecting to super-admin API.' };
+  }
 }
 
 async function saSession(): Promise<boolean> {
   try {
-    const res = await fetch(`${BASE}/session`, { credentials: 'include' });
+    const res = await fetch(`${BASE}?action=session`, { credentials: 'include' });
     return res.ok;
   } catch {
     return false;
@@ -76,12 +80,12 @@ async function saSession(): Promise<boolean> {
 }
 
 async function saLogout(): Promise<void> {
-  await fetch(`${BASE}/logout`, { method: 'POST', credentials: 'include' });
+  await fetch(`${BASE}?action=logout`, { method: 'POST', credentials: 'include' });
 }
 
 async function saDashboard(): Promise<DashboardData | null> {
   try {
-    const res = await fetch(`${BASE}/dashboard`, { credentials: 'include' });
+    const res = await fetch(`${BASE}?action=dashboard`, { credentials: 'include' });
     if (!res.ok) return null;
     return res.json();
   } catch {

@@ -106,8 +106,9 @@ const GameMain: React.FC = () => {
      Any other URL (including /superadmin alone) → hard 404.
      ======================================================== */
   const SECRET_SUPERADMIN_PATH = '/xT9mK2pQ7rA4vN8w';  // change this to rotate access
+  const normalizedPathname = typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') || '/' : '/';
 
-  if (typeof window !== 'undefined' && window.location.pathname === SECRET_SUPERADMIN_PATH) {
+  if (normalizedPathname === SECRET_SUPERADMIN_PATH) {
     return (
       <SuperAdminScreen
         onExit={() => {
@@ -119,7 +120,7 @@ const GameMain: React.FC = () => {
   }
 
   // /superadmin and any other probing path → hard 404 (no hint a secret page exists)
-  if (typeof window !== 'undefined' && window.location.pathname === '/superadmin') {
+  if (normalizedPathname === '/superadmin') {
     return (
       <NotFoundScreen
         onBackToHome={() => {
