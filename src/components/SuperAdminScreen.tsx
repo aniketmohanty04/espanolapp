@@ -1,11 +1,11 @@
 /**
- * SuperAdminScreen – Master Super-Admin Dashboard
+ * SuperAdminScreen – Executive Operations Console
  *
  * Access ONLY via the secret path configured in App.tsx.
- * Matches the warm editorial ¡Aventura Española! Admin Portal design system.
+ * Structured master-detail layout matching the ¡Aventura Española! editorial design system.
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Shield,
   Lock,
@@ -13,13 +13,9 @@ import {
   LogOut,
   ArrowLeft,
   RefreshCw,
-  Users,
-  ClipboardList,
-  BookOpen,
+  Search,
   AlertTriangle,
   ChevronRight,
-  FileCode,
-  UserCheck,
   CheckCircle2,
   Clock
 } from 'lucide-react';
@@ -61,6 +57,9 @@ interface DashboardData {
   };
 }
 
+type MainTab = 'instructors' | 'unrostered';
+type DetailTab = 'roster' | 'assignments' | 'curriculum';
+
 // ─── API helpers ──────────────────────────────────────────────────────────────
 
 const BASE = '/api/admin/superadmin';
@@ -78,12 +77,12 @@ async function saLogin(username: string, password: string): Promise<{ success: b
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.success) return { success: true };
-    return { success: false, error: data.message || data.error || `Login failed (${res.status})` };
+    return { success: false, error: data.message || data.error || `Authentication failed (${res.status})` };
   } catch (err: any) {
     if (err?.name === 'AbortError') {
-      return { success: false, error: 'Request timed out. Please refresh and try again.' };
+      return { success: false, error: 'Request timed out. Please try again.' };
     }
-    return { success: false, error: 'Network error connecting to super-admin API.' };
+    return { success: false, error: 'Network error connecting to authentication service.' };
   } finally {
     window.clearTimeout(timeout);
   }
@@ -124,14 +123,18 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
+
   const [data, setData] = useState<DashboardData | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState('');
-  const [selectedAdmin, setSelectedAdmin] = useState<AdminSummary | null>(null);
-  const [showRaw, setShowRaw] = useState(false);
+
+  const [mainTab, setMainTab] = useState<MainTab>('instructors');
+  const [detailTab, setDetailTab] = useState<DetailTab>('assignments');
+  const [selectedAdminEmail, setSelectedAdminEmail] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
-    saSession().then(ok => setPhase(ok ? 'dashboard' : 'login'));
+    saSession().then((ok) => setPhase(ok ? 'dashboard' : 'login'));
   }, []);
 
   const loadDashboard = useCallback(async () => {
@@ -141,7 +144,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     if (d) {
       setData(d);
     } else {
-      setDataError('Failed to load dashboard data. Session may have expired.');
+      setDataError('Session expired or failed to load data. Please sign in again.');
       setPhase('login');
     }
     setDataLoading(false);
@@ -160,7 +163,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
       if (result.success) {
         setPhase('dashboard');
       } else {
-        setLoginError(result.error || 'Login failed');
+        setLoginError(result.error || 'Authentication failed');
       }
     } finally {
       setLoginLoading(false);
@@ -170,17 +173,40 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
   const handleLogout = async () => {
     await saLogout();
     setData(null);
-    setSelectedAdmin(null);
+    setSelectedAdminEmail(null);
     setPhase('login');
   };
+
+  const selectedAdmin = useMemo(() => {
+    if (!data || !selectedAdminEmail) return null;
+    return data.admins.find((a) => a.email === selectedAdminEmail) || null;
+  }, [data, selectedAdminEmail]);
+
+  const filteredAdmins = useMemo(() => {
+    if (!data) return [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return data.admins;
+    return data.admins.filter(
+      (a) => a.email.toLowerCase().includes(q) || a.displayName.toLowerCase().includes(q)
+    );
+  }, [data, searchQuery]);
+
+  const filteredUnrostered = useMemo(() => {
+    if (!data) return [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return data.unrosteredStudents;
+    return data.unrosteredStudents.filter(
+      (s) => s.email.toLowerCase().includes(q) || (s.displayName || '').toLowerCase().includes(q)
+    );
+  }, [data, searchQuery]);
 
   // ── Checking ───────────────────────────────────────────────────────────────
   if (phase === 'checking') {
     return (
-      <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] flex flex-col justify-center items-center p-4 font-sans">
-        <div className="flex flex-col items-center space-y-3">
-          <div className="w-10 h-10 rounded-full border-4 border-[#E0D5C7] border-t-[#E05615] animate-spin" />
-          <p className="text-sm font-bold text-[#7A6B60]">Verificando sesión…</p>
+      <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] flex items-center justify-center p-6 font-sans">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 rounded-full border-[3px] border-[#E0D5C7] border-t-[#E05615] animate-spin" />
+          <p className="text-xs font-semibold tracking-wide text-[#7A6B60] uppercase">Verifying Session</p>
         </div>
       </div>
     );
@@ -190,28 +216,32 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
   if (phase === 'login') {
     return (
       <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] flex flex-col justify-center items-center p-4 font-sans">
-        <div className="max-w-md w-full bg-white rounded-3xl border border-[#E0D5C7] shadow-xl p-8 space-y-6">
-          <div className="text-center space-y-2">
-            <div className="w-16 h-16 bg-[#E05615]/10 rounded-2xl flex items-center justify-center mx-auto text-[#E05615] border border-[#E05615]/20 shadow-xs">
-              <Shield className="w-8 h-8" />
+        <div className="max-w-[400px] w-full bg-white rounded-2xl border border-[#E0D5C7] shadow-sm p-8 space-y-6">
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-[#E05615]/10 rounded-xl flex items-center justify-center text-[#E05615] border border-[#E05615]/20">
+                <Shield className="w-5 h-5" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-[#24140E] tracking-tight leading-tight">
+                  Master Control Panel
+                </h1>
+                <p className="text-xs text-[#7A6B60]">
+                  ¡Aventura Española! Operations Console
+                </p>
+              </div>
             </div>
-            <h1 className="text-2xl font-black font-serif text-[#24140E]">
-              Master Control Panel
-            </h1>
-            <p className="text-xs text-[#7A6B60] leading-relaxed">
-              ¡Aventura Española! Super-Admin overview of all sub-admins, rosters, assignments, and curriculum edits.
-            </p>
           </div>
 
-          <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 flex items-start space-x-2">
-            <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <div className="leading-tight">
-              <strong>Restricted Access:</strong> Master administrator credentials are verified server-side via environment variables.
-            </div>
+          <div className="p-3 bg-[#FAF7F2] rounded-xl border border-[#E0D5C7] text-xs text-[#4A3B32] flex items-start gap-2.5">
+            <Lock className="w-4 h-4 text-[#7A6B60] shrink-0 mt-0.5" />
+            <span className="leading-relaxed">
+              Restricted to authorized master administrators. Sessions are verified server-side.
+            </span>
           </div>
 
           {loginError && (
-            <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 text-xs text-rose-800 flex items-start space-x-2">
+            <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <span>{loginError}</span>
             </div>
@@ -219,7 +249,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-[#4A3B32] mb-1">
+              <label className="block text-xs font-semibold text-[#4A3B32] mb-1.5">
                 Username
               </label>
               <input
@@ -232,12 +262,12 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                 autoCapitalize="none"
                 spellCheck={false}
                 placeholder=""
-                className="w-full px-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm text-[#24140E] focus:outline-none focus:ring-2 focus:ring-[#E05615]/40 focus:border-[#E05615]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#4A3B32] mb-1">
+              <label className="block text-xs font-semibold text-[#4A3B32] mb-1.5">
                 Password
               </label>
               <input
@@ -248,31 +278,29 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                 disabled={loginLoading}
                 autoComplete="current-password"
                 placeholder=""
-                className="w-full px-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm text-[#24140E] focus:outline-none focus:ring-2 focus:ring-[#E05615]/40 focus:border-[#E05615]"
               />
             </div>
 
             <button
               type="submit"
               disabled={loginLoading}
-              className="w-full py-3 bg-[#E05615] hover:bg-[#C2410C] text-white rounded-xl font-bold text-sm shadow-md transition-all flex items-center justify-center space-x-2 disabled:opacity-50 cursor-pointer"
+              className="w-full py-2.5 bg-[#E05615] hover:bg-[#C2410C] text-white rounded-xl font-semibold text-sm transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
             >
               <Key className="w-4 h-4" />
-              <span>{loginLoading ? 'Verifying...' : 'Sign In to Master Panel'}</span>
+              <span>{loginLoading ? 'Verifying...' : 'Sign In'}</span>
             </button>
           </form>
 
-          <div className="pt-2 border-t border-[#EFE5D8] flex items-center justify-between">
+          <div className="pt-3 border-t border-[#EFE5D8] flex items-center justify-between">
             <button
               onClick={onExit}
-              className="text-xs text-[#7A6B60] hover:text-[#24140E] font-bold flex items-center space-x-1 cursor-pointer"
+              className="text-xs text-[#7A6B60] hover:text-[#24140E] font-semibold flex items-center gap-1 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Game</span>
+              <span>Return to Application</span>
             </button>
-            <span className="text-[10px] text-[#A89A8E]">
-              HMAC-SHA256 • HttpOnly
-            </span>
+            <span className="text-[11px] text-[#A89A8E]">HMAC-SHA256</span>
           </div>
         </div>
       </div>
@@ -281,377 +309,529 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
 
   // ── Dashboard ──────────────────────────────────────────────────────────────
   const totalAssignments = data ? data.admins.reduce((s, a) => s + a.assignments.length, 0) : 0;
+  const totalSubmissions = data
+    ? data.admins.reduce((s, a) => s + a.assignments.reduce((x, asg) => x + asg.submissionCount, 0), 0)
+    : 0;
 
   return (
     <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] flex flex-col font-sans">
-      {/* Top Header */}
-      <header className="bg-white border-b border-[#E0D5C7] sticky top-0 z-30 shadow-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-xl bg-[#E05615] text-white flex items-center justify-center shadow-xs">
-              <Shield className="w-5 h-5" />
+      {/* Top Application Bar */}
+      <header className="bg-white border-b border-[#E0D5C7] sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#E05615] text-white flex items-center justify-center shrink-0">
+              <Shield className="w-4 h-4" />
             </div>
-            <div>
-              <h1 className="font-serif font-black text-base sm:text-lg text-[#24140E] leading-tight">
-                Master Super-Admin Dashboard
-              </h1>
-              <p className="text-[11px] text-[#7A6B60]">
-                All Sub-Admins, Rosters &amp; Activity Overview
-              </p>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-serif font-bold text-base text-[#24140E] truncate">
+                ¡Aventura Española!
+              </span>
+              <span className="text-[#D5C7B5]">/</span>
+              <span className="text-xs font-semibold text-[#7A6B60] truncate">
+                Master Operations
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-2">
+            {data && (
+              <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] text-[#7A6B60] mr-2 tabular-nums">
+                <Clock className="w-3.5 h-3.5" />
+                Synced {new Date(data.generatedAt).toLocaleTimeString()}
+              </span>
+            )}
+
             <button
               onClick={loadDashboard}
               disabled={dataLoading}
-              className="px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#F2ECE1] text-[#24140E] text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer disabled:opacity-50"
+              className="px-3 py-1.5 rounded-lg border border-[#D5C7B5] bg-white hover:bg-[#FAF7F2] text-[#24140E] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#E05615] ${dataLoading ? 'animate-spin' : ''}`} />
-              <span>{dataLoading ? 'Refreshing...' : 'Refresh'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 text-[#7A6B60] ${dataLoading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
             </button>
 
             <button
               onClick={onExit}
-              className="px-3.5 py-1.5 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold flex items-center space-x-1.5 shadow-xs transition cursor-pointer"
+              className="px-3 py-1.5 rounded-lg border border-[#D5C7B5] bg-white hover:bg-[#FAF7F2] text-[#24140E] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Game</span>
+              <ArrowLeft className="w-3.5 h-3.5 text-[#7A6B60]" />
+              <span className="hidden sm:inline">Exit Console</span>
             </button>
 
             <button
               onClick={handleLogout}
-              className="p-1.5 rounded-xl border border-[#D5C7B5] bg-white hover:bg-rose-50 text-rose-600 transition cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg border border-[#D5C7B5] bg-white hover:bg-rose-50 hover:border-rose-200 text-[#7A6B60] hover:text-rose-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
               title="Sign Out"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 flex-1">
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 space-y-6 flex-1">
         {dataError && (
-          <div className="p-4 bg-rose-50 rounded-2xl border border-rose-200 text-sm text-rose-800 flex items-center space-x-2">
+          <div className="p-3.5 bg-rose-50 rounded-xl border border-rose-200 text-xs font-medium text-rose-800 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
             <span>{dataError}</span>
           </div>
         )}
 
         {dataLoading && !data && (
-          <div className="py-20 text-center space-y-3">
-            <div className="w-10 h-10 rounded-full border-4 border-[#E0D5C7] border-t-[#E05615] animate-spin mx-auto" />
-            <p className="text-sm font-bold text-[#7A6B60]">Loading system activity…</p>
+          <div className="py-24 text-center space-y-3">
+            <div className="w-8 h-8 rounded-full border-[3px] border-[#E0D5C7] border-t-[#E05615] animate-spin mx-auto" />
+            <p className="text-xs font-semibold text-[#7A6B60] uppercase tracking-wide">Loading Operations Data</p>
           </div>
         )}
 
+        {/* ── OVERVIEW WORKSPACE ─────────────────────────────────────────────── */}
         {data && !selectedAdmin && (
           <>
-            {/* Summary Stats */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-              <div className="bg-white rounded-2xl border border-[#E0D5C7] p-4 shadow-xs">
-                <div className="flex items-center justify-between text-[#7A6B60] text-xs font-bold mb-1">
-                  <span>Sub-Admins</span>
-                  <Shield className="w-4 h-4 text-[#E05615]" />
+            {/* Page Title */}
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <h1 className="font-serif font-bold text-2xl text-[#24140E] tracking-tight">
+                  Platform Oversight
+                </h1>
+                <p className="text-xs text-[#7A6B60] mt-0.5">
+                  Monitor instructor rosters, custom assignments, student submissions, and curriculum overrides.
+                </p>
+              </div>
+            </div>
+
+            {/* Unified KPI Strip */}
+            <div className="bg-white rounded-xl border border-[#E0D5C7] grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-[#EFE5D8]">
+              <div className="p-4 sm:p-5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
+                  Sub-Admins
                 </div>
-                <div className="text-2xl font-black font-serif text-[#24140E]">{data.totalAdmins}</div>
+                <div className="text-2xl font-bold text-[#24140E] mt-1 tabular-nums">
+                  {data.totalAdmins}
+                </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-[#E0D5C7] p-4 shadow-xs">
-                <div className="flex items-center justify-between text-[#7A6B60] text-xs font-bold mb-1">
-                  <span>Students</span>
-                  <Users className="w-4 h-4 text-[#E05615]" />
+              <div className="p-4 sm:p-5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
+                  Registered Students
                 </div>
-                <div className="text-2xl font-black font-serif text-[#24140E]">{data.totalPlayers}</div>
+                <div className="text-2xl font-bold text-[#24140E] mt-1 tabular-nums">
+                  {data.totalPlayers}
+                </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-[#E0D5C7] p-4 shadow-xs">
-                <div className="flex items-center justify-between text-[#7A6B60] text-xs font-bold mb-1">
-                  <span>Unrostered</span>
-                  <UserCheck className="w-4 h-4 text-amber-600" />
+              <div className="p-4 sm:p-5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
+                  Unrostered Students
                 </div>
-                <div className="text-2xl font-black font-serif text-[#24140E]">{data.unrosteredStudents.length}</div>
+                <div className="text-2xl font-bold text-[#24140E] mt-1 tabular-nums">
+                  {data.unrosteredStudents.length}
+                </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-[#E0D5C7] p-4 shadow-xs">
-                <div className="flex items-center justify-between text-[#7A6B60] text-xs font-bold mb-1">
-                  <span>Assignments</span>
-                  <ClipboardList className="w-4 h-4 text-[#E05615]" />
+              <div className="p-4 sm:p-5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
+                  Active Assignments
                 </div>
-                <div className="text-2xl font-black font-serif text-[#24140E]">{totalAssignments}</div>
+                <div className="text-2xl font-bold text-[#24140E] mt-1 tabular-nums">
+                  {totalAssignments}
+                </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-[#E0D5C7] p-4 shadow-xs col-span-2 sm:col-span-1">
-                <div className="flex items-center justify-between text-[#7A6B60] text-xs font-bold mb-1">
-                  <span>Last Synced</span>
-                  <Clock className="w-4 h-4 text-emerald-600" />
+              <div className="p-4 sm:p-5 col-span-2 lg:col-span-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
+                  Total Submissions
                 </div>
-                <div className="text-lg font-black font-serif text-[#24140E]">
-                  {new Date(data.generatedAt).toLocaleTimeString()}
+                <div className="text-2xl font-bold text-[#E05615] mt-1 tabular-nums">
+                  {totalSubmissions}
                 </div>
               </div>
             </div>
 
-            {/* Sub-Admins Table */}
-            <section className="bg-white rounded-2xl border border-[#E0D5C7] shadow-xs overflow-hidden">
-              <div className="px-5 py-4 border-b border-[#EFE5D8] flex items-center justify-between">
-                <div>
-                  <h2 className="font-serif font-black text-base text-[#24140E]">
-                    Sub-Admins (Profesores) — Activity Overview
-                  </h2>
-                  <p className="text-xs text-[#7A6B60]">
-                    Click &ldquo;View Details&rdquo; on any instructor to inspect their roster, assignments, submissions, and curriculum edits.
-                  </p>
+            {/* Directory Card with Tabs + Search */}
+            <section className="bg-white rounded-xl border border-[#E0D5C7] overflow-hidden">
+              <div className="px-5 pt-4 border-b border-[#E0D5C7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                {/* Tabs */}
+                <div className="flex items-center gap-6">
+                  <button
+                    onClick={() => { setMainTab('instructors'); setSearchQuery(''); }}
+                    className={`pb-3 text-xs font-semibold border-b-2 transition cursor-pointer ${
+                      mainTab === 'instructors'
+                        ? 'border-[#E05615] text-[#24140E]'
+                        : 'border-transparent text-[#7A6B60] hover:text-[#24140E]'
+                    }`}
+                  >
+                    Sub-Admins ({data.admins.length})
+                  </button>
+                  <button
+                    onClick={() => { setMainTab('unrostered'); setSearchQuery(''); }}
+                    className={`pb-3 text-xs font-semibold border-b-2 transition cursor-pointer ${
+                      mainTab === 'unrostered'
+                        ? 'border-[#E05615] text-[#24140E]'
+                        : 'border-transparent text-[#7A6B60] hover:text-[#24140E]'
+                    }`}
+                  >
+                    Unrostered Students ({data.unrosteredStudents.length})
+                  </button>
+                </div>
+
+                {/* Search Filter */}
+                <div className="relative pb-3 sm:pb-2.5 w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-[#7A6B60] absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={mainTab === 'instructors' ? 'Filter instructors…' : 'Filter students…'}
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#D5C7B5] bg-[#FAF7F2] text-xs text-[#24140E] placeholder:text-[#A89A8E] focus:outline-none focus:ring-2 focus:ring-[#E05615]/30 focus:border-[#E05615]"
+                  />
                 </div>
               </div>
 
-              {data.admins.length === 0 ? (
-                <div className="p-8 text-center text-sm text-[#7A6B60]">
-                  No sub-admins registered yet.
-                </div>
-              ) : (
+              {/* Tab 1: Sub-Admins Table */}
+              {mainTab === 'instructors' && (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead>
-                      <tr className="bg-[#FAF7F2] border-b border-[#E0D5C7] text-[11px] font-bold uppercase tracking-wider text-[#7A6B60]">
-                        <th className="py-3 px-4">Instructor Email</th>
-                        <th className="py-3 px-4">Name</th>
-                        <th className="py-3 px-4 text-center">Roster</th>
-                        <th className="py-3 px-4 text-center">Assignments</th>
-                        <th className="py-3 px-4 text-center">Curriculum Edits</th>
-                        <th className="py-3 px-4 text-center">Submissions</th>
-                        <th className="py-3 px-4 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#EFE5D8]">
-                      {data.admins.map((admin) => {
-                        const subTotal = admin.assignments.reduce((s, a) => s + a.submissionCount, 0);
-                        return (
-                          <tr key={admin.email} className="hover:bg-[#FAF7F2]/70 transition-colors">
-                            <td className="py-3 px-4 font-mono text-xs text-[#24140E]">{admin.email}</td>
-                            <td className="py-3 px-4 font-semibold text-[#24140E]">{admin.displayName}</td>
-                            <td className="py-3 px-4 text-center">
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#F2ECE1] text-[#4A3B32]">
+                  {filteredAdmins.length === 0 ? (
+                    <div className="py-12 text-center text-xs text-[#7A6B60]">
+                      No instructors match your filter.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead>
+                        <tr className="bg-[#FAF7F2] border-b border-[#E0D5C7] text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
+                          <th className="py-3 px-5">Instructor</th>
+                          <th className="py-3 px-4">Email</th>
+                          <th className="py-3 px-4 text-right">Roster</th>
+                          <th className="py-3 px-4 text-right">Assignments</th>
+                          <th className="py-3 px-4 text-right">Curriculum Edits</th>
+                          <th className="py-3 px-4 text-right">Submissions</th>
+                          <th className="py-3 px-5 text-right"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFE5D8]">
+                        {filteredAdmins.map((admin) => {
+                          const subTotal = admin.assignments.reduce((s, a) => s + a.submissionCount, 0);
+                          return (
+                            <tr
+                              key={admin.email}
+                              onClick={() => { setSelectedAdminEmail(admin.email); setDetailTab('assignments'); }}
+                              className="hover:bg-[#FAF7F2] transition-colors cursor-pointer group"
+                            >
+                              <td className="py-3.5 px-5 font-semibold text-[#24140E]">
+                                {admin.displayName}
+                              </td>
+                              <td className="py-3.5 px-4 font-mono text-xs text-[#7A6B60]">
+                                {admin.email}
+                              </td>
+                              <td className="py-3.5 px-4 text-right tabular-nums text-xs font-semibold text-[#24140E]">
                                 {admin.rosterCount}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-center">
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#F2ECE1] text-[#4A3B32]">
+                              </td>
+                              <td className="py-3.5 px-4 text-right tabular-nums text-xs font-semibold text-[#24140E]">
                                 {admin.assignments.length}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-center">
-                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                                admin.curriculumEditCount > 0
-                                  ? 'bg-[#E05615]/15 text-[#C2410C]'
-                                  : 'bg-[#F2ECE1] text-[#7A6B60]'
-                              }`}>
-                                {admin.curriculumEditCount}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-center">
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                              </td>
+                              <td className="py-3.5 px-4 text-right tabular-nums text-xs font-semibold">
+                                <span className={admin.curriculumEditCount > 0 ? 'text-[#E05615]' : 'text-[#7A6B60]'}>
+                                  {admin.curriculumEditCount}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 text-right tabular-nums text-xs font-semibold text-[#24140E]">
                                 {subTotal}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-right">
-                              <button
-                                onClick={() => setSelectedAdmin(admin)}
-                                className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#E05615] hover:text-white border border-[#D5C7B5] hover:border-[#E05615] text-xs font-bold text-[#24140E] transition cursor-pointer"
-                              >
-                                <span>View Details</span>
-                                <ChevronRight className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                              </td>
+                              <td className="py-3.5 px-5 text-right">
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#7A6B60] group-hover:text-[#E05615] transition-colors">
+                                  Inspect
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               )}
-            </section>
 
-            {/* Unrostered Students */}
-            {data.unrosteredStudents.length > 0 && (
-              <section className="bg-white rounded-2xl border border-[#E0D5C7] p-5 shadow-xs space-y-3">
-                <div>
-                  <h2 className="font-serif font-black text-base text-[#24140E]">
-                    Unrostered Students ({data.unrosteredStudents.length})
-                  </h2>
-                  <p className="text-xs text-[#7A6B60]">
-                    Registered students not assigned to any instructor&apos;s roster. They solve factory-default curriculum questions only.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {data.unrosteredStudents.map((s) => (
-                    <div
-                      key={s.email}
-                      className="px-3 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#E0D5C7] text-xs flex items-center space-x-2"
-                    >
-                      <span className="font-bold text-[#24140E]">{s.displayName || s.email}</span>
-                      <span className="text-[#7A6B60] font-mono">{s.email}</span>
+              {/* Tab 2: Unrostered Students Table */}
+              {mainTab === 'unrostered' && (
+                <div className="overflow-x-auto">
+                  {filteredUnrostered.length === 0 ? (
+                    <div className="py-12 text-center text-xs text-[#7A6B60]">
+                      No unrostered students found.
                     </div>
-                  ))}
+                  ) : (
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead>
+                        <tr className="bg-[#FAF7F2] border-b border-[#E0D5C7] text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
+                          <th className="py-3 px-5">Student Name</th>
+                          <th className="py-3 px-4">Email</th>
+                          <th className="py-3 px-5 text-right">Access Scope</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFE5D8]">
+                        {filteredUnrostered.map((s) => (
+                          <tr key={s.email} className="hover:bg-[#FAF7F2]/60">
+                            <td className="py-3 px-5 font-semibold text-[#24140E]">
+                              {s.displayName || '—'}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-xs text-[#7A6B60]">
+                              {s.email}
+                            </td>
+                            <td className="py-3 px-5 text-right">
+                              <span className="inline-block px-2 py-0.5 rounded-md bg-[#FAF7F2] border border-[#E0D5C7] text-[11px] font-medium text-[#7A6B60]">
+                                Factory Defaults Only
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
-              </section>
-            )}
-
-            {/* Raw JSON Inspector */}
-            <section className="bg-white rounded-2xl border border-[#E0D5C7] p-5 shadow-xs">
-              <button
-                onClick={() => setShowRaw((r) => !r)}
-                className="px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] hover:bg-[#F2ECE1] text-xs font-bold text-[#24140E] flex items-center space-x-1.5 cursor-pointer"
-              >
-                <FileCode className="w-3.5 h-3.5 text-[#E05615]" />
-                <span>{showRaw ? 'Hide Raw JSON' : 'Show Raw JSON'}</span>
-              </button>
-              {showRaw && (
-                <pre className="mt-3 p-4 rounded-xl bg-[#FAF7F2] border border-[#E0D5C7] text-[11px] font-mono text-[#4A3B32] overflow-x-auto max-h-96">
-                  {JSON.stringify(data.raw, null, 2)}
-                </pre>
               )}
             </section>
           </>
         )}
 
-        {/* Sub-Admin Drilldown */}
+        {/* ── INSTRUCTOR DETAIL WORKSPACE ─────────────────────────────────────── */}
         {data && selectedAdmin && (
           <div className="space-y-5">
-            <button
-              onClick={() => setSelectedAdmin(null)}
-              className="px-3.5 py-2 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#F2ECE1] text-xs font-bold text-[#24140E] inline-flex items-center space-x-1.5 shadow-xs cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Overview</span>
-            </button>
+            {/* Breadcrumb */}
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                onClick={() => setSelectedAdminEmail(null)}
+                className="text-[#7A6B60] hover:text-[#24140E] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>All Sub-Admins</span>
+              </button>
+              <span className="text-[#D5C7B5]">/</span>
+              <span className="font-semibold text-[#24140E]">{selectedAdmin.displayName}</span>
+            </div>
 
-            <div className="bg-white rounded-2xl border border-[#E0D5C7] p-5 shadow-xs flex items-center space-x-4">
-              <div className="w-12 h-12 rounded-2xl bg-[#E05615]/10 border border-[#E05615]/20 text-[#E05615] flex items-center justify-center">
-                <Users className="w-6 h-6" />
-              </div>
+            {/* Instructor Header Card */}
+            <div className="bg-white rounded-xl border border-[#E0D5C7] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h2 className="font-serif font-black text-lg text-[#24140E]">{selectedAdmin.displayName}</h2>
-                <p className="text-xs font-mono text-[#7A6B60]">{selectedAdmin.email}</p>
+                <h2 className="font-serif font-bold text-xl text-[#24140E]">
+                  {selectedAdmin.displayName}
+                </h2>
+                <p className="text-xs font-mono text-[#7A6B60] mt-0.5">{selectedAdmin.email}</p>
+              </div>
+              <div className="flex items-center gap-6 text-xs">
+                <div>
+                  <span className="text-[#7A6B60] block">Roster</span>
+                  <span className="font-bold text-base text-[#24140E] tabular-nums">{selectedAdmin.rosterCount}</span>
+                </div>
+                <div className="h-8 w-px bg-[#EFE5D8]" />
+                <div>
+                  <span className="text-[#7A6B60] block">Assignments</span>
+                  <span className="font-bold text-base text-[#24140E] tabular-nums">{selectedAdmin.assignments.length}</span>
+                </div>
+                <div className="h-8 w-px bg-[#EFE5D8]" />
+                <div>
+                  <span className="text-[#7A6B60] block">Cities Edited</span>
+                  <span className="font-bold text-base text-[#E05615] tabular-nums">{selectedAdmin.curriculumEditCount}</span>
+                </div>
               </div>
             </div>
 
-            {/* Roster */}
-            <section className="bg-white rounded-2xl border border-[#E0D5C7] p-5 shadow-xs space-y-3">
-              <h3 className="font-serif font-black text-base text-[#24140E]">
-                Teachership Roster ({selectedAdmin.rosterCount} students)
-              </h3>
-              {selectedAdmin.roster.length === 0 ? (
-                <p className="text-xs text-[#7A6B60] italic">No students added to this instructor&apos;s roster yet.</p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {selectedAdmin.roster.map((email) => (
-                    <span
-                      key={email}
-                      className="px-3 py-1 rounded-full bg-[#FAF7F2] border border-[#E0D5C7] text-xs font-mono text-[#4A3B32]"
-                    >
-                      {email}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </section>
+            {/* Detail Workspace Card */}
+            <section className="bg-white rounded-xl border border-[#E0D5C7] overflow-hidden">
+              <div className="px-5 pt-3.5 border-b border-[#E0D5C7] flex items-center gap-6">
+                <button
+                  onClick={() => setDetailTab('assignments')}
+                  className={`pb-3 text-xs font-semibold border-b-2 transition cursor-pointer ${
+                    detailTab === 'assignments'
+                      ? 'border-[#E05615] text-[#24140E]'
+                      : 'border-transparent text-[#7A6B60] hover:text-[#24140E]'
+                  }`}
+                >
+                  Assignments &amp; Submissions ({selectedAdmin.assignments.length})
+                </button>
+                <button
+                  onClick={() => setDetailTab('roster')}
+                  className={`pb-3 text-xs font-semibold border-b-2 transition cursor-pointer ${
+                    detailTab === 'roster'
+                      ? 'border-[#E05615] text-[#24140E]'
+                      : 'border-transparent text-[#7A6B60] hover:text-[#24140E]'
+                  }`}
+                >
+                  Roster ({selectedAdmin.rosterCount})
+                </button>
+                <button
+                  onClick={() => setDetailTab('curriculum')}
+                  className={`pb-3 text-xs font-semibold border-b-2 transition cursor-pointer ${
+                    detailTab === 'curriculum'
+                      ? 'border-[#E05615] text-[#24140E]'
+                      : 'border-transparent text-[#7A6B60] hover:text-[#24140E]'
+                  }`}
+                >
+                  Curriculum Overrides ({selectedAdmin.curriculumEditCount})
+                </button>
+              </div>
 
-            {/* Assignments & Submissions */}
-            <section className="bg-white rounded-2xl border border-[#E0D5C7] p-5 shadow-xs space-y-4">
-              <h3 className="font-serif font-black text-base text-[#24140E]">
-                Assignments &amp; Tests ({selectedAdmin.assignments.length})
-              </h3>
-              {selectedAdmin.assignments.length === 0 ? (
-                <p className="text-xs text-[#7A6B60] italic">No assignments created by this instructor.</p>
-              ) : (
-                <div className="space-y-3">
-                  {selectedAdmin.assignments.map((a) => {
-                    const subs = selectedAdmin.submissions[a.id] || {};
-                    const submittedEmails = Object.keys(subs);
-                    const notSubmitted = selectedAdmin.roster.filter((e) => !subs[e]);
-                    return (
-                      <div key={a.id} className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E0D5C7] space-y-3">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <div className="font-bold text-sm text-[#24140E]">{a.title}</div>
-                            <div className="text-xs text-[#7A6B60]">
-                              Type: <strong>{a.type}</strong> · Questions: <strong>{a.questionCount}</strong>
-                              {a.startDate && ` · Start: ${new Date(a.startDate).toLocaleDateString()}`}
-                              {a.deadline && ` · Due: ${new Date(a.deadline).toLocaleDateString()}`}
+              {/* Detail Tab 1: Assignments & Submissions */}
+              {detailTab === 'assignments' && (
+                <div className="p-5 space-y-4">
+                  {selectedAdmin.assignments.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-[#7A6B60]">
+                      This instructor has not created any assignments.
+                    </div>
+                  ) : (
+                    selectedAdmin.assignments.map((a) => {
+                      const subs = selectedAdmin.submissions[a.id] || {};
+                      const submittedEmails = Object.keys(subs);
+                      const notSubmitted = selectedAdmin.roster.filter((e) => !subs[e]);
+                      return (
+                        <div key={a.id} className="rounded-xl border border-[#E0D5C7] overflow-hidden">
+                          <div className="px-4 py-3 bg-[#FAF7F2] border-b border-[#E0D5C7] flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="font-semibold text-sm text-[#24140E]">{a.title}</div>
+                              <div className="text-[11px] text-[#7A6B60] mt-0.5">
+                                Type: <span className="uppercase font-semibold">{a.type}</span> · {a.questionCount} questions
+                                {a.startDate && ` · Starts ${new Date(a.startDate).toLocaleDateString()}`}
+                                {a.deadline && ` · Due ${new Date(a.deadline).toLocaleDateString()}`}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 text-xs tabular-nums">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                                <CheckCircle2 className="w-3 h-3" />
+                                {a.submissionCount} submitted
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-md bg-white text-[#7A6B60] border border-[#E0D5C7] font-semibold">
+                                {notSubmitted.length} pending
+                              </span>
                             </div>
                           </div>
-                          <div className="flex items-center space-x-2">
-                            <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                              <CheckCircle2 className="w-3 h-3" />
-                              <span>{a.submissionCount} submitted</span>
-                            </span>
-                            <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                              notSubmitted.length > 0
-                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                : 'bg-[#F2ECE1] text-[#7A6B60]'
-                            }`}>
-                              {notSubmitted.length} pending
-                            </span>
-                          </div>
+
+                          {submittedEmails.length > 0 ? (
+                            <table className="w-full text-left border-collapse text-xs">
+                              <thead>
+                                <tr className="border-b border-[#EFE5D8] text-[11px] font-semibold text-[#7A6B60] uppercase tracking-wider">
+                                  <th className="py-2 px-4">Student Email</th>
+                                  <th className="py-2 px-4">Submitted At</th>
+                                  <th className="py-2 px-4 text-right">Score</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#EFE5D8]">
+                                {submittedEmails.map((studentEmail) => {
+                                  const sub = subs[studentEmail];
+                                  const results: any[] = sub?.questionResults || [];
+                                  const correct = results.filter((r: any) => r.isCorrect).length;
+                                  const total = results.length;
+                                  return (
+                                    <tr key={studentEmail}>
+                                      <td className="py-2.5 px-4 font-mono text-[#24140E]">{studentEmail}</td>
+                                      <td className="py-2.5 px-4 text-[#7A6B60]">
+                                        {sub?.submittedAt ? new Date(sub.submittedAt).toLocaleString() : '—'}
+                                      </td>
+                                      <td className="py-2.5 px-4 text-right font-semibold tabular-nums">
+                                        {total > 0 ? (
+                                          <span className={correct === total ? 'text-emerald-700' : 'text-[#24140E]'}>
+                                            {correct} / {total}
+                                          </span>
+                                        ) : '—'}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          ) : (
+                            <div className="px-4 py-3 text-xs text-[#7A6B60]">No submissions recorded yet.</div>
+                          )}
+
+                          {notSubmitted.length > 0 && selectedAdmin.rosterCount > 0 && (
+                            <div className="px-4 py-2.5 bg-[#FAF7F2]/60 border-t border-[#EFE5D8] text-[11px] text-[#7A6B60]">
+                              <span className="font-semibold text-[#4A3B32]">Pending:</span> {notSubmitted.join(', ')}
+                            </div>
+                          )}
                         </div>
-
-                        {submittedEmails.length > 0 && (
-                          <div className="space-y-1.5">
-                            <div className="text-xs font-bold text-[#4A3B32]">Student Responses:</div>
-                            {submittedEmails.map((studentEmail) => {
-                              const sub = subs[studentEmail];
-                              const results: any[] = sub?.questionResults || [];
-                              const correct = results.filter((r: any) => r.isCorrect).length;
-                              const total = results.length;
-                              return (
-                                <div
-                                  key={studentEmail}
-                                  className="px-3 py-2 rounded-lg bg-white border border-[#E0D5C7] flex flex-wrap items-center justify-between gap-2 text-xs"
-                                >
-                                  <div>
-                                    <span className="font-mono font-bold text-[#24140E]">{studentEmail}</span>
-                                    <span className="text-[#7A6B60] ml-2">
-                                      {sub?.submittedAt ? new Date(sub.submittedAt).toLocaleString() : ''}
-                                    </span>
-                                  </div>
-                                  {total > 0 && (
-                                    <span className={`font-bold ${correct === total ? 'text-emerald-700' : 'text-rose-700'}`}>
-                                      Score: {correct}/{total}
-                                    </span>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {notSubmitted.length > 0 && selectedAdmin.rosterCount > 0 && (
-                          <div className="text-xs text-[#7A6B60]">
-                            <strong>Not submitted:</strong> {notSubmitted.join(', ')}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  )}
                 </div>
               )}
-            </section>
 
-            {/* Curriculum Edits */}
-            <section className="bg-white rounded-2xl border border-[#E0D5C7] p-5 shadow-xs space-y-3">
-              <div className="flex items-center space-x-2">
-                <BookOpen className="w-4 h-4 text-[#E05615]" />
-                <h3 className="font-serif font-black text-base text-[#24140E]">
-                  Curriculum Edits ({selectedAdmin.curriculumEditCount} cities modified)
-                </h3>
-              </div>
-              {selectedAdmin.curriculumEditCount === 0 ? (
-                <p className="text-xs text-[#7A6B60] italic">This instructor has not modified any curriculum questions.</p>
-              ) : (
-                <pre className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E0D5C7] text-[11px] font-mono text-[#4A3B32] overflow-x-auto max-h-80">
-                  {JSON.stringify(data.raw.curriculumByAdmin[selectedAdmin.email], null, 2)}
-                </pre>
+              {/* Detail Tab 2: Roster */}
+              {detailTab === 'roster' && (
+                <div className="overflow-x-auto">
+                  {selectedAdmin.roster.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-[#7A6B60]">
+                      No students in this instructor&apos;s roster.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[#FAF7F2] border-b border-[#E0D5C7] text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
+                          <th className="py-2.5 px-5">#</th>
+                          <th className="py-2.5 px-4">Student Email</th>
+                          <th className="py-2.5 px-5 text-right">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFE5D8]">
+                        {selectedAdmin.roster.map((email, idx) => (
+                          <tr key={email}>
+                            <td className="py-2.5 px-5 text-[#7A6B60] tabular-nums w-12">{idx + 1}</td>
+                            <td className="py-2.5 px-4 font-mono text-[#24140E]">{email}</td>
+                            <td className="py-2.5 px-5 text-right">
+                              <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                                Enrolled
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+
+              {/* Detail Tab 3: Curriculum Overrides */}
+              {detailTab === 'curriculum' && (
+                <div className="overflow-x-auto">
+                  {selectedAdmin.curriculumEditCount === 0 ? (
+                    <div className="py-10 text-center text-xs text-[#7A6B60]">
+                      No custom curriculum overrides saved by this instructor.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[#FAF7F2] border-b border-[#E0D5C7] text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
+                          <th className="py-2.5 px-5">City</th>
+                          <th className="py-2.5 px-4">Region / ID</th>
+                          <th className="py-2.5 px-4 text-right">Levels</th>
+                          <th className="py-2.5 px-5 text-right">Questions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFE5D8]">
+                        {(data.raw.curriculumByAdmin[selectedAdmin.email] || []).map((city: any, idx: number) => {
+                          const levels: any[] = Array.isArray(city?.levels) ? city.levels : [];
+                          const questionCount = levels.reduce(
+                            (sum, lvl) => sum + (Array.isArray(lvl?.questions) ? lvl.questions.length : 0),
+                            0
+                          );
+                          return (
+                            <tr key={city?.id || idx}>
+                              <td className="py-2.5 px-5 font-semibold text-[#24140E]">
+                                {city?.name || city?.title || `City ${idx + 1}`}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono text-[#7A6B60]">
+                                {city?.id || '—'}
+                              </td>
+                              <td className="py-2.5 px-4 text-right tabular-nums text-[#24140E]">
+                                {levels.length}
+                              </td>
+                              <td className="py-2.5 px-5 text-right tabular-nums font-semibold text-[#24140E]">
+                                {questionCount}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
               )}
             </section>
           </div>
