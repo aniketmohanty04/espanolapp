@@ -95,7 +95,12 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [emailInput, setEmailInput] = useState<string>('');
   const [passwordInput, setPasswordInput] = useState<string>('');
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(() => {
+    if (typeof window !== 'undefined' && window.sessionStorage?.getItem('aventura_admin_revoked') === '1') {
+      return 'Access revoked: Your admin access has been revoked.';
+    }
+    return null;
+  });
   const [isSubmittingAuth, setIsSubmittingAuth] = useState<boolean>(false);
   const [lockoutSeconds, setLockoutSeconds] = useState<number>(getLockoutRemainingSeconds());
 

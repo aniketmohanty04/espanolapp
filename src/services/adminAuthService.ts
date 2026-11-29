@@ -278,6 +278,12 @@ export async function verifyAdminSessionServer(): Promise<boolean> {
         return false;
       }
       if (res.status === 401 || res.status === 403) {
+        if (res.status === 403) {
+          const data = await res.json().catch(() => null);
+          if (typeof data?.message === 'string' && data.message.toLowerCase().includes('revoked')) {
+            try { window.sessionStorage?.setItem('aventura_admin_revoked', '1'); } catch {}
+          }
+        }
         logoutAdmin();
         return false;
       }
