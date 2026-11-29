@@ -804,22 +804,22 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                   type="button"
                   disabled={revokingAdmin}
                   onClick={async () => {
-                    if (!window.confirm(`Revoke sub-admin access for ${selectedAdmin.email}?`)) return;
+                    if (!window.confirm(`Revoke access and permanently remove ${selectedAdmin.email} from the system?`)) return;
                     setRevokingAdmin(true);
                     const res = await saRemoveAdmin(selectedAdmin.email);
                     setRevokingAdmin(false);
                     if (res.success) {
-                      setAdminActionMessage(`Sub-admin access revoked for ${selectedAdmin.email}.`);
+                      setAdminActionMessage(`Sub-admin ${selectedAdmin.email} has been removed from the system.`);
                       setSelectedAdminEmail(null);
-                      void loadDashboard(true);
+                      void loadDashboard(false);
                     } else {
-                      setDataError(res.error || 'Failed to revoke sub-admin access.');
+                      setDataError(res.error || 'Failed to remove sub-admin.');
                     }
                   }}
                   className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
                 >
                   <UserMinus className="w-3.5 h-3.5" />
-                  <span>{revokingAdmin ? 'Revoking...' : 'Revoke Admin'}</span>
+                  <span>{revokingAdmin ? 'Removing...' : 'Revoke & Remove'}</span>
                 </button>
               </div>
             </div>

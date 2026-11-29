@@ -464,25 +464,79 @@ export default async function handler(req: any, res: any) {
         return res.status(503).json({ error: 'Service Unavailable', message: 'Supabase service key not configured.' });
       }
 
-      const patchRes = await fetch(
-        `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(email)}`,
+      const deleteRes = await fetch(
+        `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(email)}&role=eq.admin`,
         {
-          method: 'PATCH',
+          method: 'DELETE',
           headers: {
-            'Content-Type': 'application/json',
             apikey: serviceKey,
             Authorization: `Bearer ${serviceKey}`,
             Prefer: 'return=minimal'
-          },
-          body: JSON.stringify({
-            role: 'user',
-            updated_at: new Date().toISOString()
-          })
+          }
         }
       );
 
-      if (!patchRes.ok) {
-        return res.status(500).json({ error: 'Database Error', message: 'Failed to revoke sub-admin privileges.' });
+      if (!deleteRes.ok) {
+        return res.status(500).json({ error: 'Database Error', message: 'Failed to remove sub-admin from the system.' });
+      }
+
+      // Clean up this sub-admin's roster, curriculum overrides, and assignments
+      try {
+        const [rostersRow, currRow, asgRow] = await Promise.all([
+          supabaseGet('curriculum_content?id=eq.admin_teachership_rosters&select=data'),
+          supabaseGet('curriculum_content?id=eq.curriculum_by_admin&select=data'),
+          supabaseGet('curriculum_content?id=eq.active_assignments&select=data')
+        ]);
+
+        const nowIso = new Date().toISOString();
+        const saveContent = (id: string, dataVal: any) =>
+          fetch(`${supabaseUrl}/rest/v1/curriculum_content`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: serviceKey,
+              Authorization: `Bearer ${serviceKey}`,
+              Prefer: 'resolution=merge-duplicates,return=minimal'
+            },
+            body: JSON.stringify({
+              id,
+              curriculum_version: 1,
+              data: dataVal,
+              modified_by: 'superadmin',
+              updated_at: nowIso
+            })
+          });
+
+        const updates: Promise<any>[] = [];
+
+        if (Array.isArray(rostersRow) && rostersRow[0]?.data && typeof rostersRow[0].data === 'object') {
+          const rosters = { ...rostersRow[0].data };
+          if (email in rosters) {
+            delete rosters[email];
+            updates.push(saveContent('admin_teachership_rosters', rosters));
+          }
+        }
+
+        if (Array.isArray(currRow) && currRow[0]?.data && typeof currRow[0].data === 'object') {
+          const curr = { ...currRow[0].data };
+          if (email in curr) {
+            delete curr[email];
+            updates.push(saveContent('curriculum_by_admin', curr));
+          }
+        }
+
+        if (Array.isArray(asgRow) && Array.isArray(asgRow[0]?.data)) {
+          const filtered = asgRow[0].data.filter(
+            (a: any) => String(a?.createdBy || '').trim().toLowerCase() !== email
+          );
+          if (filtered.length !== asgRow[0].data.length) {
+            updates.push(saveContent('active_assignments', filtered));
+          }
+        }
+
+        if (updates.length > 0) await Promise.all(updates);
+      } catch {
+        // Non-blocking cleanup
       }
 
       return res.status(200).json({ success: true });
