@@ -32,6 +32,7 @@ import confetti from 'canvas-confetti';
 import { formatLifeTimer } from './OutOfLivesModal';
 import { getEnglishGrammarExplanation } from '../utils/grammarExplanationService';
 import { speakSpanish, stopSpanishSpeech } from '../services/spanishSpeechService';
+import { SpanishPronunciationModal } from './SpanishPronunciationModal';
 
 interface LevelModalProps {
   level: Level;
@@ -87,6 +88,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   // Spanish TTS speaker state (es-ES / es-MX) — speaker only, no user mic recognition
   const [spanishVariant, setSpanishVariant] = useState<'es-ES' | 'es-MX'>('es-ES');
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+  const [showPronunciationModal, setShowPronunciationModal] = useState<boolean>(false);
 
   // Lives / hearts synchronized with game state (max 3)
   const lives = typeof progress.stats.lives === 'number' ? progress.stats.lives : 3;
@@ -118,6 +120,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
     setVocabHintError(null);
     setIsPurchasingHint(false);
     setShowFullTranslation(false);
+    setShowPronunciationModal(false);
     stopSpanishSpeech();
     setIsSpeaking(false);
 
@@ -512,8 +515,8 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const spanishText = currentQuestion.audioText || currentQuestion.dialogue?.prompt || currentQuestion.prompt;
-                      speakSpanish(spanishText, {
+                      const promptOnly = currentQuestion.dialogue?.prompt || currentQuestion.prompt;
+                      speakSpanish(promptOnly, {
                         lang: spanishVariant,
                         rate: 0.88,
                         onStart: () => setIsSpeaking(true),
@@ -580,6 +583,17 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                 >
                   <Lightbulb className="w-4 h-4 text-slate-950 fill-amber-300" />
                   <span>Pista de vocabulario (500 🪙)</span>
+                </button>
+
+                {/* Pronunciación Button (hear any word/option/sentence in ES or MX) */}
+                <button
+                  type="button"
+                  onClick={() => setShowPronunciationModal(true)}
+                  className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full text-xs font-black border transition-all shadow-md bg-[#FFF5D6] hover:bg-[#FDE68A] text-[#B45309] border-[#F3B33D] hover:scale-105 active:scale-95 cursor-pointer"
+                  title="Escuchar pronunciación de cualquier palabra u opción (ES / MX)"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Pronunciación</span>
                 </button>
 
                 {/* Tutor IA Chatbot Button */}
@@ -689,12 +703,34 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                           <span className="leading-tight">{option}</span>
                         </div>
 
-                        {/* Green checkmark on correct */}
-                        {isAnswer && (
-                          <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow font-black text-base shrink-0">
-                            ✓
-                          </div>
-                        )}
+                        <div className="flex items-center space-x-2 shrink-0">
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              speakSpanish(option, { lang: spanishVariant, rate: 0.88 });
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                speakSpanish(option, { lang: spanishVariant, rate: 0.88 });
+                              }
+                            }}
+                            title={`Escuchar "${option}" (${spanishVariant})`}
+                            className="p-1.5 rounded-full bg-[#FAF7F2] hover:bg-[#FFF5D6] text-[#B45309] border border-[#E0D5C7] transition cursor-pointer"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </span>
+
+                          {/* Green checkmark on correct */}
+                          {isAnswer && (
+                            <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow font-black text-base shrink-0">
+                              ✓
+                            </div>
+                          )}
+                        </div>
                       </button>
                     );
                   })}
@@ -1212,6 +1248,18 @@ export const LevelModal: React.FC<LevelModalProps> = ({
           </div>
         </div>
       )}
+
+      <SpanishPronunciationModal
+        isOpen={showPronunciationModal}
+        onClose={() => setShowPronunciationModal(false)}
+        promptText={currentQuestion.dialogue?.prompt || currentQuestion.prompt}
+        choices={
+          shuffledOptions.length > 0
+            ? shuffledOptions
+            : currentQuestion.dialogue?.choices?.map((c) => c.text) || currentQuestion.options || []
+        }
+        initialVariant={spanishVariant}
+      />
 
     </div>
   );

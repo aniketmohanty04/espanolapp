@@ -17,6 +17,7 @@ import {
 } from '../services/adminAuthService';
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
 import { speakSpanish as speakSpanishNative } from '../services/spanishSpeechService';
+import { SpanishPronunciationModal } from './SpanishPronunciationModal';
 import { 
   getActiveCurriculum, 
   isCustomCurriculumActive, 
@@ -576,6 +577,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
 
   // Speech synthesis for Spanish testing (es-ES / es-MX only, never English)
   const [spanishVariant, setSpanishVariant] = useState<'es-ES' | 'es-MX'>('es-ES');
+  const [pronunciationTargetQuestion, setPronunciationTargetQuestion] = useState<Question | null>(null);
   const speakSpanish = (text: string) => {
     if (!text.trim()) return;
     speakSpanishNative(text, { lang: spanishVariant, rate: 0.9 });
@@ -1106,15 +1108,24 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
                         </div>
 
                         <div className="pt-1">
-                          <h4 className="font-bold text-sm text-[#24140E] flex items-center space-x-2">
+                          <h4 className="font-bold text-sm text-[#24140E] flex flex-wrap items-center gap-2">
                             <span>{q.prompt}</span>
                             <button 
                               type="button"
-                              onClick={() => speakSpanish(q.audioText || q.prompt)}
-                              title={`Escuchar pronunciación en español (${spanishVariant})`}
+                              onClick={() => speakSpanish(q.prompt)}
+                              title={`Escuchar pregunta en español (${spanishVariant})`}
                               className="p-1 rounded-md text-[#E05615] hover:bg-orange-50 transition cursor-pointer"
                             >
                               <Volume2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPronunciationTargetQuestion(q)}
+                              title="Abrir reproductor de pronunciación (palabras / opciones / oración)"
+                              className="px-2 py-0.5 rounded-md bg-[#FFF5D6] hover:bg-[#FDE68A] text-[#B45309] border border-[#F3B33D] text-[10px] font-bold inline-flex items-center space-x-1 transition cursor-pointer"
+                            >
+                              <Volume2 className="w-3 h-3" />
+                              <span>Pronunciación</span>
                             </button>
                           </h4>
                           {q.englishPrompt && (
@@ -1401,11 +1412,19 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
                           </button>
                           <button
                             type="button"
-                            onClick={() => speakSpanish(q.audioText || q.prompt)}
+                            onClick={() => speakSpanish(q.prompt)}
                             className="px-2.5 py-1 bg-white hover:bg-orange-50 border border-[#D5C7B5] text-[#C2410C] rounded-lg text-xs font-bold flex items-center space-x-1 transition cursor-pointer"
                           >
                             <Volume2 className="w-3.5 h-3.5" />
                             <span>Escuchar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPronunciationTargetQuestion(q)}
+                            className="px-2.5 py-1 bg-[#FFF5D6] hover:bg-[#FDE68A] border border-[#F3B33D] text-[#B45309] rounded-lg text-xs font-bold flex items-center space-x-1 transition cursor-pointer"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            <span>Pronunciación</span>
                           </button>
                         </div>
                       </div>
@@ -2655,6 +2674,13 @@ create policy "Escritura exclusiva admin" on public.curriculum_overrides
           </div>
         </div>
       )}
+      <SpanishPronunciationModal
+        isOpen={Boolean(pronunciationTargetQuestion)}
+        onClose={() => setPronunciationTargetQuestion(null)}
+        promptText={pronunciationTargetQuestion?.prompt || ''}
+        choices={pronunciationTargetQuestion?.options || []}
+        initialVariant={spanishVariant}
+      />
     </div>
   );
 };

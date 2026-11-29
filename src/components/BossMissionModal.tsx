@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { getEnglishGrammarExplanation } from '../utils/grammarExplanationService';
 import { speakSpanish, stopSpanishSpeech } from '../services/spanishSpeechService';
+import { SpanishPronunciationModal } from './SpanishPronunciationModal';
 
 interface BossMissionModalProps {
   bossMission: BossMission;
@@ -68,6 +69,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   // Spanish TTS speaker state (es-ES / es-MX)
   const [spanishVariant, setSpanishVariant] = useState<'es-ES' | 'es-MX'>('es-ES');
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+  const [showPronunciationModal, setShowPronunciationModal] = useState<boolean>(false);
 
   const currentQuestion: Question = bossMission.questions[currentIndex];
   const currentVocabHints = useMemo(() => currentQuestion ? getQuestionVocabHints(currentQuestion) : [], [currentQuestion]);
@@ -92,6 +94,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
     setVocabHintError(null);
     setIsPurchasingHint(false);
     setShowFullTranslation(false);
+    setShowPronunciationModal(false);
     stopSpanishSpeech();
     setIsSpeaking(false);
 
@@ -488,8 +491,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        const spanishText = currentQuestion.audioText || currentQuestion.prompt;
-                        speakSpanish(spanishText, {
+                        speakSpanish(currentQuestion.prompt, {
                           lang: spanishVariant,
                           rate: 0.88,
                           onStart: () => setIsSpeaking(true),
@@ -502,10 +504,19 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                           ? 'bg-[#E05615] text-white border-[#C2410C] animate-pulse'
                           : 'bg-white hover:bg-amber-50 text-[#B45309] border-[#E0D5C7]'
                       }`}
-                      title={`Escuchar en español (${spanishVariant})`}
+                      title={`Escuchar pregunta en español (${spanishVariant})`}
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                       <span>{isSpeaking ? 'Escuchando…' : 'Escuchar'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowPronunciationModal(true)}
+                      className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold border bg-[#FFF5D6] hover:bg-[#FDE68A] text-[#B45309] border-[#F3B33D] transition cursor-pointer"
+                      title="Escuchar pronunciación de cualquier palabra u opción"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>Pronunciación</span>
                     </button>
                     <button
                       type="button"
@@ -569,11 +580,32 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                           </div>
                           <span>{opt}</span>
                         </div>
-                        {isAnswer && (
-                          <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow font-black text-base shrink-0">
-                            ✓
-                          </div>
-                        )}
+                        <div className="flex items-center space-x-2 shrink-0">
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              speakSpanish(opt, { lang: spanishVariant, rate: 0.88 });
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                speakSpanish(opt, { lang: spanishVariant, rate: 0.88 });
+                              }
+                            }}
+                            title={`Escuchar "${opt}" (${spanishVariant})`}
+                            className="p-1.5 rounded-full bg-[#FAF7F2] hover:bg-[#FFF5D6] text-[#B45309] border border-[#E0D5C7] transition cursor-pointer"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </span>
+                          {isAnswer && (
+                            <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow font-black text-base shrink-0">
+                              ✓
+                            </div>
+                          )}
+                        </div>
                       </button>
                     );
                   })}
@@ -929,6 +961,16 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {currentQuestion && (
+        <SpanishPronunciationModal
+          isOpen={showPronunciationModal}
+          onClose={() => setShowPronunciationModal(false)}
+          promptText={currentQuestion.prompt}
+          choices={shuffledOptions.length > 0 ? shuffledOptions : (currentQuestion.options || [])}
+          initialVariant={spanishVariant}
+        />
       )}
 
     </div>
