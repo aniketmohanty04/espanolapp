@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { supabaseService } from '../services/supabaseClient';
 import { formatLifeTimer } from './OutOfLivesModal';
-import { ALL_CITIES, getCityById } from '../data/citiesData';
+import { ALL_CITIES } from '../data/citiesData';
 
 interface NavbarProps {
   onOpenHub?: () => void;
@@ -65,13 +65,14 @@ export const Navbar: React.FC<NavbarProps> = ({
     : currentUserEmail
     ? currentUserEmail.split('@')[0]
     : progress.profile?.displayName || 'Aventurero';
-  const unlockedIds = progress.unlockedCityIds || ['madrid'];
-  const activeCity = getCityById(unlockedIds[unlockedIds.length - 1] || 'madrid') || ALL_CITIES[0];
-  const completedInCity = activeCity.levels.filter(l => Boolean(progress.completedLevels[l.id])).length;
-  const unfinishedLevel = activeCity.levels.find(l => !progress.completedLevels[l.id]);
-  const currentLevelNum = unfinishedLevel ? unfinishedLevel.levelNumber : activeCity.levels.length;
-  const cityProgressPercent = activeCity.levels.length > 0
-    ? Math.min(100, Math.round((completedInCity / activeCity.levels.length) * 100))
+  const totalLevelsAll = ALL_CITIES.reduce((sum, city) => sum + city.levels.length, 0);
+  const completedLevelsCount = ALL_CITIES.reduce(
+    (sum, city) => sum + city.levels.filter(l => Boolean(progress.completedLevels[l.id])).length,
+    0
+  );
+  const remainingLevelsCount = Math.max(0, totalLevelsAll - completedLevelsCount);
+  const overallProgressPercent = totalLevelsAll > 0
+    ? Math.min(100, Math.round((completedLevelsCount / totalLevelsAll) * 100))
     : 0;
 
   const handleNavClick = (callback: () => void) => {
@@ -263,16 +264,22 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <p className="text-[10px] text-[#7A6B60] truncate font-mono mt-0.5">{currentUserEmail}</p>
                   )}
                   <div className="flex items-center space-x-2 text-[11px] text-[#B45309] font-bold mt-0.5">
-                    <span>{activeCity.name} • Level {currentLevelNum}/{activeCity.levels.length}</span>
+                    <span>{completedLevelsCount}/{totalLevelsAll} done</span>
+                    <span>•</span>
+                    <span>{remainingLevelsCount} to go</span>
                     <span>•</span>
                     <span className="text-[#8C7A6B]">{progress.stats.xp} XP</span>
                   </div>
-                  {/* City level progress bar */}
+                  {/* Overall course progress bar (completed vs remaining) */}
                   <div className="w-full bg-[#EADFCF] rounded-full h-1.5 mt-1.5 overflow-hidden">
                     <div 
                       className="bg-gradient-to-r from-[#E05615] to-[#F3B33D] h-full rounded-full transition-all"
-                      style={{ width: `${cityProgressPercent}%` }}
+                      style={{ width: `${overallProgressPercent}%` }}
                     />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-[#7A6B60] font-semibold mt-1">
+                    <span>{overallProgressPercent}% completed</span>
+                    <span>{100 - overallProgressPercent}% remaining</span>
                   </div>
                 </div>
               </div>
