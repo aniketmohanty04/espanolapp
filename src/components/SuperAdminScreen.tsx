@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
 import {
   Shield,
   Lock,
@@ -137,8 +138,8 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     saSession().then((ok) => setPhase(ok ? 'dashboard' : 'login'));
   }, []);
 
-  const loadDashboard = useCallback(async () => {
-    setDataLoading(true);
+  const loadDashboard = useCallback(async (silent = false) => {
+    if (!silent) setDataLoading(true);
     setDataError('');
     const d = await saDashboard();
     if (d) {
@@ -147,11 +148,26 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
       setDataError('Session expired or failed to load data. Please sign in again.');
       setPhase('login');
     }
-    setDataLoading(false);
+    if (!silent) setDataLoading(false);
   }, []);
 
   useEffect(() => {
-    if (phase === 'dashboard') loadDashboard();
+    if (phase !== 'dashboard') return;
+    loadDashboard(false);
+
+    const syncSilent = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void loadDashboard(true);
+    };
+
+    const intervalId = window.setInterval(syncSilent, 30_000);
+    window.addEventListener('focus', syncSilent);
+    document.addEventListener('visibilitychange', syncSilent);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncSilent);
+      document.removeEventListener('visibilitychange', syncSilent);
+    };
   }, [phase, loadDashboard]);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -176,6 +192,12 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     setSelectedAdminEmail(null);
     setPhase('login');
   };
+
+  // Expire super-admin session after 4 minutes of inactivity
+  useIdleSessionTimeout(phase === 'dashboard', 4 * 60 * 1000, () => {
+    void handleLogout();
+    setLoginError('Session expired after 4 minutes of inactivity. Please sign in again.');
+  });
 
   const selectedAdmin = useMemo(() => {
     if (!data || !selectedAdminEmail) return null;
@@ -342,7 +364,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
             )}
 
             <button
-              onClick={loadDashboard}
+              onClick={() => void loadDashboard(false)}
               disabled={dataLoading}
               className="px-3 py-1.5 rounded-lg border border-[#D5C7B5] bg-white hover:bg-[#FAF7F2] text-[#24140E] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
             >

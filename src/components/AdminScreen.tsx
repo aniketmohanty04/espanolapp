@@ -15,6 +15,7 @@ import {
   getLockoutRemainingSeconds,
   getAdminEmail
 } from '../services/adminAuthService';
+import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
 import { 
   getActiveCurriculum, 
   isCustomCurriculumActive, 
@@ -171,13 +172,25 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     loadAdminRoster(getAdminEmail() || 'admin').then(setAdminRoster);
     loadRegisteredStudents().then(setRegisteredStudents);
 
-    const timer = window.setInterval(() => {
+    const syncAdminData = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       loadAdminSubmissions().then(setAdminSubmissions);
       loadRegisteredStudents().then(setRegisteredStudents);
-    }, 30_000);
+      loadAdminRoster(getAdminEmail() || 'admin').then(setAdminRoster);
+      loadAdminOwnAssignments().then((cloud) => {
+        setAssignmentsList(cloud);
+      });
+    };
 
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(syncAdminData, 30_000);
+    window.addEventListener('focus', syncAdminData);
+    document.addEventListener('visibilitychange', syncAdminData);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncAdminData);
+      document.removeEventListener('visibilitychange', syncAdminData);
+    };
   }, [isAuthenticated]);
 
   const handleSelectSuggestedStudent = async (student: RegisteredStudent) => {
@@ -480,6 +493,12 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
       window.history.replaceState(null, '', '/admin/login');
     }
   };
+
+  // Expire admin session after 4 minutes of inactivity
+  useIdleSessionTimeout(isAuthenticated, 4 * 60 * 1000, () => {
+    void handleLogout();
+    setAuthError('Session expired after 4 minutes of inactivity. Please sign in again.');
+  });
 
   // Handle Revert to Factory Defaults
   const handleResetToDefaults = () => {
