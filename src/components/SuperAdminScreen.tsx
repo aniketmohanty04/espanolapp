@@ -8,6 +8,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
 import { getFactoryDefaultCities } from '../services/adminCurriculumService';
+import { notifySubAdminChange } from '../services/adminControlChannel';
 import {
   Shield,
   Lock,
@@ -809,6 +810,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                     const res = await saRemoveAdmin(selectedAdmin.email);
                     setRevokingAdmin(false);
                     if (res.success) {
+                      void notifySubAdminChange(selectedAdmin.email, 'revoked');
                       setAdminActionMessage(`Sub-admin ${selectedAdmin.email} has been removed from the system.`);
                       setSelectedAdminEmail(null);
                       void loadDashboard(false);
@@ -1075,6 +1077,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                 const res = await saCreateAdmin(newAdminEmail, newAdminPassword, newAdminName);
                 setAddAdminSaving(false);
                 if (res.success) {
+                  void notifySubAdminChange(newAdminEmail.trim().toLowerCase(), 'updated');
                   setShowAddAdminModal(false);
                   setAdminActionMessage(
                     res.updated

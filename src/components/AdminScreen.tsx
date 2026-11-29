@@ -16,6 +16,7 @@ import {
   getAdminEmail
 } from '../services/adminAuthService';
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
+import { subscribeSubAdminChanges } from '../services/adminControlChannel';
 import { speakSpanish as speakSpanishNative } from '../services/spanishSpeechService';
 import { SpanishPronunciationModal } from './SpanishPronunciationModal';
 import { 
@@ -174,16 +175,6 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     loadAdminRoster(getAdminEmail() || 'admin').then(setAdminRoster);
     loadRegisteredStudents().then(setRegisteredStudents);
 
-    const checkRevocation = async () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      const stillValid = await verifyAdminSessionServer();
-      if (!stillValid) {
-        logoutAdmin();
-        setIsAuthenticated(false);
-        setAuthError('Your admin access has been revoked or expired.');
-      }
-    };
-
     const syncAdminData = async () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const stillValid = await verifyAdminSessionServer();
@@ -201,13 +192,24 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
       });
     };
 
-    const revokeHeartbeat = window.setInterval(checkRevocation, 2_000);
+    // Instant push notification from Master Super-Admin (zero polling overhead)
+    const unsubscribeAdminControl = subscribeSubAdminChanges(getAdminEmail(), async (evt) => {
+      if (evt.action === 'revoked') {
+        await verifyAdminSessionServer();
+        logoutAdmin();
+        setIsAuthenticated(false);
+        setAuthError('Your admin access has been revoked by the Master Super-Admin.');
+      } else if (evt.action === 'updated') {
+        void syncAdminData();
+      }
+    });
+
     const timer = window.setInterval(syncAdminData, 30_000);
     window.addEventListener('focus', syncAdminData);
     document.addEventListener('visibilitychange', syncAdminData);
 
     return () => {
-      window.clearInterval(revokeHeartbeat);
+      unsubscribeAdminControl();
       window.clearInterval(timer);
       window.removeEventListener('focus', syncAdminData);
       document.removeEventListener('visibilitychange', syncAdminData);
