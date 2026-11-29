@@ -182,11 +182,6 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
 
   const activeQuizState = quizContextOverride !== undefined ? quizContextOverride : contextQuizState;
 
-  // Screen exclusion rule: Never render on landing page / auth screen
-  if (currentScreen === 'welcome' || currentScreen === 'auth' || !currentUserEmail) {
-    return null;
-  }
-
   // Quiz Lock evaluation (STRICT: Unanswered active quiz questions lock the tutor)
   const isQuizActive = Boolean(activeQuizState?.isActive);
   const isQuizAnswered = Boolean(activeQuizState?.isAnswered);
@@ -341,7 +336,11 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
     };
   }, [isDragging]);
 
-  // Stop voice recognition on unmount or when chat closes
+  // Screen exclusion rule: Never render on landing page / auth screen (evaluated after all hooks)
+  if (currentScreen === 'welcome' || currentScreen === 'auth' || !currentUserEmail) {
+    return null;
+  }
+
   // Send message
   const handleSendMessage = async (customText?: string) => {
     // STRICT LOCK CHECK: Never send or process if locked!

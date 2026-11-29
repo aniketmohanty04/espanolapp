@@ -219,31 +219,6 @@ export const CityScreen: React.FC<CityScreenProps> = ({
 
   const isCityUnlocked = progress.unlockedCityIds.includes(city.id);
 
-  if (!isCityUnlocked) {
-    return (
-      <div className="min-h-screen bg-[#FAF7F2] p-8 flex flex-col items-center justify-center text-center">
-        <div className="w-16 h-16 rounded-full bg-slate-200 border-2 border-slate-300 flex items-center justify-center text-slate-600 mb-4 shadow-sm">
-          <Lock className="w-8 h-8 text-slate-700" />
-        </div>
-        <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-black uppercase tracking-wider mb-2">
-          Módulo {city.moduleIndex} • Ciudad Bloqueada
-        </span>
-        <h2 className="text-3xl font-black text-[#24140E] font-serif mb-2">
-          {city.name} aún no está desbloqueada
-        </h2>
-        <p className="text-sm text-[#7A6B60] max-w-md mb-6 leading-relaxed">
-          Para explorar {city.name} y acceder a sus 10 misiones, primero debes completar las misiones anteriores y derrotar al jefe de la ciudad previa.
-        </p>
-        <button
-          onClick={onBackToMap}
-          className="px-6 py-3 rounded-full bg-[#E05615] hover:bg-[#C9470C] text-white font-black text-sm shadow-md transition-transform hover:scale-105 active:scale-95 cursor-pointer"
-        >
-          ← Back to Home
-        </button>
-      </div>
-    );
-  }
-
   const getTierBadge = (tier: DifficultyTier) => {
     switch (tier) {
       case 'easy':
@@ -341,6 +316,31 @@ export const CityScreen: React.FC<CityScreenProps> = ({
       }
     }
   } : undefined, [city.bossMission, isBossPassed, allLevelsDone, completedLevels.length, onOpenBoss]);
+
+  if (!isCityUnlocked) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F2] p-8 flex flex-col items-center justify-center text-center">
+        <div className="w-16 h-16 rounded-full bg-slate-200 border-2 border-slate-300 flex items-center justify-center text-slate-600 mb-4 shadow-sm">
+          <Lock className="w-8 h-8 text-slate-700" />
+        </div>
+        <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-black uppercase tracking-wider mb-2">
+          Módulo {city.moduleIndex} • Ciudad Bloqueada
+        </span>
+        <h2 className="text-3xl font-black text-[#24140E] font-serif mb-2">
+          {city.name} aún no está desbloqueada
+        </h2>
+        <p className="text-sm text-[#7A6B60] max-w-md mb-6 leading-relaxed">
+          Para explorar {city.name} y acceder a sus 10 misiones, primero debes completar las misiones anteriores y derrotar al jefe de la ciudad previa.
+        </p>
+        <button
+          onClick={onBackToMap}
+          className="px-6 py-3 rounded-full bg-[#E05615] hover:bg-[#C9470C] text-white font-black text-sm shadow-md transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+        >
+          ← Back to Home
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-[calc(100vh-68px)] p-4 sm:p-6 max-w-6xl mx-auto flex flex-col gap-6">

@@ -86,11 +86,11 @@ create table if not exists public.curriculum_content (
 
 alter table public.curriculum_content enable row level security;
 
--- 1. Anyone (including students) can READ the published curriculum
+-- 1. Only backend service_role can read curriculum_content (assignments, rosters, submissions, per-admin overrides)
 drop policy if exists "Public Read Curriculum" on public.curriculum_content;
 create policy "Public Read Curriculum" on public.curriculum_content
   for select
-  using (true);
+  using (auth.role() = 'service_role');
 
 -- 2. Only authenticated admins or service_role can WRITE, UPDATE or DELETE curriculum content
 drop policy if exists "Admin Modify Curriculum" on public.curriculum_content;

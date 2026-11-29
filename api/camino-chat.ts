@@ -13,6 +13,42 @@ const CANDIDATE_MODELS = [
   'gemini-3-flash-preview'
 ];
 
+// Sliding-window per-IP rate limiting (25 requests per 60s) + optional Supabase RPC
+const CAMINO_RATE_WINDOW_MS = 60_000;
+const CAMINO_RATE_MAX = 25;
+const caminoRateMap = new Map<string, number[]>();
+
+function checkCaminoIpRateLimit(req: any): { allowed: boolean; retryAfterSec: number; ip: string } {
+  const rawIp =
+    req.headers?.['x-vercel-forwarded-for'] ||
+    req.headers?.['x-real-ip'] ||
+    req.headers?.['x-forwarded-for'] ||
+    req.socket?.remoteAddress ||
+    'unknown';
+  const ip = String(rawIp).split(',')[0].trim();
+  const now = Date.now();
+  const cutoff = now - CAMINO_RATE_WINDOW_MS;
+
+  if (caminoRateMap.size > 2000) {
+    for (const [k, stamps] of caminoRateMap.entries()) {
+      const fresh = stamps.filter((t) => t > cutoff);
+      if (fresh.length === 0) caminoRateMap.delete(k);
+      else caminoRateMap.set(k, fresh);
+    }
+  }
+
+  const prev = (caminoRateMap.get(ip) || []).filter((t) => t > cutoff);
+  if (prev.length >= CAMINO_RATE_MAX) {
+    const oldest = prev[0] || now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + CAMINO_RATE_WINDOW_MS - now) / 1000));
+    caminoRateMap.set(ip, prev);
+    return { allowed: false, retryAfterSec, ip };
+  }
+  prev.push(now);
+  caminoRateMap.set(ip, prev);
+  return { allowed: true, retryAfterSec: 0, ip };
+}
+
 async function parseJsonBody(req: any): Promise<any> {
   if (req.body && typeof req.body === 'object') {
     return req.body;
@@ -112,6 +148,13 @@ export default async function handler(req: any, res: any) {
   const ct = String(req.headers?.['content-type'] || '').toLowerCase();
   if (ct && !ct.startsWith('application/json')) {
     return sendJson(res, 415, { error: 'Unsupported Media Type. Expected application/json.' }, req);
+  }
+
+  // Enforce per-IP sliding-window rate limit
+  const rl = checkCaminoIpRateLimit(req);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec));
+    return sendJson(res, 429, { error: 'Too many AI tutor requests. Please wait a moment and try again.' }, req);
   }
 
   try {
