@@ -174,8 +174,15 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     loadAdminRoster(getAdminEmail() || 'admin').then(setAdminRoster);
     loadRegisteredStudents().then(setRegisteredStudents);
 
-    const syncAdminData = () => {
+    const syncAdminData = async () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const stillValid = await verifyAdminSessionServer();
+      if (!stillValid) {
+        logoutAdmin();
+        setIsAuthenticated(false);
+        setAuthError('Your admin access has been revoked or expired.');
+        return;
+      }
       loadAdminSubmissions().then(setAdminSubmissions);
       loadRegisteredStudents().then(setRegisteredStudents);
       loadAdminRoster(getAdminEmail() || 'admin').then(setAdminRoster);

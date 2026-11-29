@@ -184,5 +184,52 @@ export async function requireAdmin(
     return null;
   }
 
+  // Real-time revocation check against Supabase for DB-backed sub-admins
+  if (payload.userId !== 'env-admin-01' && payload.email) {
+    const supabaseUrl = (process.env?.SUPABASE_URL || process.env?.VITE_SUPABASE_URL || '').trim();
+    const serviceKey = (process.env?.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    if (supabaseUrl && serviceKey) {
+      try {
+        const dbRes = await fetch(
+          `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(payload.email.trim().toLowerCase())}&select=role`,
+          {
+            headers: {
+              apikey: serviceKey,
+              Authorization: `Bearer ${serviceKey}`
+            }
+          }
+        );
+        if (dbRes.ok) {
+          const rows = await dbRes.json();
+          const currentRole = Array.isArray(rows) && rows.length > 0 ? rows[0]?.role : null;
+          if (currentRole !== 'admin') {
+            if (res) {
+              const isSecure =
+                process.env?.VERCEL === '1' ||
+                process.env?.NODE_ENV === 'production' ||
+                req.headers?.['x-forwarded-proto'] === 'https';
+              const clearFlags = [
+                'aventura_admin_token=',
+                'HttpOnly',
+                'SameSite=Strict',
+                'Path=/',
+                'Max-Age=0'
+              ];
+              if (isSecure) clearFlags.push('Secure');
+              res.setHeader('Set-Cookie', clearFlags.join('; '));
+              res.status(403).json({
+                error: 'Forbidden',
+                message: 'Admin privileges have been revoked.'
+              });
+            }
+            return null;
+          }
+        }
+      } catch {
+        // Non-blocking fallback if transient network error
+      }
+    }
+  }
+
   return payload;
 }
