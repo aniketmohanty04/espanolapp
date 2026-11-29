@@ -193,28 +193,8 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [showLockedToast, setShowLockedToast] = useState<boolean>(false);
 
-  // Chat conversation state
-  const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    try {
-      const saved = sessionStorage.getItem('camino_chat_history');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const valid = parsed.filter(
-            (m: any) =>
-              m &&
-              typeof m === 'object' &&
-              (m.sender === 'user' || m.sender === 'camino') &&
-              typeof m.text === 'string'
-          );
-          if (valid.length > 0) return valid;
-        }
-      }
-    } catch {
-      // fallback
-    }
-    return INITIAL_MESSAGES;
-  });
+  // Chat conversation state (ephemeral — cleared when chat is closed)
+  const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
 
   const [inputValue, setInputValue] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -233,14 +213,20 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  // Persist messages in session
+  // Clear any legacy stored chat history and reset when chat is closed
   useEffect(() => {
     try {
-      sessionStorage.setItem('camino_chat_history', JSON.stringify(messages));
+      sessionStorage.removeItem('camino_chat_history');
     } catch {
-      // fallback
+      // ignore
     }
-  }, [messages]);
+    if (!isOpen) {
+      setMessages(INITIAL_MESSAGES);
+      setInputValue('');
+      setLastFailedQuery(null);
+      setIsMinimized(false);
+    }
+  }, [isOpen]);
 
   // When question becomes active and unanswered, close/hide chat and disable input
   useEffect(() => {
@@ -539,7 +525,13 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
               </button>
               <button
                 data-testid="close-chatbot-btn"
-                onClick={() => setIsOpen(false)}
+                onClick={() => {
+                  setIsOpen(false);
+                  setMessages(INITIAL_MESSAGES);
+                  setInputValue('');
+                  setLastFailedQuery(null);
+                  setIsMinimized(false);
+                }}
                 title="Cerrar ventana"
                 className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-xs transition cursor-pointer"
               >
