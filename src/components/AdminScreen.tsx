@@ -174,6 +174,16 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     loadAdminRoster(getAdminEmail() || 'admin').then(setAdminRoster);
     loadRegisteredStudents().then(setRegisteredStudents);
 
+    const checkRevocation = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const stillValid = await verifyAdminSessionServer();
+      if (!stillValid) {
+        logoutAdmin();
+        setIsAuthenticated(false);
+        setAuthError('Your admin access has been revoked or expired.');
+      }
+    };
+
     const syncAdminData = async () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const stillValid = await verifyAdminSessionServer();
@@ -191,11 +201,13 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
       });
     };
 
+    const revokeHeartbeat = window.setInterval(checkRevocation, 2_000);
     const timer = window.setInterval(syncAdminData, 30_000);
     window.addEventListener('focus', syncAdminData);
     document.addEventListener('visibilitychange', syncAdminData);
 
     return () => {
+      window.clearInterval(revokeHeartbeat);
       window.clearInterval(timer);
       window.removeEventListener('focus', syncAdminData);
       document.removeEventListener('visibilitychange', syncAdminData);
