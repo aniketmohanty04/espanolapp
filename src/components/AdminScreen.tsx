@@ -1602,7 +1602,7 @@ create policy "Escritura exclusiva admin" on public.curriculum_overrides
                     <span>My Teachership Roster ({adminRoster.length} students)</span>
                   </h3>
                   <p className="text-[11px] text-[#6B584D]">
-                    Add your students&apos; email IDs ({getAdminEmail() || 'your account'}) to track who submitted and who did not.
+                    Add your students&apos; email IDs to track who submitted and who did not.
                   </p>
                 </div>
               </div>
