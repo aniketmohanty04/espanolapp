@@ -419,17 +419,21 @@ export default async function handler(req: any, res: any) {
             Prefer: 'return=minimal'
           },
           body: JSON.stringify({
+            id: crypto.randomUUID(),
             email,
             display_name: displayName,
             password_hash: passwordHash,
             role: 'admin',
             progress: {},
-            created_at: nowIso,
             updated_at: nowIso
           })
         });
         if (!insertRes.ok) {
-          return res.status(500).json({ error: 'Database Error', message: 'Failed to create sub-admin account.' });
+          const errText = await insertRes.text().catch(() => '');
+          return res.status(500).json({
+            error: 'Database Error',
+            message: `Failed to create sub-admin account.${errText ? ` (${errText.slice(0, 140)})` : ''}`
+          });
         }
       }
 
