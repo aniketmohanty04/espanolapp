@@ -72,6 +72,57 @@ async function getAdminsForStudent(url: string, serviceKey: string, studentEmail
   return admins;
 }
 
+async function getOtherAdminsStudentOwners(
+  url: string,
+  serviceKey: string,
+  currentAdminEmail: string
+): Promise<Map<string, { adminEmail: string; adminName: string }>> {
+  const owners = new Map<string, { adminEmail: string; adminName: string }>();
+  const currentKey = String(currentAdminEmail || '').trim().toLowerCase();
+  const rosters = await getAllRosters(url, serviceKey);
+
+  // Fetch admin display names in one small query
+  const adminNames = new Map<string, string>();
+  try {
+    const res = await fetch(
+      `${url}/rest/v1/player_progress?role=eq.admin&select=email,display_name`,
+      {
+        headers: {
+          'apikey': serviceKey,
+          'Authorization': `Bearer ${serviceKey}`
+        }
+      }
+    );
+    if (res.ok) {
+      const rows = await res.json();
+      if (Array.isArray(rows)) {
+        for (const r of rows) {
+          if (r?.email) {
+            const em = String(r.email).trim().toLowerCase();
+            const nm = String(r.display_name || em.split('@')[0] || em).trim();
+            adminNames.set(em, nm);
+          }
+        }
+      }
+    }
+  } catch {
+    // fallback to email prefix
+  }
+
+  for (const [adm, students] of Object.entries(rosters)) {
+    const admKey = adm.trim().toLowerCase();
+    if (!admKey || admKey === currentKey || !Array.isArray(students)) continue;
+    const admName = adminNames.get(admKey) || admKey.split('@')[0] || admKey;
+    for (const s of students) {
+      const stEmail = String(s || '').trim().toLowerCase();
+      if (stEmail && !owners.has(stEmail)) {
+        owners.set(stEmail, { adminEmail: admKey, adminName: admName });
+      }
+    }
+  }
+  return owners;
+}
+
 async function findUnregisteredEmails(url: string, serviceKey: string, emails: string[]): Promise<string[]> {
   if (emails.length === 0) return [];
   try {
@@ -193,21 +244,35 @@ export default async function handler(req: any, res: any) {
           const endpoint = qRaw
             ? `${url}/rest/v1/player_progress?select=email,display_name&or=(email.ilike.${encodeURIComponent(qRaw)}*,display_name.ilike.${encodeURIComponent(qRaw)}*)&order=email.asc&limit=20`
             : `${url}/rest/v1/player_progress?select=email,display_name&order=email.asc&limit=500`;
-          const response = await fetch(endpoint, {
-            headers: {
-              'apikey': serviceKey,
-              'Authorization': `Bearer ${serviceKey}`
-            }
-          });
+          const adminKey = String(admin.email || '').trim().toLowerCase();
+          const [response, otherOwners] = await Promise.all([
+            fetch(endpoint, {
+              headers: {
+                'apikey': serviceKey,
+                'Authorization': `Bearer ${serviceKey}`
+              }
+            }),
+            getOtherAdminsStudentOwners(url, serviceKey, adminKey)
+          ]);
           if (!response.ok) return res.status(200).json({ success: true, students: [] });
           const rows = await response.json();
           const students = Array.isArray(rows)
             ? rows
                 .filter((r: any) => r?.email)
-                .map((r: any) => ({
-                  email: String(r.email).trim().toLowerCase(),
-                  displayName: String(r.display_name || r.email.split('@')[0] || 'Student').trim()
-                }))
+                .map((r: any) => {
+                  const em = String(r.email).trim().toLowerCase();
+                  const owner = otherOwners.get(em);
+                  return {
+                    email: em,
+                    displayName: String(r.display_name || em.split('@')[0] || 'Student').trim(),
+                    ...(owner
+                      ? {
+                          assignedToAdminEmail: owner.adminEmail,
+                          assignedToAdminName: owner.adminName
+                        }
+                      : {})
+                  };
+                })
             : [];
           return res.status(200).json({ success: true, students });
         } catch {
@@ -421,7 +486,20 @@ export default async function handler(req: any, res: any) {
 
         const rosters = await getAllRosters(url, serviceKey);
         const adminKey = String(admin.email || '').trim().toLowerCase();
-        rosters[adminKey] = cleanedStudents;
+        const otherOwners = await getOtherAdminsStudentOwners(url, serviceKey, adminKey);
+
+        const allowedStudents: string[] = [];
+        const alreadyAssigned: { email: string; adminEmail: string; adminName: string }[] = [];
+        for (const st of cleanedStudents) {
+          const owner = otherOwners.get(st);
+          if (owner) {
+            alreadyAssigned.push({ email: st, adminEmail: owner.adminEmail, adminName: owner.adminName });
+          } else {
+            allowedStudents.push(st);
+          }
+        }
+
+        rosters[adminKey] = allowedStudents;
 
         const upsertRoster = await fetch(`${url}/rest/v1/curriculum_content`, {
           method: 'POST',
@@ -443,8 +521,8 @@ export default async function handler(req: any, res: any) {
         if (!upsertRoster.ok) {
           return res.status(502).json({ error: 'Failed to save teachership roster.' });
         }
-        await recordAuditLog(adminKey, 'update_teachership_roster', { count: cleanedStudents.length });
-        return res.status(200).json({ success: true, students: cleanedStudents });
+        await recordAuditLog(adminKey, 'update_teachership_roster', { count: allowedStudents.length });
+        return res.status(200).json({ success: true, students: allowedStudents, alreadyAssigned });
       }
 
       if (!body || typeof body !== 'object' || !Array.isArray(body.assignments) || body.assignments.length > 200) {

@@ -202,6 +202,14 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
       setNotification({ message: `${student.displayName} (${student.email}) is already in your roster.`, type: 'info' });
       return;
     }
+    if (student.assignedToAdminEmail) {
+      setRosterEmailInput('');
+      setNotification({
+        message: `${student.displayName} (${student.email}) is under ${student.assignedToAdminName || student.assignedToAdminEmail}.`,
+        type: 'info'
+      });
+      return;
+    }
     const nextRoster = [...adminRoster, student.email];
     setIsSavingRoster(true);
     const res = await saveAdminRoster(getAdminEmail() || 'admin', nextRoster);
@@ -209,10 +217,18 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     if (res.success) {
       setAdminRoster(res.students);
       setRosterEmailInput('');
-      setNotification({
-        message: `Added ${student.displayName} (${student.email}) to your teachership roster.`,
-        type: 'success'
-      });
+      if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
+        const conflict = res.alreadyAssigned[0];
+        setNotification({
+          message: `${conflict.email} is under ${conflict.adminName}.`,
+          type: 'info'
+        });
+      } else {
+        setNotification({
+          message: `Added ${student.displayName} (${student.email}) to your teachership roster.`,
+          type: 'success'
+        });
+      }
     } else {
       setNotification({
         message: res.error || 'Failed to add student to roster.',
@@ -238,10 +254,20 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     if (res.success) {
       setAdminRoster(res.students);
       setRosterEmailInput('');
-      setNotification({
-        message: `Saved ${res.students.length} registered student(s) in your teachership roster.`,
-        type: 'success'
-      });
+      if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
+        const listText = res.alreadyAssigned
+          .map(c => `${c.email} (under ${c.adminName})`)
+          .join(', ');
+        setNotification({
+          message: `Already assigned to another instructor: ${listText}.`,
+          type: 'info'
+        });
+      } else {
+        setNotification({
+          message: `Saved ${res.students.length} registered student(s) in your teachership roster.`,
+          type: 'success'
+        });
+      }
     } else {
       setNotification({
         message: res.error || 'Failed to add student(s) to roster.',
@@ -1708,6 +1734,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_overrides
                             </span>
                             {alreadyAdded ? (
                               <span className="text-[10px] font-bold text-emerald-700 shrink-0">✓ Added</span>
+                            ) : s.assignedToAdminEmail ? (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                                Under {s.assignedToAdminName || s.assignedToAdminEmail}
+                              </span>
                             ) : (
                               <span className="text-[10px] font-bold text-[#E05615] shrink-0">+ Add</span>
                             )}

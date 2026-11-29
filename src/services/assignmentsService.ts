@@ -280,6 +280,8 @@ export async function loadAdminRoster(adminEmail: string): Promise<string[]> {
 export interface RegisteredStudent {
   email: string;
   displayName: string;
+  assignedToAdminEmail?: string;
+  assignedToAdminName?: string;
 }
 
 export interface StudentPrefixIndex {
@@ -302,7 +304,9 @@ export function buildStudentPrefixIndex(students: RegisteredStudent[]): StudentP
     seenEmails.add(email);
     const entry: RegisteredStudent = {
       email,
-      displayName: (s.displayName || email.split('@')[0] || 'Student').trim()
+      displayName: (s.displayName || email.split('@')[0] || 'Student').trim(),
+      assignedToAdminEmail: s.assignedToAdminEmail,
+      assignedToAdminName: s.assignedToAdminName
     };
     deduped.push(entry);
 
@@ -380,7 +384,12 @@ export async function loadRegisteredStudents(query?: string): Promise<Registered
 export async function saveAdminRoster(
   adminEmail: string,
   students: string[]
-): Promise<{ success: boolean; students: string[]; error?: string }> {
+): Promise<{
+  success: boolean;
+  students: string[];
+  alreadyAssigned?: { email: string; adminEmail: string; adminName: string }[];
+  error?: string;
+}> {
   const cleaned = Array.from(
     new Set(
       students
@@ -406,8 +415,22 @@ export async function saveAdminRoster(
       credentials: 'include',
       body: JSON.stringify({ action: 'save_roster', students: cleaned })
     });
-    if (res.ok) return { success: true, students: cleaned };
     const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      const serverStudents = Array.isArray(data.students) ? data.students : cleaned;
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          window.localStorage.setItem(key, JSON.stringify(serverStudents));
+        } catch {
+          // ignore
+        }
+      }
+      return {
+        success: true,
+        students: serverStudents,
+        alreadyAssigned: Array.isArray(data.alreadyAssigned) ? data.alreadyAssigned : []
+      };
+    }
     return { success: false, students: cleaned, error: data.message || data.error || `HTTP ${res.status}` };
   } catch {
     return { success: false, students: cleaned, error: 'Network error saving roster' };
