@@ -16,6 +16,7 @@ import {
   getAdminEmail
 } from '../services/adminAuthService';
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
+import { speakSpanish as speakSpanishNative } from '../services/spanishSpeechService';
 import { 
   getActiveCurriculum, 
   isCustomCurriculumActive, 
@@ -573,15 +574,11 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Speech synthesis for Spanish testing
+  // Speech synthesis for Spanish testing (es-ES / es-MX only, never English)
+  const [spanishVariant, setSpanishVariant] = useState<'es-ES' | 'es-MX'>('es-ES');
   const speakSpanish = (text: string) => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'es-ES';
-      utterance.rate = 0.9;
-      window.speechSynthesis.speak(utterance);
-    }
+    if (!text.trim()) return;
+    speakSpanishNative(text, { lang: spanishVariant, rate: 0.9 });
   };
 
   // Filtered questions
@@ -1046,15 +1043,37 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
                   </p>
                 </div>
 
-                <div className="relative w-full sm:w-64">
-                  <Search className="w-3.5 h-3.5 text-[#A89A8E] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Buscar preguntas o respuestas..."
-                    className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#D5C7B5] rounded-xl text-xs focus:outline-none focus:ring-1 focus:ring-[#E05615]"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center rounded-xl border border-[#D5C7B5] bg-white p-0.5 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setSpanishVariant('es-ES')}
+                      className={`px-2 py-1 rounded-lg transition cursor-pointer ${
+                        spanishVariant === 'es-ES' ? 'bg-[#E05615] text-white' : 'text-[#7A6B60] hover:text-[#24140E]'
+                      }`}
+                    >
+                      ES España
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSpanishVariant('es-MX')}
+                      className={`px-2 py-1 rounded-lg transition cursor-pointer ${
+                        spanishVariant === 'es-MX' ? 'bg-[#E05615] text-white' : 'text-[#7A6B60] hover:text-[#24140E]'
+                      }`}
+                    >
+                      MX México
+                    </button>
+                  </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-[#A89A8E] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Buscar preguntas o respuestas..."
+                      className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#D5C7B5] rounded-xl text-xs focus:outline-none focus:ring-1 focus:ring-[#E05615]"
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -1089,15 +1108,14 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
                         <div className="pt-1">
                           <h4 className="font-bold text-sm text-[#24140E] flex items-center space-x-2">
                             <span>{q.prompt}</span>
-                            {q.audioText && (
-                              <button 
-                                onClick={() => speakSpanish(q.audioText || q.prompt)}
-                                title="Escuchar pronunciación"
-                                className="p-1 rounded-md text-[#E05615] hover:bg-orange-50 transition cursor-pointer"
-                              >
-                                <Volume2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            <button 
+                              type="button"
+                              onClick={() => speakSpanish(q.audioText || q.prompt)}
+                              title={`Escuchar pronunciación en español (${spanishVariant})`}
+                              className="p-1 rounded-md text-[#E05615] hover:bg-orange-50 transition cursor-pointer"
+                            >
+                              <Volume2 className="w-3.5 h-3.5" />
+                            </button>
                           </h4>
                           {q.englishPrompt && (
                             <p className="text-xs text-[#7A6B60] italic">
@@ -1372,13 +1390,24 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
                         <span className="text-[10px] font-black uppercase tracking-wider bg-orange-100 text-[#C2410C] px-2 py-0.5 rounded-md">
                           {q.type}
                         </span>
-                        <button
-                          onClick={() => speakSpanish(q.audioText || q.prompt)}
-                          className="px-2.5 py-1 bg-white hover:bg-orange-50 border border-[#D5C7B5] text-[#C2410C] rounded-lg text-xs font-bold flex items-center space-x-1 transition cursor-pointer"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                          <span>Escuchar</span>
-                        </button>
+                        <div className="flex items-center space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSpanishVariant(v => v === 'es-ES' ? 'es-MX' : 'es-ES')}
+                            className="px-2 py-1 bg-white border border-[#D5C7B5] text-[#4A3B32] rounded-lg text-[10px] font-bold cursor-pointer hover:bg-[#FAF7F2]"
+                            title="Cambiar acento español (España / México)"
+                          >
+                            {spanishVariant === 'es-ES' ? 'ES España' : 'MX México'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => speakSpanish(q.audioText || q.prompt)}
+                            className="px-2.5 py-1 bg-white hover:bg-orange-50 border border-[#D5C7B5] text-[#C2410C] rounded-lg text-xs font-bold flex items-center space-x-1 transition cursor-pointer"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            <span>Escuchar</span>
+                          </button>
+                        </div>
                       </div>
 
                       <h4 className="font-serif font-black text-base text-[#24140E]">

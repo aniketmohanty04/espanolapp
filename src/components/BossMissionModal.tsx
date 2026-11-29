@@ -17,9 +17,11 @@ import {
   Play,
   Lightbulb,
   Bot,
-  Languages
+  Languages,
+  Volume2
 } from 'lucide-react';
 import { getEnglishGrammarExplanation } from '../utils/grammarExplanationService';
+import { speakSpanish, stopSpanishSpeech } from '../services/spanishSpeechService';
 
 interface BossMissionModalProps {
   bossMission: BossMission;
@@ -63,6 +65,10 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   // Post-answer Full Question Translation state (0 coins)
   const [showFullTranslation, setShowFullTranslation] = useState<boolean>(false);
 
+  // Spanish TTS speaker state (es-ES / es-MX)
+  const [spanishVariant, setSpanishVariant] = useState<'es-ES' | 'es-MX'>('es-ES');
+  const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+
   const currentQuestion: Question = bossMission.questions[currentIndex];
   const currentVocabHints = useMemo(() => currentQuestion ? getQuestionVocabHints(currentQuestion) : [], [currentQuestion]);
 
@@ -86,6 +92,8 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
     setVocabHintError(null);
     setIsPurchasingHint(false);
     setShowFullTranslation(false);
+    stopSpanishSpeech();
+    setIsSpeaking(false);
 
     if (currentQuestion?.id) {
       const already = (progress.purchasedVocabHints || []).includes(currentQuestion.id);
@@ -476,6 +484,52 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                   <p className="text-sm sm:text-base text-[#24140E] mt-1.5 font-bold leading-relaxed font-serif">
                     {currentQuestion.prompt}
                   </p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const spanishText = currentQuestion.audioText || currentQuestion.prompt;
+                        speakSpanish(spanishText, {
+                          lang: spanishVariant,
+                          rate: 0.88,
+                          onStart: () => setIsSpeaking(true),
+                          onEnd: () => setIsSpeaking(false),
+                          onError: () => setIsSpeaking(false)
+                        });
+                      }}
+                      className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
+                        isSpeaking
+                          ? 'bg-[#E05615] text-white border-[#C2410C] animate-pulse'
+                          : 'bg-white hover:bg-amber-50 text-[#B45309] border-[#E0D5C7]'
+                      }`}
+                      title={`Escuchar en español (${spanishVariant})`}
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>{isSpeaking ? 'Escuchando…' : 'Escuchar'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSpanishVariant('es-ES')}
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                        spanishVariant === 'es-ES'
+                          ? 'bg-[#E05615] text-white border-[#C2410C]'
+                          : 'bg-white text-[#7A6B60] border-[#E0D5C7] hover:bg-[#FAF7F2]'
+                      }`}
+                    >
+                      ES España
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSpanishVariant('es-MX')}
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                        spanishVariant === 'es-MX'
+                          ? 'bg-[#E05615] text-white border-[#C2410C]'
+                          : 'bg-white text-[#7A6B60] border-[#E0D5C7] hover:bg-[#FAF7F2]'
+                      }`}
+                    >
+                      MX México
+                    </button>
+                  </div>
                 </div>
               </div>
 

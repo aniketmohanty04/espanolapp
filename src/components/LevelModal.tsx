@@ -25,11 +25,13 @@ import {
   Clock,
   Bot,
   Lock,
-  Languages
+  Languages,
+  Volume2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { formatLifeTimer } from './OutOfLivesModal';
 import { getEnglishGrammarExplanation } from '../utils/grammarExplanationService';
+import { speakSpanish, stopSpanishSpeech } from '../services/spanishSpeechService';
 
 interface LevelModalProps {
   level: Level;
@@ -82,6 +84,10 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   // Post-answer Full Question Translation state (0 coins, accessible after answer submission)
   const [showFullTranslation, setShowFullTranslation] = useState<boolean>(false);
 
+  // Spanish TTS speaker state (es-ES / es-MX) — speaker only, no user mic recognition
+  const [spanishVariant, setSpanishVariant] = useState<'es-ES' | 'es-MX'>('es-ES');
+  const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+
   // Lives / hearts synchronized with game state (max 3)
   const lives = typeof progress.stats.lives === 'number' ? progress.stats.lives : 3;
 
@@ -112,6 +118,8 @@ export const LevelModal: React.FC<LevelModalProps> = ({
     setVocabHintError(null);
     setIsPurchasingHint(false);
     setShowFullTranslation(false);
+    stopSpanishSpeech();
+    setIsSpeaking(false);
 
     const alreadyPurchased = progress.purchasedTranslations.includes(currentQuestion.id);
     setTranslationUnlocked(alreadyPurchased);
@@ -498,6 +506,56 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                 <p className="leading-snug">
                   "{currentQuestion.dialogue?.prompt || currentQuestion.prompt}"
                 </p>
+
+                {/* Spanish TTS Speaker + ES/MX Variant Switcher */}
+                <div className="mt-2.5 pt-2 border-t border-[#EFE5D8] flex flex-wrap items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const spanishText = currentQuestion.audioText || currentQuestion.dialogue?.prompt || currentQuestion.prompt;
+                      speakSpanish(spanishText, {
+                        lang: spanishVariant,
+                        rate: 0.88,
+                        onStart: () => setIsSpeaking(true),
+                        onEnd: () => setIsSpeaking(false),
+                        onError: () => setIsSpeaking(false)
+                      });
+                    }}
+                    className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                      isSpeaking
+                        ? 'bg-[#E05615] text-white border-[#C2410C] animate-pulse'
+                        : 'bg-[#FAF7F2] hover:bg-amber-50 text-[#B45309] border-[#E0D5C7]'
+                    }`}
+                    title={`Escuchar en español (${spanishVariant})`}
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>{isSpeaking ? 'Escuchando…' : 'Escuchar'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpanishVariant('es-ES')}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${
+                      spanishVariant === 'es-ES'
+                        ? 'bg-[#E05615] text-white border-[#C2410C]'
+                        : 'bg-white text-[#7A6B60] border-[#E0D5C7] hover:bg-[#FAF7F2]'
+                    }`}
+                    title="Español de España (es-ES)"
+                  >
+                    ES España
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpanishVariant('es-MX')}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${
+                      spanishVariant === 'es-MX'
+                        ? 'bg-[#E05615] text-white border-[#C2410C]'
+                        : 'bg-white text-[#7A6B60] border-[#E0D5C7] hover:bg-[#FAF7F2]'
+                    }`}
+                    title="Español de México (es-MX)"
+                  >
+                    MX México
+                  </button>
+                </div>
 
                 {/* Speech Bubble Arrow pointing to character */}
                 <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-t-[8px] border-t-white" />
