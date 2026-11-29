@@ -55,18 +55,26 @@ interface DashboardData {
 const BASE = '/api/admin/superadmin';
 
 async function saLogin(username: string, password: string): Promise<{ success: boolean; error?: string }> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 15000);
   try {
     const res = await fetch(`${BASE}?action=login`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password }),
+      signal: controller.signal
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.success) return { success: true };
     return { success: false, error: data.message || data.error || `Login failed (${res.status})` };
-  } catch {
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      return { success: false, error: 'Request timed out. Please refresh and try again.' };
+    }
     return { success: false, error: 'Network error connecting to super-admin API.' };
+  } finally {
+    window.clearTimeout(timeout);
   }
 }
 
@@ -138,12 +146,15 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     e.preventDefault();
     setLoginError('');
     setLoginLoading(true);
-    const result = await saLogin(loginUsername.trim(), loginPassword);
-    setLoginLoading(false);
-    if (result.success) {
-      setPhase('dashboard');
-    } else {
-      setLoginError(result.error || 'Login failed');
+    try {
+      const result = await saLogin(loginUsername.trim(), loginPassword);
+      if (result.success) {
+        setPhase('dashboard');
+      } else {
+        setLoginError(result.error || 'Login failed');
+      }
+    } finally {
+      setLoginLoading(false);
     }
   };
 
