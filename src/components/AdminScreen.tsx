@@ -217,6 +217,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     if (res.success) {
       setAdminRoster(res.students);
       setRosterEmailInput('');
+      void loadRegisteredStudents().then(setRegisteredStudents);
       if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
         const conflict = res.alreadyAssigned[0];
         setNotification({
@@ -254,6 +255,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     if (res.success) {
       setAdminRoster(res.students);
       setRosterEmailInput('');
+      void loadRegisteredStudents().then(setRegisteredStudents);
       if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
         const listText = res.alreadyAssigned
           .map(c => `${c.email} (under ${c.adminName})`)
@@ -1735,7 +1737,7 @@ create policy "Escritura exclusiva admin" on public.curriculum_overrides
                             {alreadyAdded ? (
                               <span className="text-[10px] font-bold text-emerald-700 shrink-0">✓ Added</span>
                             ) : s.assignedToAdminEmail ? (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0 cursor-not-allowed">
                                 Under {s.assignedToAdminName || s.assignedToAdminEmail}
                               </span>
                             ) : (

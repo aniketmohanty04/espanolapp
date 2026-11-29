@@ -398,13 +398,6 @@ export async function saveAdminRoster(
     )
   );
   const key = `${STORAGE_ROSTER_PREFIX}${(adminEmail || 'admin').toLowerCase()}`;
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try {
-      window.localStorage.setItem(key, JSON.stringify(cleaned));
-    } catch {
-      // ignore
-    }
-  }
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return { success: false, students: cleaned, error: 'Fetch unavailable' };
   }
