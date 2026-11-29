@@ -7,6 +7,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
+import { getFactoryDefaultCities } from '../services/adminCurriculumService';
 import {
   Shield,
   Lock,
@@ -250,6 +251,66 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     void handleLogout();
     setLoginError('Session expired after 4 minutes of inactivity. Please sign in again.');
   });
+
+  const factoryCityMap = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const c of getFactoryDefaultCities()) {
+      map.set(c.id, c);
+    }
+    return map;
+  }, []);
+
+  const getModifiedCities = useCallback(
+    (adminEmail: string) => {
+      const savedCities: any[] = data?.raw?.curriculumByAdmin?.[adminEmail] || [];
+      const modified: { city: any; levelsCount: number; questionsCount: number; changedQuestions: number }[] = [];
+      for (const city of savedCities) {
+        const def = factoryCityMap.get(city?.id);
+        const savedLevels: any[] = Array.isArray(city?.levels) ? city.levels : [];
+        if (!def) {
+          const qCount = savedLevels.reduce(
+            (s, l) => s + (Array.isArray(l?.questions) ? l.questions.length : 0),
+            0
+          );
+          modified.push({ city, levelsCount: savedLevels.length, questionsCount: qCount, changedQuestions: qCount });
+          continue;
+        }
+        if (JSON.stringify(savedLevels) !== JSON.stringify(def.levels || [])) {
+          let changedQuestions = 0;
+          const defLevelMap = new Map<string, any>((def.levels || []).map((l: any) => [l.id, l]));
+          for (const lvl of savedLevels) {
+            const defLvl = defLevelMap.get(lvl?.id);
+            const qs: any[] = Array.isArray(lvl?.questions) ? lvl.questions : [];
+            if (!defLvl) {
+              changedQuestions += qs.length;
+              continue;
+            }
+            const defQMap = new Map<string, any>((defLvl.questions || []).map((q: any) => [q.id, q]));
+            for (const q of qs) {
+              const dq = defQMap.get(q?.id);
+              if (!dq || JSON.stringify(q) !== JSON.stringify(dq)) {
+                changedQuestions += 1;
+              }
+            }
+            // Also count deleted factory questions
+            const savedQIds = new Set(qs.map((q: any) => q?.id));
+            for (const dq of defLvl.questions || []) {
+              if (!savedQIds.has(dq?.id)) changedQuestions += 1;
+            }
+          }
+          const qCount = savedLevels.reduce(
+            (s, l) => s + (Array.isArray(l?.questions) ? l.questions.length : 0),
+            0
+          );
+          if (changedQuestions > 0) {
+            modified.push({ city, levelsCount: savedLevels.length, questionsCount: qCount, changedQuestions });
+          }
+        }
+      }
+      return modified;
+    },
+    [data, factoryCityMap]
+  );
 
   const selectedAdmin = useMemo(() => {
     if (!data || !selectedAdminEmail) return null;
@@ -616,6 +677,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                       <tbody className="divide-y divide-[#EFE5D8]">
                         {filteredAdmins.map((admin) => {
                           const subTotal = admin.assignments.reduce((s, a) => s + a.submissionCount, 0);
+                          const actualEditedCities = getModifiedCities(admin.email).length;
                           return (
                             <tr
                               key={admin.email}
@@ -635,8 +697,8 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                                 {admin.assignments.length}
                               </td>
                               <td className="py-3.5 px-4 text-right tabular-nums text-xs font-semibold">
-                                <span className={admin.curriculumEditCount > 0 ? 'text-[#E05615]' : 'text-[#7A6B60]'}>
-                                  {admin.curriculumEditCount}
+                                <span className={actualEditedCities > 0 ? 'text-[#E05615]' : 'text-[#7A6B60]'}>
+                                  {actualEditedCities}
                                 </span>
                               </td>
                               <td className="py-3.5 px-4 text-right tabular-nums text-xs font-semibold text-[#24140E]">
@@ -735,7 +797,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                 <div className="h-8 w-px bg-[#EFE5D8]" />
                 <div>
                   <span className="text-[#7A6B60] block">Cities Edited</span>
-                  <span className="font-bold text-base text-[#E05615] tabular-nums">{selectedAdmin.curriculumEditCount}</span>
+                  <span className="font-bold text-base text-[#E05615] tabular-nums">{getModifiedCities(selectedAdmin.email).length}</span>
                 </div>
                 <div className="h-8 w-px bg-[#EFE5D8]" />
                 <button
@@ -793,7 +855,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                       : 'border-transparent text-[#7A6B60] hover:text-[#24140E]'
                   }`}
                 >
-                  Curriculum Overrides ({selectedAdmin.curriculumEditCount})
+                  Curriculum Overrides ({getModifiedCities(selectedAdmin.email).length})
                 </button>
               </div>
 
@@ -915,30 +977,27 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
               )}
 
               {/* Detail Tab 3: Curriculum Overrides */}
-              {detailTab === 'curriculum' && (
-                <div className="overflow-x-auto">
-                  {selectedAdmin.curriculumEditCount === 0 ? (
-                    <div className="py-10 text-center text-xs text-[#7A6B60]">
-                      No custom curriculum overrides saved by this instructor.
-                    </div>
-                  ) : (
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-[#FAF7F2] border-b border-[#E0D5C7] text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
-                          <th className="py-2.5 px-5">City</th>
-                          <th className="py-2.5 px-4">Region / ID</th>
-                          <th className="py-2.5 px-4 text-right">Levels</th>
-                          <th className="py-2.5 px-5 text-right">Questions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#EFE5D8]">
-                        {(data.raw.curriculumByAdmin[selectedAdmin.email] || []).map((city: any, idx: number) => {
-                          const levels: any[] = Array.isArray(city?.levels) ? city.levels : [];
-                          const questionCount = levels.reduce(
-                            (sum, lvl) => sum + (Array.isArray(lvl?.questions) ? lvl.questions.length : 0),
-                            0
-                          );
-                          return (
+              {detailTab === 'curriculum' && (() => {
+                const modifiedCities = getModifiedCities(selectedAdmin.email);
+                return (
+                  <div className="overflow-x-auto">
+                    {modifiedCities.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-[#7A6B60]">
+                        No custom curriculum overrides saved by this instructor.
+                      </div>
+                    ) : (
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#FAF7F2] border-b border-[#E0D5C7] text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
+                            <th className="py-2.5 px-5">City</th>
+                            <th className="py-2.5 px-4">Region / ID</th>
+                            <th className="py-2.5 px-4 text-right">Levels</th>
+                            <th className="py-2.5 px-4 text-right">Total Questions</th>
+                            <th className="py-2.5 px-5 text-right">Modified Questions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#EFE5D8]">
+                          {modifiedCities.map(({ city, levelsCount, questionsCount, changedQuestions }, idx) => (
                             <tr key={city?.id || idx}>
                               <td className="py-2.5 px-5 font-semibold text-[#24140E]">
                                 {city?.name || city?.title || `City ${idx + 1}`}
@@ -947,19 +1006,22 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                                 {city?.id || '—'}
                               </td>
                               <td className="py-2.5 px-4 text-right tabular-nums text-[#24140E]">
-                                {levels.length}
+                                {levelsCount}
                               </td>
-                              <td className="py-2.5 px-5 text-right tabular-nums font-semibold text-[#24140E]">
-                                {questionCount}
+                              <td className="py-2.5 px-4 text-right tabular-nums text-[#24140E]">
+                                {questionsCount}
+                              </td>
+                              <td className="py-2.5 px-5 text-right tabular-nums font-semibold text-[#E05615]">
+                                {changedQuestions}
                               </td>
                             </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              )}
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                );
+              })()}
             </section>
           </div>
         )}
