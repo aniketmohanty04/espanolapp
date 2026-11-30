@@ -225,10 +225,68 @@ const GameMain: React.FC = () => {
   }
 
   /* ========================================================
-     SCREEN 1: AUTH SCREEN (LOGIN / REGISTER / FORGOT PASSWORD)
-     Enforces Login Page as 1st page if not logged in
+     SCREEN 1: PUBLIC MPA VIEWS OR AUTH SCREEN
+     When not logged in, /map, /verbs, /vocabulary, /quiz still render their
+     own dedicated view instead of showing the login homepage.
      ======================================================== */
   if (currentScreen === 'auth' || !currentUserEmail) {
+    if (normalizedPathname === '/map' || normalizedPathname === '/verbs' || normalizedPathname === '/vocabulary' || normalizedPathname === '/quiz') {
+      return (
+        <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] flex flex-col">
+          <header className="bg-white border-b border-[#E0D5C7] sticky top-0 z-30">
+            <div className="max-w-7xl mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-4">
+              <a href="/" className="font-serif font-black text-base sm:text-lg text-[#E05615]">
+                ¡Aventura Española!
+              </a>
+              <nav aria-label="Public Navigation" className="hidden md:flex items-center gap-4 text-xs font-bold text-[#4A3B32]">
+                <a href="/map/" className="hover:text-[#E05615]">Map</a>
+                <a href="/verbs/" className="hover:text-[#E05615]">Verbs</a>
+                <a href="/vocabulary/" className="hover:text-[#E05615]">Vocabulary</a>
+                <a href="/quiz/" className="hover:text-[#E05615]">Quizzes</a>
+                <a href="/syllabus/" className="hover:text-[#E05615]">Syllabus</a>
+              </nav>
+              <a
+                href="/"
+                className="px-4 py-1.5 rounded-full bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold shadow-xs transition"
+              >
+                Sign In / Register
+              </a>
+            </div>
+          </header>
+
+          <main className="flex-1">
+            {normalizedPathname === '/map' && (
+              <WorldMap
+                onSelectCity={() => {
+                  window.location.href = '/';
+                }}
+                onOpenFestival={() => {
+                  window.location.href = '/quiz/';
+                }}
+              />
+            )}
+            {normalizedPathname === '/verbs' && (
+              <StudyPlanModal
+                onClose={() => { window.location.href = '/'; }}
+                onGoToCity={() => { window.location.href = '/'; }}
+                onGoToFestival={() => { window.location.href = '/quiz/'; }}
+              />
+            )}
+            {normalizedPathname === '/vocabulary' && (
+              <ReviewNotebookModal
+                onClose={() => { window.location.href = '/'; }}
+              />
+            )}
+            {normalizedPathname === '/quiz' && (
+              <AssignmentsPage
+                onBackToHome={() => { window.location.href = '/map/'; }}
+              />
+            )}
+          </main>
+        </div>
+      );
+    }
+
     return (
       <AuthScreen
         mode={authMode}
