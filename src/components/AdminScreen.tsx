@@ -201,19 +201,28 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
       }
     };
 
+    let isSyncingAdmin = false;
     const syncAdminData = async () => {
+      if (isSyncingAdmin) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      const stillValid = await verifyAdminSessionServer();
-      if (!stillValid) {
-        handleRevokedKickout();
-        return;
+      isSyncingAdmin = true;
+      try {
+        const stillValid = await verifyAdminSessionServer();
+        if (!stillValid) {
+          handleRevokedKickout();
+          return;
+        }
+        await Promise.all([
+          loadAdminSubmissions().then(setAdminSubmissions),
+          loadRegisteredStudents().then(setRegisteredStudents),
+          loadAdminRoster(getAdminEmail() || 'admin').then(setAdminRoster),
+          loadAdminOwnAssignments().then((cloud) => {
+            setAssignmentsList(cloud);
+          }),
+        ]);
+      } finally {
+        isSyncingAdmin = false;
       }
-      loadAdminSubmissions().then(setAdminSubmissions);
-      loadRegisteredStudents().then(setRegisteredStudents);
-      loadAdminRoster(getAdminEmail() || 'admin').then(setAdminRoster);
-      loadAdminOwnAssignments().then((cloud) => {
-        setAssignmentsList(cloud);
-      });
     };
 
     // Instant push notification from Master Super-Admin (zero polling overhead)

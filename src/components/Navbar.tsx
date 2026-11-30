@@ -135,7 +135,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
 
               <a
-                href="/map/"
+                href="/map"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenMap();
+                }}
                 className="flex items-center space-x-1 px-3 py-1.5 rounded-full bg-white hover:bg-[#F2ECE1] text-[#24140E] text-xs font-bold border border-[#E0D5C7] transition-all shadow-xs"
                 title="Spain Map (Mapa de España)"
               >
@@ -144,7 +148,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               </a>
 
               <a
-                href="/quiz/"
+                href="/quiz"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenFestival();
+                }}
                 className="flex items-center space-x-1 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#E05615] to-[#EA580C] text-white text-xs font-black shadow-xs hover:scale-105 transition-transform"
                 title="Assignments, Worksheets & Surprise Tests (Tareas)"
               >
@@ -153,7 +161,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </a>
 
               <a
-                href="/syllabus/"
+                href="/syllabus"
                 className="flex items-center space-x-1 px-3 py-1.5 rounded-full bg-white hover:bg-[#F2ECE1] text-[#24140E] text-xs font-bold border border-[#E0D5C7] transition-all shadow-xs"
                 title="BAESP101 A1 Syllabus (Sílabo)"
               >
@@ -354,7 +362,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Mapa de España */}
               <a
-                href="/map/"
+                href="/map"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-[#FFFDF9] border-2 border-[#E8DFD5] hover:border-amber-400 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -373,7 +381,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Assignments & Worksheets */}
               <a
-                href="/quiz/"
+                href="/quiz"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-gradient-to-r from-[#FFF8EE] to-[#FFF1EB] hover:from-[#FFF3E2] hover:to-[#FFE9DE] border-2 border-amber-300 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -392,7 +400,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Cuaderno de Repaso */}
               <a
-                href="/vocabulary/"
+                href="/vocabulary"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-[#FFFDF9] border-2 border-[#E8DFD5] hover:border-rose-400 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -418,7 +426,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Plan de Estudio (35 Días) */}
               <a
-                href="/verbs/"
+                href="/verbs"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-[#FFFDF9] border-2 border-[#E8DFD5] hover:border-emerald-400 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -437,7 +445,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Matriz del Sílabo BAESP101 */}
               <a
-                href="/syllabus/"
+                href="/syllabus"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-[#FFFDF9] border-2 border-[#E8DFD5] hover:border-amber-400 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -476,7 +484,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Ajustes */}
               <a
-                href="/settings/"
+                href="/settings"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-[#FFFDF9] border-2 border-[#E8DFD5] hover:border-amber-400 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -495,9 +503,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Public Course Guides */}
               <div className="pt-2 flex flex-wrap gap-2 text-xs font-bold text-[#7A6B60]">
-                <a href="/guide/" className="px-3 py-1.5 rounded-xl bg-white border border-[#E0D5C7] hover:border-[#E05615] hover:text-[#E05615]">Study Guide</a>
-                <a href="/about/" className="px-3 py-1.5 rounded-xl bg-white border border-[#E0D5C7] hover:border-[#E05615] hover:text-[#E05615]">About &amp; Author</a>
-                <a href="/faq/" className="px-3 py-1.5 rounded-xl bg-white border border-[#E0D5C7] hover:border-[#E05615] hover:text-[#E05615]">FAQ</a>
+                <a href="/guide" className="px-3 py-1.5 rounded-xl bg-white border border-[#E0D5C7] hover:border-[#E05615] hover:text-[#E05615]">Study Guide</a>
+                <a href="/about" className="px-3 py-1.5 rounded-xl bg-white border border-[#E0D5C7] hover:border-[#E05615] hover:text-[#E05615]">About &amp; Author</a>
+                <a href="/faq" className="px-3 py-1.5 rounded-xl bg-white border border-[#E0D5C7] hover:border-[#E05615] hover:text-[#E05615]">FAQ</a>
               </div>
 
               {/* Cerrar Sesión / Cambiar Cuenta */}

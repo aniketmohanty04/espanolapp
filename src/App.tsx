@@ -89,7 +89,15 @@ const GameMain: React.FC = () => {
     setActiveLevelId(null);
   };
 
-  // Sync MPA page path (/learn/, /map/, /verbs/, /vocabulary/, /quiz/, /settings/) and browser Back/Forward
+  const pushCleanRoute = (path: string) => {
+    if (typeof window === 'undefined') return;
+    const current = `${window.location.pathname}${window.location.search}`;
+    if (current !== path) {
+      window.history.pushState(null, '', path);
+    }
+  };
+
+  // Sync MPA page path (/learn, /map, /verbs, /vocabulary, /quiz, /settings) and browser Back/Forward
   useEffect(() => {
     if (typeof window === 'undefined' || !currentUserEmail) return;
 
@@ -98,7 +106,13 @@ const GameMain: React.FC = () => {
       const params = new URLSearchParams(window.location.search);
       const cityParam = params.get('city');
 
+      // Reset modal overlays before applying route state so Back/Forward stays in sync
+      setShowStudyPlan(false);
+      setShowNotebook(false);
+      setShowSettings(false);
+
       if (p === '/learn') {
+        setIsFestivalOpen(false);
         openNextLearnTarget();
       } else if (p === '/map') {
         setIsFestivalOpen(false);
@@ -109,13 +123,16 @@ const GameMain: React.FC = () => {
           setActiveCityId(null);
         }
       } else if (p === '/verbs') {
+        setIsFestivalOpen(false);
         setShowStudyPlan(true);
       } else if (p === '/vocabulary') {
+        setIsFestivalOpen(false);
         setShowNotebook(true);
       } else if (p === '/quiz') {
         setIsFestivalOpen(true);
         setActiveCityId(null);
       } else if (p === '/settings') {
+        setIsFestivalOpen(false);
         setShowSettings(true);
       } else {
         setIsFestivalOpen(false);
@@ -261,11 +278,11 @@ const GameMain: React.FC = () => {
                 ¡Aventura Española!
               </a>
               <nav aria-label="Public Navigation" className="hidden md:flex items-center gap-4 text-xs font-bold text-[#4A3B32]">
-                <a href="/map/" className="hover:text-[#E05615]">Map</a>
-                <a href="/verbs/" className="hover:text-[#E05615]">Verbs</a>
-                <a href="/vocabulary/" className="hover:text-[#E05615]">Vocabulary</a>
-                <a href="/quiz/" className="hover:text-[#E05615]">Quizzes</a>
-                <a href="/syllabus/" className="hover:text-[#E05615]">Syllabus</a>
+                <a href="/map" className="hover:text-[#E05615]">Map</a>
+                <a href="/verbs" className="hover:text-[#E05615]">Verbs</a>
+                <a href="/vocabulary" className="hover:text-[#E05615]">Vocabulary</a>
+                <a href="/quiz" className="hover:text-[#E05615]">Quizzes</a>
+                <a href="/syllabus" className="hover:text-[#E05615]">Syllabus</a>
               </nav>
               <a
                 href="/"
@@ -283,7 +300,7 @@ const GameMain: React.FC = () => {
                   window.location.href = '/';
                 }}
                 onOpenFestival={() => {
-                  window.location.href = '/quiz/';
+                  window.location.href = '/quiz';
                 }}
               />
             )}
@@ -291,7 +308,7 @@ const GameMain: React.FC = () => {
               <StudyPlanModal
                 onClose={() => { window.location.href = '/'; }}
                 onGoToCity={() => { window.location.href = '/'; }}
-                onGoToFestival={() => { window.location.href = '/quiz/'; }}
+                onGoToFestival={() => { window.location.href = '/quiz'; }}
               />
             )}
             {normalizedPathname === '/vocabulary' && (
@@ -301,7 +318,7 @@ const GameMain: React.FC = () => {
             )}
             {normalizedPathname === '/quiz' && (
               <AssignmentsPage
-                onBackToHome={() => { window.location.href = '/map/'; }}
+                onBackToHome={() => { window.location.href = '/map'; }}
               />
             )}
           </main>
@@ -356,26 +373,32 @@ const GameMain: React.FC = () => {
           setActiveCityId(null);
           setIsFestivalOpen(false);
           setHomeViewMode('journey-hub');
-          if (typeof window !== 'undefined' && window.location.pathname !== '/') {
-            window.history.pushState(null, '', '/');
-          }
+          pushCleanRoute('/');
         }}
         onOpenMap={() => {
           setActiveCityId(null);
           setIsFestivalOpen(false);
           setHomeViewMode('world-map');
-          if (typeof window !== 'undefined' && window.location.pathname !== '/map/') {
-            window.history.pushState(null, '', '/map/');
-          }
+          pushCleanRoute('/map');
         }}
-        onOpenNotebook={() => setShowNotebook(true)}
-        onOpenStudyPlan={() => setShowStudyPlan(true)}
+        onOpenNotebook={() => {
+          setShowNotebook(true);
+          pushCleanRoute('/vocabulary');
+        }}
+        onOpenStudyPlan={() => {
+          setShowStudyPlan(true);
+          pushCleanRoute('/verbs');
+        }}
         onOpenSyllabus={() => setShowSyllabus(true)}
         onOpenAchievements={() => setShowAchievements(true)}
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={() => {
+          setShowSettings(true);
+          pushCleanRoute('/settings');
+        }}
         onOpenFestival={() => {
           setIsFestivalOpen(true);
           setActiveCityId(null);
+          pushCleanRoute('/quiz');
         }}
         onOpenLivesModal={() => setShowOutOfLivesModal(true)}
       />
@@ -383,16 +406,21 @@ const GameMain: React.FC = () => {
       {/* Main Screen Router */}
       <main className="grow">
         {isFestivalOpen ? (
-          <AssignmentsPage onBackToHome={() => setIsFestivalOpen(false)} />
+          <AssignmentsPage
+            onBackToHome={() => {
+              setIsFestivalOpen(false);
+              if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/quiz') {
+                pushCleanRoute('/');
+              }
+            }}
+          />
         ) : activeCity ? (
           <CityScreen
             city={activeCity}
             onBackToMap={() => {
               setActiveCityId(null);
               setHomeViewMode('world-map');
-              if (typeof window !== 'undefined') {
-                window.history.pushState(null, '', '/map/');
-              }
+              pushCleanRoute('/map');
             }}
             onOpenLevel={(levelId) => {
               if ((progress.stats.lives ?? 3) <= 0) {
@@ -422,9 +450,7 @@ const GameMain: React.FC = () => {
               <button
                 onClick={() => {
                   setHomeViewMode('journey-hub');
-                  if (typeof window !== 'undefined') {
-                    window.history.pushState(null, '', '/');
-                  }
+                  pushCleanRoute('/');
                 }}
                 className="px-4 py-2 rounded-full bg-white hover:bg-[#F2ECE1] border border-[#E0D5C7] text-[#24140E] font-bold text-xs sm:text-sm shadow-xs flex items-center space-x-1.5 transition-all hover:scale-105 cursor-pointer"
               >
@@ -435,11 +461,12 @@ const GameMain: React.FC = () => {
               onSelectCity={(cityId) => {
                 if (!progress.unlockedCityIds.includes(cityId)) return;
                 setActiveCityId(cityId);
-                if (typeof window !== 'undefined') {
-                  window.history.pushState(null, '', `/map/?city=${encodeURIComponent(cityId)}`);
-                }
+                pushCleanRoute(`/map?city=${encodeURIComponent(cityId)}`);
               }}
-              onOpenFestival={() => setIsFestivalOpen(true)}
+              onOpenFestival={() => {
+                setIsFestivalOpen(true);
+                pushCleanRoute('/quiz');
+              }}
             />
           </div>
         ) : (
@@ -447,16 +474,12 @@ const GameMain: React.FC = () => {
             onStartJourney={openNextLearnTarget}
             onOpenMap={() => {
               setHomeViewMode('world-map');
-              if (typeof window !== 'undefined') {
-                window.history.pushState(null, '', '/map/');
-              }
+              pushCleanRoute('/map');
             }}
             onSelectCityPath={(cityId) => {
               if (progress.unlockedCityIds.includes(cityId)) {
                 setActiveCityId(cityId);
-                if (typeof window !== 'undefined') {
-                  window.history.pushState(null, '', `/map/?city=${encodeURIComponent(cityId)}`);
-                }
+                pushCleanRoute(`/map?city=${encodeURIComponent(cityId)}`);
               }
             }}
             onOpenBoss={(cityId) => {
@@ -560,20 +583,35 @@ const GameMain: React.FC = () => {
 
       {/* Spaced Review Mistakes Notebook Modal */}
       {showNotebook && (
-        <ReviewNotebookModal onClose={() => setShowNotebook(false)} />
+        <ReviewNotebookModal
+          onClose={() => {
+            setShowNotebook(false);
+            if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/vocabulary') {
+              pushCleanRoute('/');
+            }
+          }}
+        />
       )}
 
-      {/* 35-Day Study Plan Modal */}
+      {/* Module Study Plan Modal */}
       {showStudyPlan && (
         <StudyPlanModal
-          onClose={() => setShowStudyPlan(false)}
+          onClose={() => {
+            setShowStudyPlan(false);
+            if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/verbs') {
+              pushCleanRoute('/');
+            }
+          }}
           onGoToCity={(cityId) => {
+            if (!progress.unlockedCityIds.includes(cityId)) return;
             setActiveCityId(cityId);
             setIsFestivalOpen(false);
+            pushCleanRoute(`/map?city=${encodeURIComponent(cityId)}`);
           }}
           onGoToFestival={() => {
             setIsFestivalOpen(true);
             setActiveCityId(null);
+            pushCleanRoute('/quiz');
           }}
         />
       )}
@@ -583,8 +621,10 @@ const GameMain: React.FC = () => {
         <SyllabusCoverageModal
           onClose={() => setShowSyllabus(false)}
           onGoToCity={(cityId) => {
+            if (!progress.unlockedCityIds.includes(cityId)) return;
             setActiveCityId(cityId);
             setIsFestivalOpen(false);
+            pushCleanRoute(`/map?city=${encodeURIComponent(cityId)}`);
           }}
         />
       )}
@@ -596,8 +636,13 @@ const GameMain: React.FC = () => {
 
       {/* Settings Modal */}
       {showSettings && (
-        <SettingsModal 
-          onClose={() => setShowSettings(false)}
+        <SettingsModal
+          onClose={() => {
+            setShowSettings(false);
+            if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/settings') {
+              pushCleanRoute('/');
+            }
+          }}
           onReplayTutorial={() => setShowTutorialModal(true)}
         />
       )}
@@ -620,16 +665,16 @@ const GameMain: React.FC = () => {
       <footer className="border-t border-[#EADFCF] bg-[#FAF7F2] py-4 px-6 text-center text-xs text-[#7A6B60] space-y-2">
         <nav aria-label="Footer Navigation" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-bold">
           <a href="/" className="hover:text-[#E05615]">Home</a>
-          <a href="/learn/" className="hover:text-[#E05615]">Start Learning</a>
-          <a href="/map/" className="hover:text-[#E05615]">Spain Map</a>
-          <a href="/verbs/" className="hover:text-[#E05615]">Verbs</a>
-          <a href="/vocabulary/" className="hover:text-[#E05615]">Vocabulary</a>
-          <a href="/quiz/" className="hover:text-[#E05615]">Quizzes</a>
-          <a href="/syllabus/" className="hover:text-[#E05615]">Syllabus</a>
-          <a href="/about/" className="hover:text-[#E05615]">About</a>
-          <a href="/guide/" className="hover:text-[#E05615]">Study Guide</a>
-          <a href="/faq/" className="hover:text-[#E05615]">FAQ</a>
-          <a href="/settings/" className="hover:text-[#E05615]">Settings</a>
+          <a href="/learn" className="hover:text-[#E05615]">Start Learning</a>
+          <a href="/map" className="hover:text-[#E05615]">Spain Map</a>
+          <a href="/verbs" className="hover:text-[#E05615]">Verbs</a>
+          <a href="/vocabulary" className="hover:text-[#E05615]">Vocabulary</a>
+          <a href="/quiz" className="hover:text-[#E05615]">Quizzes</a>
+          <a href="/syllabus" className="hover:text-[#E05615]">Syllabus</a>
+          <a href="/about" className="hover:text-[#E05615]">About</a>
+          <a href="/guide" className="hover:text-[#E05615]">Study Guide</a>
+          <a href="/faq" className="hover:text-[#E05615]">FAQ</a>
+          <a href="/settings" className="hover:text-[#E05615]">Settings</a>
         </nav>
         <p>
           ¡Aventura Española! • Based on the official <strong>BAESP101 Spanish Level I</strong> syllabus &amp; <strong>Nuevo Español sin Fronteras ESF 1</strong>.

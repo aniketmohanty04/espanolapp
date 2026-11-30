@@ -321,12 +321,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [progress.stats.coins, progress.stats.lives]);
 
   // Save progress whenever it updates (immediate to local storage, debounced 800ms to Supabase cloud)
+  const lastLocalWriteAtRef = useRef(0);
+
   useEffect(() => {
     // CRITICAL: Do NOT write uninitialized local progress to database while remote load is still in flight!
     if (!isRemoteSyncReady) {
       return;
     }
 
+    lastLocalWriteAtRef.current = Date.now();
     storageService.saveProgress(progress);
     const emailToSave = currentUserEmail || progress.profile?.email;
     if (emailToSave) {
@@ -336,6 +339,42 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return () => clearTimeout(saveTimer);
     }
   }, [progress, currentUserEmail, isRemoteSyncReady]);
+
+  // 30-second periodic cloud progress sync (+ tab focus/visibility) when authenticated
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentUserEmail || !isRemoteSyncReady) return;
+    if (!supabaseService.getConfig().isConfigured) return;
+
+    let isSyncing = false;
+    const syncRemoteProgress = async () => {
+      if (isSyncing) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() - lastLocalWriteAtRef.current < 2000) return;
+      isSyncing = true;
+      try {
+        const remoteProg = await authDatabaseService.loadUserProgressAsync(currentUserEmail);
+        if (remoteProg && Date.now() - lastLocalWriteAtRef.current >= 2000) {
+          const reconciled = reconcileProgression(remoteProg);
+          if (JSON.stringify(reconciled) !== JSON.stringify(progressRef.current)) {
+            setProgress(reconciled);
+          }
+        }
+      } catch {
+        // Silent background sync failure; local progress remains intact
+      } finally {
+        isSyncing = false;
+      }
+    };
+
+    const intervalId = window.setInterval(syncRemoteProgress, 30_000);
+    window.addEventListener('focus', syncRemoteProgress);
+    document.addEventListener('visibilitychange', syncRemoteProgress);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncRemoteProgress);
+      document.removeEventListener('visibilitychange', syncRemoteProgress);
+    };
+  }, [currentUserEmail, isRemoteSyncReady]);
 
   // Update streak if a new day has arrived
   useEffect(() => {
