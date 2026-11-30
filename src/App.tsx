@@ -290,39 +290,29 @@ const GameMain: React.FC = () => {
                 setShowOutOfLivesModal(true);
                 return;
               }
-              const unlockedIds = progress.unlockedCityIds || ['madrid'];
-              const currentCityId = unlockedIds[unlockedIds.length - 1] || 'madrid';
-              const currentCity = getCityById(currentCityId) || ALL_CITIES[0];
+              const unlockedSet = new Set(progress.unlockedCityIds || ['madrid']);
+              const unlockedCitiesInOrder = ALL_CITIES.filter(c => unlockedSet.has(c.id));
+              const fallbackCity = unlockedCitiesInOrder[unlockedCitiesInOrder.length - 1] || ALL_CITIES[0];
 
-              const unfinished = currentCity.levels.find(l => !progress.completedLevels[l.id]);
-              if (unfinished) {
-                const unfinishedIdx = currentCity.levels.findIndex(l => l.id === unfinished.id);
-                if (unfinishedIdx > 0 && !progress.completedLevels[currentCity.levels[unfinishedIdx - 1].id]) {
+              // Find the first unlocked city (in canonical course order) with remaining work
+              for (const city of unlockedCitiesInOrder) {
+                const unfinished = city.levels.find(l => !progress.completedLevels[l.id]);
+                if (unfinished) {
+                  setActiveCityId(city.id);
+                  setActiveLevelId(unfinished.id);
                   return;
                 }
-                setActiveCityId(currentCity.id);
-                setActiveLevelId(unfinished.id);
-                return;
+                const isBossDone = Boolean(progress.completedBosses[city.id]?.passed);
+                if (!isBossDone && city.bossMission) {
+                  setActiveCityId(city.id);
+                  setActiveBossCityId(city.id);
+                  return;
+                }
               }
 
-              // All 10 levels completed! Check boss
-              const isBossDone = Boolean(progress.completedBosses[currentCity.id]?.passed);
-              if (!isBossDone && currentCity.bossMission) {
-                setActiveBossCityId(currentCity.id);
-                return;
-              }
-
-              // If boss is done, check if next city is unlocked
-              const nextCity = getNextCity(currentCity.id);
-              if (nextCity && progress.unlockedCityIds.includes(nextCity.id)) {
-                const nextUnfinished = nextCity.levels.find((l: Level) => !progress.completedLevels[l.id]) || nextCity.levels[0];
-                setActiveCityId(nextCity.id);
-                setActiveLevelId(nextUnfinished.id);
-                return;
-              }
-
-              setActiveCityId(currentCity.id);
-              setActiveLevelId(currentCity.levels[0].id);
+              // All unlocked cities & bosses completed: land on the latest unlocked City Screen
+              setActiveCityId(fallbackCity.id);
+              setActiveLevelId(null);
             }}
             onOpenMap={() => setHomeViewMode('world-map')}
             onSelectCityPath={(cityId) => {
