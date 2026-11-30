@@ -7,14 +7,13 @@ import {
   CheckCircle2,
   Circle,
   Lock,
-  Trophy,
   ArrowRight
 } from 'lucide-react';
 
 interface StudyPlanModalProps {
   onClose: () => void;
   onGoToCity: (cityId: string) => void;
-  onGoToFestival: () => void;
+  onGoToFestival?: () => void;
 }
 
 const MODULE_TITLES: Record<number, string> = {
@@ -27,8 +26,7 @@ const MODULE_TITLES: Record<number, string> = {
 
 export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
   onClose,
-  onGoToCity,
-  onGoToFestival
+  onGoToCity
 }) => {
   const { progress } = useGame();
   const [selectedModule, setSelectedModule] = useState<number | 'all'>('all');
@@ -230,33 +228,6 @@ export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
             );
           })}
 
-          {/* Final Milestone Card */}
-          <div className="p-4 sm:p-5 rounded-2xl border-2 border-amber-300 bg-[#FFF8EE] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center space-x-3">
-              <Trophy className="w-6 h-6 text-[#E05615] shrink-0" />
-              <div>
-                <p className="text-sm font-black text-[#24140E] font-serif">
-                  Final Milestone: Assignments &amp; La Gran Fiesta
-                </p>
-                <p className="text-xs text-[#6B584D]">
-                  {completedCitiesCount === totalCities
-                    ? 'All 15 cities completed! Proceed to Assignments & Final Assessment.'
-                    : `${completedCitiesCount} / ${totalCities} cities completed across all 5 modules.`}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onGoToFestival();
-              }}
-              className="px-4 py-2 rounded-full bg-gradient-to-r from-[#E05615] via-[#EA580C] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] text-white font-black text-xs flex items-center space-x-1 shadow-sm cursor-pointer"
-            >
-              <span>Open Assignments</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
         </div>
       </div>
     </div>
