@@ -1,13 +1,13 @@
 {
   "cleanUrls": true,
-  "trailingSlash": true,
+  "trailingSlash": false,
   "rewrites": [
     {
       "source": "/admin/(.*)",
       "destination": "/index.html"
     },
     {
-      "source": "/xT9mK2pQ7rA4vN8w/?",
+      "source": "/xT9mK2pQ7rA4vN8w(.*)",
       "destination": "/index.html"
     }
   ],
