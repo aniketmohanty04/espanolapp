@@ -582,7 +582,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                   title="Comprar pista de vocabulario por 500 monedas"
                 >
                   <Lightbulb className="w-4 h-4 text-slate-950 fill-amber-300" />
-                  <span>Pista de vocabulario (500 🪙)</span>
+                  <span>Vocab Hint (Pista de vocabulario • 500 🪙)</span>
                 </button>
 
                 {/* Pronunciación Button (hear any word/option/sentence in ES or MX) */}
@@ -655,8 +655,8 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                     {!hasSubmitted
                       ? 'Traducir pregunta al inglés'
                       : showFullTranslation
-                      ? 'Ocultar traducción'
-                      : 'Traducir pregunta al inglés'}
+                      ? 'Hide translation (Ocultar)'
+                      : 'Translate question (Traducir)'}
                   </span>
                 </button>
               </div>
@@ -929,7 +929,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                     {isCorrect ? (
                       <>
                         <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
-                        <span>¡Correcto! ¡Muy bien!</span>
+                        <span>Correct! (¡Correcto!)</span>
                       </>
                     ) : (
                       <>

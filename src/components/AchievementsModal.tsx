@@ -24,13 +24,13 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({ onClose })
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-lg font-black text-[#24140E] font-serif">Logros y Trofeos de España</h2>
+                <h2 className="text-lg font-black text-[#24140E] font-serif">Achievements &amp; Trophies (Logros)</h2>
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-100 text-[#B45309] font-black border border-amber-300">
-                  {unlockedCount} / {total} Desbloqueados
+                  {unlockedCount} / {total} Unlocked (Desbloqueados)
                 </span>
               </div>
               <p className="text-xs text-[#7A6B60] font-medium">
-                Insignias conseguidas superando niveles, derrotando jefes y manteniendo la racha.
+                Badges earned by completing levels, defeating bosses, and keeping your learning streak.
               </p>
             </div>
           </div>
@@ -84,7 +84,7 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({ onClose })
                     {isUnlocked && (
                       <span className="text-[10px] text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300 font-extrabold flex items-center space-x-1">
                         <CheckCircle2 className="w-3 h-3" />
-                        <span>Conseguido</span>
+                        <span>Completed (Conseguido)</span>
                       </span>
                     )}
                   </div>

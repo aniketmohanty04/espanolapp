@@ -429,7 +429,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                         title="Pista de vocabulario (500 monedas)"
                       >
                         <Lightbulb className="w-3.5 h-3.5 text-slate-950 fill-amber-300" />
-                        <span>Pista de vocabulario (500 🪙)</span>
+                        <span>Vocab Hint (Pista de vocabulario • 500 🪙)</span>
                       </button>
 
                       {/* Tutor IA Button in Boss Modal */}
@@ -478,8 +478,8 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                           {!hasSubmitted
                             ? 'Traducir pregunta al inglés'
                             : showFullTranslation
-                            ? 'Ocultar traducción'
-                            : 'Traducir pregunta al inglés'}
+                            ? 'Hide translation (Ocultar)'
+                            : 'Translate question (Traducir)'}
                         </span>
                       </button>
                     </div>

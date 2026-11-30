@@ -585,17 +585,17 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
           <div>
             <div className="flex items-center space-x-2 mb-1">
               <span className="px-2.5 py-0.5 rounded-full bg-[#E05615] text-white text-[10px] font-black uppercase tracking-wider">
-                PLAN DE ESTUDIOS: 5 MÓDULOS
+                SYLLABUS: 5 MODULES (PLAN DE ESTUDIOS)
               </span>
               <span className="text-xs font-bold text-[#8C7A6B]">
-                3 Ciudades por Módulo • 15 Ciudades en Total
+                3 Cities per Module • 15 Cities Total
               </span>
             </div>
             <h3 className="text-2xl sm:text-3xl font-black font-serif text-[#24140E]">
               Choose your next stop
             </h3>
             <p className="text-xs sm:text-sm text-[#7D6B5E] mt-0.5">
-              Completa las 3 ciudades de cada módulo para culminar cada hito del sílabo oficial.
+              Complete the 3 cities in each module to reach every official syllabus milestone.
             </p>
           </div>
 
@@ -628,11 +628,11 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
             const isCurrentMod = selectedCity.moduleIndex === modNum;
             
             const moduleShortNames = [
-              '1. Fundamentos & SER',
-              '2. Espacio & ESTAR',
-              '3. Tiempo & GUSTAR',
-              '4. Rutinas & Ciudad',
-              '5. Gastronomía & Fiesta'
+              '1. Basics & SER',
+              '2. Space & ESTAR',
+              '3. Time & GUSTAR',
+              '4. Routines & City',
+              '5. Food & Fiesta'
             ];
 
             return (
@@ -669,7 +669,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
               >
                 <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider mb-0.5">
                   <span className={isCurrentMod ? 'text-amber-400' : 'text-[#8C7A6B]'}>
-                    MÓDULO {modNum}
+                    MODULE {modNum} (MÓDULO {modNum})
                   </span>
                   <span>{isModComplete ? '✅ 3/3' : isModUnlocked ? `${completedModCities}/3` : '🔒'}</span>
                 </div>

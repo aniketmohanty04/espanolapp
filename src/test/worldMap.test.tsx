@@ -53,27 +53,27 @@ describe('WorldMap (15-City Spain Map)', () => {
 
     // 5 module strip cards
     for (let m = 1; m <= 5; m++) {
-      expect(html).toContain(`Módulo ${m}`);
+      expect(html).toContain(`Module ${m}`);
     }
 
     // Live XP, Coins, Bosses, and Cities counters
     expect(html).toContain('450');
     expect(html).toContain('XP');
     expect(html).toContain('120');
-    expect(html).toContain('Monedas');
-    expect(html).toContain('1 / 15 Jefes');
-    expect(html).toContain('2 / 15 Ciudades');
+    expect(html).toContain('Coins (Monedas)');
+    expect(html).toContain('1 / 15 Bosses (Jefes)');
+    expect(html).toContain('2 / 15 Cities (Ciudades)');
 
     // All 4 legend states
-    expect(html).toContain('Superada');
-    expect(html).toContain('Actual');
-    expect(html).toContain('Disponible');
-    expect(html).toContain('Bloqueada');
+    expect(html).toContain('Completed (Superada)');
+    expect(html).toContain('Current (Actual)');
+    expect(html).toContain('Available (Disponible)');
+    expect(html).toContain('Locked (Bloqueada)');
   });
 
   it('marks Madrid as Actual on fresh progress and locks the remaining 14 cities', () => {
     const progress = reconcileProgression(makeProgress());
-    mockUseGame.mockReturnValue({ progress, isLoading: false });
+    mockUseGame.mockReturnValue({ progress });
 
     const html = renderToString(
       <WorldMap onSelectCity={vi.fn()} onOpenFestival={vi.fn()} />
@@ -83,7 +83,7 @@ describe('WorldMap (15-City Spain Map)', () => {
     expect(html).toContain('Madrid — Actual (0/10 niveles)');
     expect(html).toContain('Toledo — Bloqueada (0/10 niveles)');
     expect(html).toContain('Santiago de Compostela — Bloqueada (0/10 niveles)');
-    expect(html).toContain('Explorar Madrid');
+    expect(html).toContain('Explore Madrid (Explorar)');
   });
 
   it('shows La Gran Fiesta unlocked milestone when all 15 bosses are defeated', () => {
@@ -109,8 +109,8 @@ describe('WorldMap (15-City Spain Map)', () => {
       <WorldMap onSelectCity={vi.fn()} onOpenFestival={vi.fn()} />
     ).replace(/<!-- -->/g, '');
 
-    expect(html).toContain('15 / 15 Jefes');
-    expect(html).toContain('15 / 15 Ciudades');
+    expect(html).toContain('15 / 15 Bosses (Jefes)');
+    expect(html).toContain('15 / 15 Cities (Ciudades)');
     expect(html).toContain('¡La Gran Fiesta Desbloqueada!');
   });
 });

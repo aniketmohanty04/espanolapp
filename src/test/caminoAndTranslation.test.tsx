@@ -257,7 +257,7 @@ describe('Acceptance Tests: Camino Bilingual Tutor & Full-Question Translation',
     );
 
     // Tool A: Vocabulary hint (500 🪙)
-    expect(html).toContain('Pista de vocabulario (500 🪙)');
+    expect(html).toContain('Vocab Hint (Pista de vocabulario • 500 🪙)');
 
     // Tool B: Tutor IA (free, locked before submission)
     expect(html).toContain('quiz-tutor-btn');
