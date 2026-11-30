@@ -838,10 +838,10 @@ export const FestivalWorld: React.FC<FestivalWorldProps> = ({
               className="relative w-full min-h-[760px] rounded-3xl overflow-hidden border-4 border-amber-400 shadow-2xl flex flex-col justify-between transition-colors duration-500" 
               style={{ 
                 backgroundImage: isNightMode
-                  ? 'linear-gradient(180deg, rgba(15, 23, 42, 0.90), rgba(30, 41, 59, 0.94)), url(/game-art/madrid-plaza.png)'
+                  ? 'linear-gradient(180deg, rgba(15, 23, 42, 0.90), rgba(30, 41, 59, 0.94)), url(/game-art/madrid-plaza.webp)'
                   : isSunset
-                  ? 'linear-gradient(180deg, rgba(194, 65, 12, 0.65), rgba(124, 45, 18, 0.75)), url(/game-art/madrid-plaza.png)'
-                  : 'linear-gradient(180deg, rgba(255, 248, 238, 0.28), rgba(254, 243, 199, 0.38)), url(/game-art/madrid-plaza.png)', 
+                  ? 'linear-gradient(180deg, rgba(194, 65, 12, 0.65), rgba(124, 45, 18, 0.75)), url(/game-art/madrid-plaza.webp)'
+                  : 'linear-gradient(180deg, rgba(255, 248, 238, 0.28), rgba(254, 243, 199, 0.38)), url(/game-art/madrid-plaza.webp)', 
                 backgroundSize: 'cover', 
                 backgroundPosition: 'center' 
               }}

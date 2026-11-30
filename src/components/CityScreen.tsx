@@ -401,7 +401,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
       </div>
 
       {/* Atmospheric City Header Card */}
-      <div className="relative overflow-hidden rounded-3xl border-2 border-amber-300 shadow-md p-6 sm:p-8" style={{ backgroundImage: `linear-gradient(90deg, rgba(255,248,238,0.96), rgba(254,243,199,0.92) 60%, rgba(255,248,238,0.85)), url(/game-art/madrid-plaza.png)`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
+      <div className="relative overflow-hidden rounded-3xl border-2 border-amber-300 shadow-md p-6 sm:p-8" style={{ backgroundImage: `linear-gradient(90deg, rgba(255,248,238,0.96), rgba(254,243,199,0.92) 60%, rgba(255,248,238,0.85)), url(/game-art/madrid-plaza.webp)`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
         {/* Decorative architectural silhouettes */}
         <div 
           className="absolute -right-10 -bottom-10 w-80 h-80 rounded-full blur-3xl opacity-20 pointer-events-none"

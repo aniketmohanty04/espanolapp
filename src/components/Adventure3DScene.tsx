@@ -1630,7 +1630,7 @@ export const Adventure3DScene: React.FC<Adventure3DSceneProps> = ({
         <div className="flex items-center space-x-2 sm:space-x-3 p-1.5 sm:p-2 rounded-2xl bg-gradient-to-r from-[#FFFDF9]/95 via-[#FAF4EA]/95 to-[#F5E8D3]/95 border-2 border-amber-400 shadow-2xl backdrop-blur-md">
           {/* Cathedral Thumbnail */}
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl overflow-hidden bg-amber-900/20 border border-amber-500/50 shrink-0">
-            <img src="/game-art/sevilla-landmark.png" alt="Sevilla" className="w-full h-full object-cover" />
+            <img src="/game-art/sevilla-landmark.webp" alt="Sevilla landmark" width={108} height={56} className="w-full h-full object-cover" />
           </div>
           {/* Title & Flag */}
           <div className="flex flex-col pr-1">
@@ -1694,7 +1694,7 @@ export const Adventure3DScene: React.FC<Adventure3DSceneProps> = ({
                 <div className="flex items-start justify-between gap-1.5">
                   <div className="flex items-start space-x-2 min-w-0">
                     <div className="w-8 h-8 rounded-lg overflow-hidden bg-amber-700/20 shrink-0 border border-amber-600/40">
-                      <img src="/game-art/sevilla-landmark.png" alt="Misión" className="w-full h-full object-cover" />
+                      <img src="/game-art/sevilla-landmark.webp" alt="Sevilla mission" width={108} height={56} className="w-full h-full object-cover" />
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-xs font-black leading-tight truncate font-serif">
@@ -1855,8 +1855,10 @@ export const Adventure3DScene: React.FC<Adventure3DSceneProps> = ({
       <div className="absolute bottom-3 sm:bottom-4 left-3 sm:left-4 z-20 pointer-events-auto flex items-end space-x-2.5 max-w-sm sm:max-w-md">
         <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-full border-3 border-amber-400 shadow-2xl overflow-hidden shrink-0 bg-amber-900 ring-2 ring-amber-600/50">
           <img 
-            src="/game-art/guide-carmen.png" 
-            alt="Guía Carmen" 
+            src="/game-art/guide-carmen.webp" 
+            alt="Guía Carmen Spanish tutor character" 
+            width={103}
+            height={109}
             className="w-full h-full object-cover" 
           />
         </div>

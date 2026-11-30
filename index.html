@@ -4,14 +4,76 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="referrer" content="no-referrer" />
-    <title>¡Aventura Española! — Spanish Level I Adventure Game</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800;900&family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <meta name="robots" content="index, follow" />
+    <title>¡Aventura Española! — Interactive Spanish A1 Learning Game</title>
+    <meta name="description" content="Learn beginner CEFR A1 Spanish through 15 interactive Spanish cities, 150 levels, native es-ES and es-MX pronunciation audio, and the Camino AI tutor." />
+    <link rel="canonical" href="https://espanolapp.vercel.app/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="¡Aventura Española! — Interactive Spanish A1 Learning Game" />
+    <meta property="og:description" content="Master beginner A1 Spanish across 15 cities in Spain with BAESP101-aligned lessons, native pronunciation audio, and Camino AI tutor." />
+    <meta property="og:url" content="https://espanolapp.vercel.app/" />
+    <meta property="og:image" content="https://espanolapp.vercel.app/game-art/spain-anime-map.webp" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800;900&family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "EducationalApplication",
+        "name": "¡Aventura Española!",
+        "url": "https://espanolapp.vercel.app/",
+        "applicationCategory": "EducationalApplication",
+        "educationalLevel": "CEFR A1 Beginner Spanish",
+        "author": {
+          "@type": "Organization",
+          "name": "Team ¡Aventura Española!"
+        },
+        "description": "Interactive Spanish Level I (BAESP101) learning adventure across 15 Spanish cities with native es-ES and es-MX audio."
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What Spanish level does ¡Aventura Española! teach?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "¡Aventura Española! teaches complete beginner CEFR A1 Spanish aligned with the BAESP101 Spanish Level I syllabus across 5 modules and 15 Spanish cities."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does it include Spain (es-ES) and Mexican (es-MX) Spanish pronunciation?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Students can listen to any prompt, option, or custom Spanish sentence in both es-ES and es-MX accents."
+            }
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main style="max-width:860px;margin:40px auto;padding:24px;font-family:Inter,system-ui,sans-serif;color:#24140E;background:#FAF7F2;border-radius:16px;border:1px solid #E0D5C7">
+        <h1>¡Aventura Española! — Spanish Level I (A1) Interactive Adventure</h1>
+        <p>Learn beginner A1 Spanish across 5 modules and 15 Spanish cities aligned with the BAESP101 syllabus, complete with native Spain (es-ES) and Mexico (es-MX) pronunciation audio and Camino AI tutor support.</p>
+        <img src="/game-art/spain-anime-map.webp" alt="Interactive adventure map of Spain showing 15 A1 Spanish learning cities" width="1376" height="768" style="max-width:100%;height:auto;border-radius:12px" />
+        <nav aria-label="Public Pages" style="margin-top:16px;display:flex;gap:14px;flex-wrap:wrap">
+          <a href="/about">About &amp; Author Bio</a>
+          <a href="/syllabus">A1 Syllabus (15 Cities)</a>
+          <a href="/guide">Beginner Spanish Study Guide</a>
+          <a href="/faq">FAQ</a>
+        </nav>
+        <section style="margin-top:20px">
+          <h2>Author Bio</h2>
+          <p>Created by Team ¡Aventura Española! (Aniket Mohanty &amp; Academic Spanish Contributors) for BAESP101 Spanish Level I learners.</p>
+        </section>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

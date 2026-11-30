@@ -214,7 +214,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
     <div
       className="relative min-h-screen w-full flex flex-col items-center justify-center overflow-hidden select-none"
       style={{
-        background: 'linear-gradient(180deg, rgba(36,104,157,.22), rgba(27,36,50,.18)), url(/game-art/spain-sunset.png) center / cover no-repeat',
+        background: 'linear-gradient(180deg, rgba(36,104,157,.22), rgba(27,36,50,.18)), url(/game-art/spain-sunset.webp) center / cover no-repeat',
       }}
     >
       {/* ── Sparkle particles ── */}

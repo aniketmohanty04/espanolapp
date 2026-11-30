@@ -147,8 +147,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
         {/* 16:9 Realistic Anime RPG Map of Spain */}
         <div className="world-map-scene relative w-full aspect-[16/9] rounded-2xl border-4 border-amber-300/80 overflow-hidden shadow-2xl flex items-center justify-center select-none bg-sky-950">
           <img 
-            src="/game-art/spain-anime-map.jpg" 
-            alt="Anime adventure map of Spain - The Kingdom of Iberia" 
+            src="/game-art/spain-anime-map.webp" 
+            alt="Interactive adventure map of Spain showing 15 A1 Spanish learning cities" 
+            width={1376}
+            height={768}
             className="absolute inset-0 h-full w-full object-cover" 
             draggable={false} 
           />
