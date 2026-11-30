@@ -151,6 +151,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <ClipboardList className="w-3.5 h-3.5 text-amber-200" />
                 <span>Assignments <span className="text-[10px] text-amber-200 font-normal">(Tareas)</span></span>
               </a>
+
+              <a
+                href="/syllabus/"
+                className="flex items-center space-x-1 px-3 py-1.5 rounded-full bg-white hover:bg-[#F2ECE1] text-[#24140E] text-xs font-bold border border-[#E0D5C7] transition-all shadow-xs"
+                title="BAESP101 A1 Syllabus (Sílabo)"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#E05615]" />
+                <span>Syllabus</span>
+              </a>
             </div>
           </div>
 
@@ -344,8 +353,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
 
               {/* Mapa de España */}
-              <button
-                onClick={() => handleNavClick(onOpenMap)}
+              <a
+                href="/map/"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-[#FFFDF9] border-2 border-[#E8DFD5] hover:border-amber-400 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -360,11 +369,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-[#8C7A6B] group-hover:text-amber-500 transition-colors" />
-              </button>
+              </a>
 
               {/* Assignments & Worksheets */}
-              <button
-                onClick={() => handleNavClick(onOpenFestival)}
+              <a
+                href="/quiz/"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-gradient-to-r from-[#FFF8EE] to-[#FFF1EB] hover:from-[#FFF3E2] hover:to-[#FFE9DE] border-2 border-amber-300 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -373,17 +382,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                   <div>
                     <span className="text-sm font-black text-[#24140E] group-hover:text-[#E05615] transition-colors block font-serif">
-                      Assignments (Tareas)
+                      Assignments &amp; Quizzes
                     </span>
                     <span className="text-[11px] text-[#B45309] font-medium">Worksheets & Surprise Tests</span>
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-[#E05615]" />
-              </button>
+              </a>
 
               {/* Cuaderno de Repaso */}
-              <button
-                onClick={() => handleNavClick(onOpenNotebook)}
+              <a
+                href="/vocabulary/"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-[#FFFDF9] border-2 border-[#E8DFD5] hover:border-rose-400 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -393,7 +402,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <div>
                     <div className="flex items-center space-x-2">
                       <span className="text-sm font-black text-[#24140E] group-hover:text-rose-700 transition-colors font-serif">
-                        Review Notebook
+                        Vocabulary &amp; Notebook
                       </span>
                       {mistakeCount > 0 && (
                         <span className="px-1.5 py-0.2 bg-rose-600 text-white text-[10px] font-black rounded-full">
@@ -405,11 +414,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-[#8C7A6B] group-hover:text-rose-500 transition-colors" />
-              </button>
+              </a>
 
               {/* Plan de Estudio (35 Días) */}
-              <button
-                onClick={() => handleNavClick(onOpenStudyPlan)}
+              <a
+                href="/verbs/"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-[#FFFDF9] border-2 border-[#E8DFD5] hover:border-emerald-400 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -418,17 +427,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                   <div>
                     <span className="text-sm font-black text-[#24140E] group-hover:text-emerald-700 transition-colors block font-serif">
-                      35-Day Study Plan
+                      Verbs &amp; 35-Day Study Plan
                     </span>
                     <span className="text-[11px] text-[#7A6B60]">Guided syllabus path</span>
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-[#8C7A6B] group-hover:text-emerald-500 transition-colors" />
-              </button>
+              </a>
 
               {/* Matriz del Sílabo BAESP101 */}
-              <button
-                onClick={() => handleNavClick(onOpenSyllabus)}
+              <a
+                href="/syllabus/"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-[#FFFDF9] border-2 border-[#E8DFD5] hover:border-amber-400 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -437,13 +446,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                   <div>
                     <span className="text-sm font-black text-[#24140E] group-hover:text-[#E05615] transition-colors block font-serif">
-                      Syllabus Matrix
+                      A1 Syllabus (15 Cities)
                     </span>
                     <span className="text-[11px] text-[#7A6B60]">5 A1 modules coverage</span>
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-[#8C7A6B] group-hover:text-amber-500 transition-colors" />
-              </button>
+              </a>
 
               {/* Logros */}
               <button
@@ -466,8 +475,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
 
               {/* Ajustes */}
-              <button
-                onClick={() => handleNavClick(onOpenSettings)}
+              <a
+                href="/settings/"
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-[#FFFDF9] border-2 border-[#E8DFD5] hover:border-amber-400 transition-all group text-left shadow-xs"
               >
                 <div className="flex items-center space-x-3">
@@ -482,7 +491,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-[#8C7A6B] group-hover:text-[#24140E] transition-colors" />
-              </button>
+              </a>
+
+              {/* Public Course Guides */}
+              <div className="pt-2 flex flex-wrap gap-2 text-xs font-bold text-[#7A6B60]">
+                <a href="/guide/" className="px-3 py-1.5 rounded-xl bg-white border border-[#E0D5C7] hover:border-[#E05615] hover:text-[#E05615]">Study Guide</a>
+                <a href="/about/" className="px-3 py-1.5 rounded-xl bg-white border border-[#E0D5C7] hover:border-[#E05615] hover:text-[#E05615]">About &amp; Author</a>
+                <a href="/faq/" className="px-3 py-1.5 rounded-xl bg-white border border-[#E0D5C7] hover:border-[#E05615] hover:text-[#E05615]">FAQ</a>
+              </div>
 
               {/* Cerrar Sesión / Cambiar Cuenta */}
               <button

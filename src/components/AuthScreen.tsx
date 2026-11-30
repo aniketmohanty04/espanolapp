@@ -337,10 +337,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           {/* Public SEO / Syllabus Navigation Links (no orphan pages) */}
           <nav aria-label="Course Resources" className="pt-3 border-t border-[#EFE5D8] flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] font-bold text-[#7A6B60]">
-            <a href="/about" className="hover:text-[#E05615] transition-colors">About &amp; Author</a>
-            <a href="/syllabus" className="hover:text-[#E05615] transition-colors">A1 Syllabus</a>
-            <a href="/guide" className="hover:text-[#E05615] transition-colors">Study Guide</a>
-            <a href="/faq" className="hover:text-[#E05615] transition-colors">FAQ</a>
+            <a href="/about/" className="hover:text-[#E05615] transition-colors">About &amp; Author</a>
+            <a href="/syllabus/" className="hover:text-[#E05615] transition-colors">A1 Syllabus</a>
+            <a href="/verbs/" className="hover:text-[#E05615] transition-colors">Verbs</a>
+            <a href="/vocabulary/" className="hover:text-[#E05615] transition-colors">Vocabulary</a>
+            <a href="/quiz/" className="hover:text-[#E05615] transition-colors">Quizzes</a>
+            <a href="/guide/" className="hover:text-[#E05615] transition-colors">Study Guide</a>
+            <a href="/faq/" className="hover:text-[#E05615] transition-colors">FAQ</a>
           </nav>
         </div>
       </div>
