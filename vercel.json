@@ -3,7 +3,7 @@
   "trailingSlash": false,
   "rewrites": [
     {
-      "source": "/((?!api/|about|syllabus|guide|faq|robots\\.txt|sitemap\\.xml|game-art/|favicon\\.svg|icons\\.svg|assets/).*)",
+      "source": "/((?!api/|about|syllabus|guide|faq|robots\\.txt|sitemap\\.xml|googlec7b98161949a072a\\.html|game-art/|favicon\\.svg|icons\\.svg|assets/).*)",
       "destination": "/index.html"
     }
   ],
