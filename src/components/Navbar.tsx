@@ -134,23 +134,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </>
               )}
 
-              <button
-                onClick={onOpenMap}
+              <a
+                href="/map/"
                 className="flex items-center space-x-1 px-3 py-1.5 rounded-full bg-white hover:bg-[#F2ECE1] text-[#24140E] text-xs font-bold border border-[#E0D5C7] transition-all shadow-xs"
                 title="Spain Map (Mapa de España)"
               >
                 <MapIcon className="w-3.5 h-3.5 text-[#E05615]" />
                 <span>Map <span className="text-[10px] text-[#A89A8E] font-normal">(Mapa)</span></span>
-              </button>
+              </a>
 
-              <button
-                onClick={onOpenFestival}
+              <a
+                href="/quiz/"
                 className="flex items-center space-x-1 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#E05615] to-[#EA580C] text-white text-xs font-black shadow-xs hover:scale-105 transition-transform"
                 title="Assignments, Worksheets & Surprise Tests (Tareas)"
               >
                 <ClipboardList className="w-3.5 h-3.5 text-amber-200" />
                 <span>Assignments <span className="text-[10px] text-amber-200 font-normal">(Tareas)</span></span>
-              </button>
+              </a>
             </div>
           </div>
 

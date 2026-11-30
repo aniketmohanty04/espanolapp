@@ -1,4 +1,5 @@
 import { defineConfig, loadEnv } from 'vite';
+import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import ttsHandler from './api/spanish-tts.ts';
@@ -19,7 +20,19 @@ export default defineConfig(({ mode }) => {
 
   return {
     build: {
-      sourcemap: false
+      sourcemap: false,
+      rollupOptions: {
+        input: {
+          main: resolve(__dirname, 'index.html'),
+          learn: resolve(__dirname, 'learn/index.html'),
+          map: resolve(__dirname, 'map/index.html'),
+          verbs: resolve(__dirname, 'verbs/index.html'),
+          vocabulary: resolve(__dirname, 'vocabulary/index.html'),
+          quiz: resolve(__dirname, 'quiz/index.html'),
+          settings: resolve(__dirname, 'settings/index.html'),
+          notFound: resolve(__dirname, '404.html')
+        }
+      }
     },
     plugins: [
       tailwindcss(),

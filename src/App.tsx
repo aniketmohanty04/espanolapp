@@ -54,7 +54,63 @@ const GameMain: React.FC = () => {
   const [showOutOfLivesModal, setShowOutOfLivesModal] = useState<boolean>(false);
 
   // Home view mode: editorial Journey Hub or Spain World Map
-  const [homeViewMode, setHomeViewMode] = useState<'journey-hub' | 'world-map'>('journey-hub');
+  const [homeViewMode, setHomeViewMode] = useState<'journey-hub' | 'world-map'>(() => {
+    if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/map') {
+      return 'world-map';
+    }
+    return 'journey-hub';
+  });
+
+  const openNextLearnTarget = () => {
+    if ((progress.stats.lives ?? 3) <= 0) {
+      setShowOutOfLivesModal(true);
+      return;
+    }
+    const unlockedSet = new Set(progress.unlockedCityIds || ['madrid']);
+    const unlockedCitiesInOrder = ALL_CITIES.filter(c => unlockedSet.has(c.id));
+    const fallbackCity = unlockedCitiesInOrder[unlockedCitiesInOrder.length - 1] || ALL_CITIES[0];
+
+    for (const city of unlockedCitiesInOrder) {
+      const unfinished = city.levels.find(l => !progress.completedLevels[l.id]);
+      if (unfinished) {
+        setActiveCityId(city.id);
+        setActiveLevelId(unfinished.id);
+        return;
+      }
+      const isBossDone = Boolean(progress.completedBosses[city.id]?.passed);
+      if (!isBossDone && city.bossMission) {
+        setActiveCityId(city.id);
+        setActiveBossCityId(city.id);
+        return;
+      }
+    }
+
+    setActiveCityId(fallbackCity.id);
+    setActiveLevelId(null);
+  };
+
+  // Sync MPA page path (/learn/, /map/, /verbs/, /vocabulary/, /quiz/, /settings/) on mount
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentUserEmail) return;
+    const p = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (p === '/learn') {
+      openNextLearnTarget();
+    } else if (p === '/map') {
+      setHomeViewMode('world-map');
+      setActiveCityId(null);
+      setIsFestivalOpen(false);
+    } else if (p === '/verbs') {
+      setShowStudyPlan(true);
+    } else if (p === '/vocabulary') {
+      setShowNotebook(true);
+    } else if (p === '/quiz') {
+      setIsFestivalOpen(true);
+      setActiveCityId(null);
+    } else if (p === '/settings') {
+      setShowSettings(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserEmail]);
 
   // City unlock celebration state
   const [unlockedCityInfo, setUnlockedCityInfo] = useState<{
@@ -285,35 +341,7 @@ const GameMain: React.FC = () => {
           </div>
         ) : (
           <JourneyHub
-            onStartJourney={() => {
-              if ((progress.stats.lives ?? 3) <= 0) {
-                setShowOutOfLivesModal(true);
-                return;
-              }
-              const unlockedSet = new Set(progress.unlockedCityIds || ['madrid']);
-              const unlockedCitiesInOrder = ALL_CITIES.filter(c => unlockedSet.has(c.id));
-              const fallbackCity = unlockedCitiesInOrder[unlockedCitiesInOrder.length - 1] || ALL_CITIES[0];
-
-              // Find the first unlocked city (in canonical course order) with remaining work
-              for (const city of unlockedCitiesInOrder) {
-                const unfinished = city.levels.find(l => !progress.completedLevels[l.id]);
-                if (unfinished) {
-                  setActiveCityId(city.id);
-                  setActiveLevelId(unfinished.id);
-                  return;
-                }
-                const isBossDone = Boolean(progress.completedBosses[city.id]?.passed);
-                if (!isBossDone && city.bossMission) {
-                  setActiveCityId(city.id);
-                  setActiveBossCityId(city.id);
-                  return;
-                }
-              }
-
-              // All unlocked cities & bosses completed: land on the latest unlocked City Screen
-              setActiveCityId(fallbackCity.id);
-              setActiveLevelId(null);
-            }}
+            onStartJourney={openNextLearnTarget}
             onOpenMap={() => setHomeViewMode('world-map')}
             onSelectCityPath={(cityId) => {
               if (progress.unlockedCityIds.includes(cityId)) {
@@ -478,7 +506,20 @@ const GameMain: React.FC = () => {
       <FloatingChatbot />
 
       {/* Footer */}
-      <footer className="border-t border-[#EADFCF] bg-[#FAF7F2] py-4 px-6 text-center text-xs text-[#7A6B60]">
+      <footer className="border-t border-[#EADFCF] bg-[#FAF7F2] py-4 px-6 text-center text-xs text-[#7A6B60] space-y-2">
+        <nav aria-label="Footer Navigation" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-bold">
+          <a href="/" className="hover:text-[#E05615]">Home</a>
+          <a href="/learn/" className="hover:text-[#E05615]">Start Learning</a>
+          <a href="/map/" className="hover:text-[#E05615]">Spain Map</a>
+          <a href="/verbs/" className="hover:text-[#E05615]">Verbs</a>
+          <a href="/vocabulary/" className="hover:text-[#E05615]">Vocabulary</a>
+          <a href="/quiz/" className="hover:text-[#E05615]">Quizzes</a>
+          <a href="/syllabus/" className="hover:text-[#E05615]">Syllabus</a>
+          <a href="/about/" className="hover:text-[#E05615]">About</a>
+          <a href="/guide/" className="hover:text-[#E05615]">Study Guide</a>
+          <a href="/faq/" className="hover:text-[#E05615]">FAQ</a>
+          <a href="/settings/" className="hover:text-[#E05615]">Settings</a>
+        </nav>
         <p>
           ¡Aventura Española! • Based on the official <strong>BAESP101 Spanish Level I</strong> syllabus &amp; <strong>Nuevo Español sin Fronteras ESF 1</strong>.
         </p>

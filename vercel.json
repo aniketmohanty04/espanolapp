@@ -1,9 +1,13 @@
 {
   "cleanUrls": true,
-  "trailingSlash": false,
+  "trailingSlash": true,
   "rewrites": [
     {
-      "source": "/((?!api/|about|syllabus|guide|faq|robots\\.txt|sitemap\\.xml|googlec7b98161949a072a\\.html|game-art/|favicon\\.svg|icons\\.svg|assets/).*)",
+      "source": "/admin/(.*)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/xT9mK2pQ7rA4vN8w/?",
       "destination": "/index.html"
     }
   ],

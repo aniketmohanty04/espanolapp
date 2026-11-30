@@ -1,1 +1,1 @@
-/*    /index.html   200
+# MPA mode: no SPA catch-all rewrite (prevents Cloudflare infinite redirect loop)
