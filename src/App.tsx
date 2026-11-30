@@ -97,6 +97,21 @@ const GameMain: React.FC = () => {
     }
   };
 
+  const returnToHomepage = () => {
+    setShowNotebook(false);
+    setShowStudyPlan(false);
+    setShowSyllabus(false);
+    setShowAchievements(false);
+    setShowSettings(false);
+    setShowFinalAssessment(false);
+    setIsFestivalOpen(false);
+    setActiveCityId(null);
+    setActiveLevelId(null);
+    setActiveBossCityId(null);
+    setHomeViewMode('journey-hub');
+    pushCleanRoute('/');
+  };
+
   // Sync MPA page path (/learn, /map, /verbs, /vocabulary, /quiz, /settings) and browser Back/Forward
   useEffect(() => {
     if (typeof window === 'undefined' || !currentUserEmail) return;
@@ -318,7 +333,7 @@ const GameMain: React.FC = () => {
             )}
             {normalizedPathname === '/quiz' && (
               <AssignmentsPage
-                onBackToHome={() => { window.location.href = '/map'; }}
+                onBackToHome={() => { window.location.href = '/'; }}
               />
             )}
           </main>
@@ -406,14 +421,7 @@ const GameMain: React.FC = () => {
       {/* Main Screen Router */}
       <main className="grow">
         {isFestivalOpen ? (
-          <AssignmentsPage
-            onBackToHome={() => {
-              setIsFestivalOpen(false);
-              if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/quiz') {
-                pushCleanRoute('/');
-              }
-            }}
-          />
+          <AssignmentsPage onBackToHome={returnToHomepage} />
         ) : activeCity ? (
           <CityScreen
             city={activeCity}
@@ -583,32 +591,22 @@ const GameMain: React.FC = () => {
 
       {/* Spaced Review Mistakes Notebook Modal */}
       {showNotebook && (
-        <ReviewNotebookModal
-          onClose={() => {
-            setShowNotebook(false);
-            if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/vocabulary') {
-              pushCleanRoute('/');
-            }
-          }}
-        />
+        <ReviewNotebookModal onClose={returnToHomepage} />
       )}
 
       {/* Module Study Plan Modal */}
       {showStudyPlan && (
         <StudyPlanModal
-          onClose={() => {
-            setShowStudyPlan(false);
-            if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/verbs') {
-              pushCleanRoute('/');
-            }
-          }}
+          onClose={returnToHomepage}
           onGoToCity={(cityId) => {
             if (!progress.unlockedCityIds.includes(cityId)) return;
+            setShowStudyPlan(false);
             setActiveCityId(cityId);
             setIsFestivalOpen(false);
             pushCleanRoute(`/map?city=${encodeURIComponent(cityId)}`);
           }}
           onGoToFestival={() => {
+            setShowStudyPlan(false);
             setIsFestivalOpen(true);
             setActiveCityId(null);
             pushCleanRoute('/quiz');
@@ -619,9 +617,10 @@ const GameMain: React.FC = () => {
       {/* Syllabus Coverage Modal */}
       {showSyllabus && (
         <SyllabusCoverageModal
-          onClose={() => setShowSyllabus(false)}
+          onClose={returnToHomepage}
           onGoToCity={(cityId) => {
             if (!progress.unlockedCityIds.includes(cityId)) return;
+            setShowSyllabus(false);
             setActiveCityId(cityId);
             setIsFestivalOpen(false);
             pushCleanRoute(`/map?city=${encodeURIComponent(cityId)}`);
@@ -631,25 +630,20 @@ const GameMain: React.FC = () => {
 
       {/* Achievements Modal */}
       {showAchievements && (
-        <AchievementsModal onClose={() => setShowAchievements(false)} />
+        <AchievementsModal onClose={returnToHomepage} />
       )}
 
       {/* Settings Modal */}
       {showSettings && (
         <SettingsModal
-          onClose={() => {
-            setShowSettings(false);
-            if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/settings') {
-              pushCleanRoute('/');
-            }
-          }}
+          onClose={returnToHomepage}
           onReplayTutorial={() => setShowTutorialModal(true)}
         />
       )}
 
       {/* Cumulative Final Assessment Modal */}
       {showFinalAssessment && (
-        <FinalAssessmentModal onClose={() => setShowFinalAssessment(false)} />
+        <FinalAssessmentModal onClose={returnToHomepage} />
       )}
 
       {/* Out Of Lives & Regeneration Modal */}
