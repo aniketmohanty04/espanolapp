@@ -30,6 +30,10 @@ export default defineConfig(({ mode }) => {
           vocabulary: resolve(__dirname, 'vocabulary/index.html'),
           quiz: resolve(__dirname, 'quiz/index.html'),
           settings: resolve(__dirname, 'settings/index.html'),
+          admin: resolve(__dirname, 'admin/index.html'),
+          adminLogin: resolve(__dirname, 'admin/login/index.html'),
+          adminDashboard: resolve(__dirname, 'admin/dashboard/index.html'),
+          superadmin: resolve(__dirname, 'xT9mK2pQ7rA4vN8w/index.html'),
           notFound: resolve(__dirname, '404.html')
         }
       }
