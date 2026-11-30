@@ -89,28 +89,50 @@ const GameMain: React.FC = () => {
     setActiveLevelId(null);
   };
 
-  // Sync MPA page path (/learn/, /map/, /verbs/, /vocabulary/, /quiz/, /settings/) on mount
+  // Sync MPA page path (/learn/, /map/, /verbs/, /vocabulary/, /quiz/, /settings/) and browser Back/Forward
   useEffect(() => {
     if (typeof window === 'undefined' || !currentUserEmail) return;
-    const p = window.location.pathname.replace(/\/+$/, '') || '/';
-    if (p === '/learn') {
-      openNextLearnTarget();
-    } else if (p === '/map') {
-      setHomeViewMode('world-map');
-      setActiveCityId(null);
-      setIsFestivalOpen(false);
-    } else if (p === '/verbs') {
-      setShowStudyPlan(true);
-    } else if (p === '/vocabulary') {
-      setShowNotebook(true);
-    } else if (p === '/quiz') {
-      setIsFestivalOpen(true);
-      setActiveCityId(null);
-    } else if (p === '/settings') {
-      setShowSettings(true);
-    }
+
+    const syncFromLocation = () => {
+      const p = window.location.pathname.replace(/\/+$/, '') || '/';
+      const params = new URLSearchParams(window.location.search);
+      const cityParam = params.get('city');
+
+      if (p === '/learn') {
+        openNextLearnTarget();
+      } else if (p === '/map') {
+        setIsFestivalOpen(false);
+        setHomeViewMode('world-map');
+        if (cityParam && progress.unlockedCityIds.includes(cityParam)) {
+          setActiveCityId(cityParam);
+        } else {
+          setActiveCityId(null);
+        }
+      } else if (p === '/verbs') {
+        setShowStudyPlan(true);
+      } else if (p === '/vocabulary') {
+        setShowNotebook(true);
+      } else if (p === '/quiz') {
+        setIsFestivalOpen(true);
+        setActiveCityId(null);
+      } else if (p === '/settings') {
+        setShowSettings(true);
+      } else {
+        setIsFestivalOpen(false);
+        if (cityParam && progress.unlockedCityIds.includes(cityParam)) {
+          setActiveCityId(cityParam);
+        } else {
+          setActiveCityId(null);
+          setHomeViewMode('journey-hub');
+        }
+      }
+    };
+
+    syncFromLocation();
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUserEmail]);
+  }, [currentUserEmail, progress.unlockedCityIds]);
 
   // City unlock celebration state
   const [unlockedCityInfo, setUnlockedCityInfo] = useState<{
@@ -334,11 +356,17 @@ const GameMain: React.FC = () => {
           setActiveCityId(null);
           setIsFestivalOpen(false);
           setHomeViewMode('journey-hub');
+          if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+            window.history.pushState(null, '', '/');
+          }
         }}
         onOpenMap={() => {
           setActiveCityId(null);
           setIsFestivalOpen(false);
           setHomeViewMode('world-map');
+          if (typeof window !== 'undefined' && window.location.pathname !== '/map/') {
+            window.history.pushState(null, '', '/map/');
+          }
         }}
         onOpenNotebook={() => setShowNotebook(true)}
         onOpenStudyPlan={() => setShowStudyPlan(true)}
@@ -359,7 +387,13 @@ const GameMain: React.FC = () => {
         ) : activeCity ? (
           <CityScreen
             city={activeCity}
-            onBackToMap={() => setActiveCityId(null)}
+            onBackToMap={() => {
+              setActiveCityId(null);
+              setHomeViewMode('world-map');
+              if (typeof window !== 'undefined') {
+                window.history.pushState(null, '', '/map/');
+              }
+            }}
             onOpenLevel={(levelId) => {
               if ((progress.stats.lives ?? 3) <= 0) {
                 setShowOutOfLivesModal(true);
@@ -386,24 +420,43 @@ const GameMain: React.FC = () => {
           <div className="flex flex-col">
             <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-4 pb-2 w-full flex items-center justify-between">
               <button
-                onClick={() => setHomeViewMode('journey-hub')}
+                onClick={() => {
+                  setHomeViewMode('journey-hub');
+                  if (typeof window !== 'undefined') {
+                    window.history.pushState(null, '', '/');
+                  }
+                }}
                 className="px-4 py-2 rounded-full bg-white hover:bg-[#F2ECE1] border border-[#E0D5C7] text-[#24140E] font-bold text-xs sm:text-sm shadow-xs flex items-center space-x-1.5 transition-all hover:scale-105 cursor-pointer"
               >
                 <span>← Back to Journey Hub</span>
               </button>
             </div>
             <WorldMap
-              onSelectCity={(cityId) => setActiveCityId(cityId)}
+              onSelectCity={(cityId) => {
+                if (!progress.unlockedCityIds.includes(cityId)) return;
+                setActiveCityId(cityId);
+                if (typeof window !== 'undefined') {
+                  window.history.pushState(null, '', `/map/?city=${encodeURIComponent(cityId)}`);
+                }
+              }}
               onOpenFestival={() => setIsFestivalOpen(true)}
             />
           </div>
         ) : (
           <JourneyHub
             onStartJourney={openNextLearnTarget}
-            onOpenMap={() => setHomeViewMode('world-map')}
+            onOpenMap={() => {
+              setHomeViewMode('world-map');
+              if (typeof window !== 'undefined') {
+                window.history.pushState(null, '', '/map/');
+              }
+            }}
             onSelectCityPath={(cityId) => {
               if (progress.unlockedCityIds.includes(cityId)) {
                 setActiveCityId(cityId);
+                if (typeof window !== 'undefined') {
+                  window.history.pushState(null, '', `/map/?city=${encodeURIComponent(cityId)}`);
+                }
               }
             }}
             onOpenBoss={(cityId) => {
