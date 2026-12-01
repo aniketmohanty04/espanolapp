@@ -12,6 +12,7 @@ import {
   authenticateAdmin, 
   loginAdminServer,
   verifyAdminSessionServer,
+  clearAdminSession,
   logoutAdmin, 
   getLockoutRemainingSeconds,
   getAdminEmail
@@ -123,7 +124,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
             : 'Invalid credentials or insufficient privileges.'
         );
         if (typeof window !== 'undefined' && window.location.pathname !== '/admin/login') {
-          window.history.replaceState(null, '', '/admin/login');
+          window.history.replaceState(null, '', `/admin/login${window.location.search || ''}`);
         }
       } else if (!valid && typeof window !== 'undefined' && window.sessionStorage?.getItem('aventura_admin_revoked') === '1') {
         setAuthError('Access revoked: Your admin access has been revoked.');
@@ -144,7 +145,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
       }
     } else {
       if (window.location.pathname !== '/admin/login') {
-        window.history.replaceState(null, '', '/admin/login');
+        window.history.replaceState(null, '', `/admin/login${window.location.search || ''}`);
       }
     }
   }, [isAuthenticated]);
@@ -622,11 +623,11 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     } catch {
       // ignore
     }
-    logoutAdmin();
+    clearAdminSession();
     setIsAuthenticated(false);
     setPasswordInput('');
     if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', '/admin/login');
+      window.history.replaceState(null, '', `/admin/login${window.location.search || ''}`);
     }
   };
 

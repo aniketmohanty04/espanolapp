@@ -555,6 +555,14 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       vi.stubEnv('VITE_ADMIN_ACCESS_KEY', '');
       expect(hasAdminPortalAccess()).toBe(false);
       expect(await verifyAdminSessionServer()).toBe(false);
+
+      // Valid configured portal key stays valid even if verifyAdminSessionServer returns 401 before login
+      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', 'validPortalSecret2026');
+      (globalThis as any).window.location = { search: '?key=validPortalSecret2026' };
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 }) as any));
+      expect(hasAdminPortalAccess()).toBe(true);
+      expect(await verifyAdminSessionServer()).toBe(false);
+      expect(hasAdminPortalAccess()).toBe(true);
     } finally {
       (globalThis as any).window = origWindow;
       vi.unstubAllEnvs();

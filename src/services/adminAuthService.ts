@@ -282,7 +282,7 @@ export async function verifyAdminSessionServer(): Promise<boolean> {
             return true;
           }
         }
-        logoutAdmin();
+        clearAdminSession();
         return false;
       }
       if (res.status === 401 || res.status === 403) {
@@ -293,10 +293,10 @@ export async function verifyAdminSessionServer(): Promise<boolean> {
           }
         }
       }
-      logoutAdmin();
+      clearAdminSession();
       return false;
     } catch {
-      logoutAdmin();
+      clearAdminSession();
       return false;
     }
   }
@@ -397,14 +397,27 @@ export function getActiveAdminSession(): AdminSession | null {
 }
 
 /**
- * Terminates the admin session immediately.
+ * Clears only the active admin session state without wiping a verified portal-access key gate.
  */
-export function logoutAdmin(): void {
+export function clearAdminSession(): void {
   inMemorySession = null;
-  inMemoryPortalAccessGranted = false;
   if (typeof window !== 'undefined' && window.sessionStorage) {
     try {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {
+      // fallback
+    }
+  }
+}
+
+/**
+ * Terminates the admin session and portal access grant immediately.
+ */
+export function logoutAdmin(): void {
+  clearAdminSession();
+  inMemoryPortalAccessGranted = false;
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    try {
       window.sessionStorage.removeItem(ADMIN_ACCESS_KEY_STORAGE);
     } catch {
       // fallback
