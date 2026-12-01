@@ -18,8 +18,15 @@ create table if not exists public.player_progress (
 -- 2. Create index on email for ultra-fast credential lookups
 create index if not exists player_progress_email_idx on public.player_progress (lower(email));
 
--- 3. Enable Row Level Security (RLS)
+-- 3. Enable Row Level Security (RLS) & strict role privileges
+--    anon: NO access to player_progress (cannot read another player's XP, coins, or progress)
+--    authenticated: can read/insert/update ONLY their own row via Supabase Auth JWT
+--    postgres / service_role: full administrative access
 alter table public.player_progress enable row level security;
+
+revoke all on public.player_progress from anon;
+grant select, insert, update on public.player_progress to authenticated;
+grant all on public.player_progress to service_role;
 
 -- 4. Strict Row-Level Security (RLS) policies — NEVER leave tables open with using (true)
 drop policy if exists "Allow game anon select" on public.player_progress;
@@ -28,20 +35,41 @@ drop policy if exists "Allow game anon update" on public.player_progress;
 
 drop policy if exists "Player Self Read Policy" on public.player_progress;
 create policy "Player Self Read Policy" on public.player_progress
-  for select using (auth.uid()::text = id or auth.role() = 'service_role');
+  for select using (
+    (auth.role() = 'authenticated' and (
+      auth.uid()::text = id
+      or lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    ))
+    or auth.role() = 'service_role'
+  );
 
 drop policy if exists "Player Self Insert Policy" on public.player_progress;
 create policy "Player Self Insert Policy" on public.player_progress
   for insert with check (
-    (auth.uid()::text = id and role = 'user')
+    (auth.role() = 'authenticated' and role = 'user' and (
+      auth.uid()::text = id
+      or lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    ))
     or auth.role() = 'service_role'
   );
 
 drop policy if exists "Player Self Update Policy" on public.player_progress;
 create policy "Player Self Update Policy" on public.player_progress
   for update
-  using (auth.uid()::text = id or auth.role() = 'service_role')
-  with check (auth.uid()::text = id or auth.role() = 'service_role');
+  using (
+    (auth.role() = 'authenticated' and (
+      auth.uid()::text = id
+      or lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    ))
+    or auth.role() = 'service_role'
+  )
+  with check (
+    (auth.role() = 'authenticated' and (
+      auth.uid()::text = id
+      or lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    ))
+    or auth.role() = 'service_role'
+  );
 
 drop policy if exists "Disallow Client Delete Policy" on public.player_progress;
 create policy "Disallow Client Delete Policy" on public.player_progress

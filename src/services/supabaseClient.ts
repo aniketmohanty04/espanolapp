@@ -174,6 +174,106 @@ export const supabaseService = {
   },
 
   /**
+   * Sign up a player through Supabase Authentication (returns authenticated user id & session)
+   */
+  async signUpAuthUser(
+    email: string,
+    password: string,
+    displayName: string
+  ): Promise<{ userId?: string; hasSession: boolean; error?: string; alreadyRegistered?: boolean }> {
+    const client = this.getClient();
+    if (!client) {
+      return { hasSession: false, error: 'Supabase no está configurado.' };
+    }
+
+    try {
+      const { data, error } = await client.auth.signUp({
+        email: email.trim().toLowerCase(),
+        password,
+        options: {
+          data: { display_name: displayName.trim() }
+        }
+      });
+
+      if (error) {
+        const msg = error.message || '';
+        const alreadyRegistered = /already registered|user already exists/i.test(msg);
+        return { hasSession: false, error: msg, alreadyRegistered };
+      }
+
+      return {
+        userId: data.user?.id,
+        hasSession: Boolean(data.session)
+      };
+    } catch (err: any) {
+      return { hasSession: false, error: err?.message || 'Error de autenticación' };
+    }
+  },
+
+  /**
+   * Sign in a player through Supabase Authentication (switches client role from anon -> authenticated)
+   */
+  async signInAuthUser(
+    email: string,
+    password: string
+  ): Promise<{ userId?: string; email?: string; hasSession: boolean; error?: string; invalidCredentials?: boolean }> {
+    const client = this.getClient();
+    if (!client) {
+      return { hasSession: false, error: 'Supabase no está configurado.' };
+    }
+
+    try {
+      const { data, error } = await client.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password
+      });
+
+      if (error) {
+        const msg = error.message || '';
+        const invalidCredentials = /invalid login credentials|invalid credentials/i.test(msg);
+        return { hasSession: false, error: msg, invalidCredentials };
+      }
+
+      return {
+        userId: data.user?.id,
+        email: data.user?.email?.toLowerCase(),
+        hasSession: Boolean(data.session)
+      };
+    } catch (err: any) {
+      return { hasSession: false, error: err?.message || 'Error de autenticación' };
+    }
+  },
+
+  /**
+   * Sign out the authenticated Supabase session (reverts client role back to anon)
+   */
+  async signOutAuthUser(): Promise<void> {
+    const client = this.getClient();
+    if (!client) return;
+    try {
+      await client.auth.signOut();
+    } catch {
+      // Ignore signOut errors on offline cleanup
+    }
+  },
+
+  /**
+   * Return the currently authenticated Supabase Auth user (null when anon)
+   */
+  async getAuthSessionUser(): Promise<{ id: string; email: string } | null> {
+    const client = this.getClient();
+    if (!client) return null;
+    try {
+      const { data } = await client.auth.getSession();
+      const user = data?.session?.user;
+      if (!user?.id || !user?.email) return null;
+      return { id: user.id, email: user.email.toLowerCase() };
+    } catch {
+      return null;
+    }
+  },
+
+  /**
    * Test connection to Supabase and verify the player_progress table is accessible
    */
   async testConnection(testUrl?: string, testKey?: string): Promise<{
@@ -328,8 +428,11 @@ export const supabaseService = {
 
     try {
       const normEmail = user.email.toLowerCase().trim();
+      const authUser = await this.getAuthSessionUser();
+      const authoritativeId = (authUser && authUser.email === normEmail) ? authUser.id : user.id;
+
       const record: Record<string, any> = {
-        id: user.id,
+        id: authoritativeId,
         email: normEmail,
         progress,
         updated_at: new Date().toISOString()

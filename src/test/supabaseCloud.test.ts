@@ -130,4 +130,11 @@ describe('Supabase Remote Cloud Database Integration', () => {
     expect(loginCheck.user.passwordHash).toBe(originalHash);
     expect(loginCheck.progress.stats.coins).toBe(500);
   });
+
+  it('keeps unauthenticated clients as anon (null auth session) and clears session on logout', async () => {
+    const anonUser = await supabaseService.getAuthSessionUser();
+    expect(anonUser).toBeNull();
+
+    await expect(supabaseService.signOutAuthUser()).resolves.toBeUndefined();
+  });
 });

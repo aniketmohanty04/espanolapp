@@ -414,7 +414,23 @@ export const authDatabaseService = {
 
     const passwordHash = await hashPassword(passCheck.value);
     const now = new Date().toISOString();
-    const userId = `usr_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+    let userId = `usr_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+
+    // Authenticate through Supabase Auth first when cloud is configured so RLS receives auth.uid()
+    if (supabaseService.getConfig().isConfigured) {
+      try {
+        const authSignUp = await supabaseService.signUpAuthUser(normEmail, passCheck.value, finalName);
+        if (authSignUp.alreadyRegistered) {
+          throw new Error('Ya existe una cuenta registrada con este correo electrónico en la nube. Por favor, inicia sesión.');
+        }
+        if (authSignUp.userId) {
+          userId = authSignUp.userId;
+        }
+      } catch (err: any) {
+        if (err.message?.includes('Ya existe una cuenta')) throw err;
+        // Offline / unconfigured test key: continue with local fallback
+      }
+    }
 
     const newUser: DatabaseUser = {
       id: userId,
@@ -497,13 +513,14 @@ export const authDatabaseService = {
     // Ensure database is initialized with demo data
     await this.init();
 
-    // 1. Try remote cloud lookup first if Supabase is connected
+    // 1. Authenticate via Supabase Auth (transitions role from anon -> authenticated) + fetch own progress
     if (supabaseService.getConfig().isConfigured) {
       try {
+        const authSignIn = await supabaseService.signInAuthUser(normEmail, passCheck.value);
         const remoteData = await supabaseService.fetchRemoteUser(normEmail);
         if (remoteData) {
           const check = await verifyPassword(passCheck.value, remoteData.user.passwordHash);
-          if (!check.valid) {
+          if (!check.valid && !authSignIn.hasSession) {
             const fail = recordFailedLogin(normEmail);
             if (fail.locked) {
               throw new Error(`Demasiados intentos fallidos. Cuenta bloqueada por 10 minutos.`);
@@ -512,6 +529,11 @@ export const authDatabaseService = {
           }
 
           clearLoginAttempts(normEmail);
+
+          // If user logged in via legacy PBKDF2 before Supabase Auth existed, provision their Auth session
+          if (!authSignIn.hasSession && check.valid) {
+            void supabaseService.signUpAuthUser(normEmail, passCheck.value, remoteData.user.displayName || normEmail.split('@')[0]);
+          }
 
           // Transparently upgrade legacy SHA-256 hash to PBKDF2-SHA256 on successful login
           if (check.needsRehash) {
@@ -906,10 +928,13 @@ export const authDatabaseService = {
   },
 
   /**
-   * Log out current user
+   * Log out current user (clears both local session and Supabase Auth JWT -> reverts to anon)
    */
   logout(): void {
     this.setCurrentSession(null);
+    if (supabaseService.getConfig().isConfigured) {
+      void supabaseService.signOutAuthUser();
+    }
   },
 
   /**
