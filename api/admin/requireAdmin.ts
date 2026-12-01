@@ -25,6 +25,15 @@ export interface AdminTokenPayload {
   expiresAt: number;
 }
 
+export interface AdminPortalTokenPayload {
+  sessionId: string;
+  purpose: 'admin-portal-gate';
+  issuedAt: number;
+  expiresAt: number;
+}
+
+export const ADMIN_PORTAL_COOKIE_NAME = 'aventura_admin_portal_token';
+
 // Server-side secret key (never exposed to client browser)
 // CRITICAL: ADMIN_JWT_SECRET MUST be set in Vercel environment variables.
 // Without it, the server refuses to sign or verify admin tokens.
@@ -221,13 +230,86 @@ export function verifyAdminToken(token: string): AdminTokenPayload | null {
       return null;
     }
     const payload: AdminTokenPayload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    if (!payload || payload.role !== 'admin') return null;
+    if (!payload || payload.role !== 'admin' || (payload as any).purpose === 'admin-portal-gate') return null;
     if (typeof payload.expiresAt !== 'number' || !Number.isFinite(payload.expiresAt)) return null;
     if (Date.now() > payload.expiresAt) return null;
     return payload;
   } catch {
     return null;
   }
+}
+
+/**
+ * Signs a Layer-1 shared admin portal verification token (never authorizes teacher/admin APIs).
+ */
+export function signAdminPortalToken(payload: AdminPortalTokenPayload): string {
+  const secret = getJwtSecret();
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'APG' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', secret)
+    .update(`apg.${header}.${body}`)
+    .digest('base64url');
+
+  return `${header}.${body}.${signature}`;
+}
+
+/**
+ * Verifies a Layer-1 admin portal token. Strictly rejects Layer-2 tokens or expired tokens.
+ */
+export function verifyAdminPortalToken(token: string): AdminPortalTokenPayload | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  const [header, body, signature] = parts;
+  let secret: string;
+  try {
+    secret = getJwtSecret();
+  } catch {
+    return null;
+  }
+
+  const expectedSignature = crypto
+    .createHmac('sha256', secret)
+    .update(`apg.${header}.${body}`)
+    .digest('base64url');
+
+  const sigBuffer = Buffer.from(signature);
+  const expBuffer = Buffer.from(expectedSignature);
+  if (sigBuffer.length !== expBuffer.length || !crypto.timingSafeEqual(sigBuffer, expBuffer)) {
+    return null;
+  }
+
+  try {
+    const decodedHeader = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'));
+    if (!decodedHeader || decodedHeader.alg !== 'HS256' || decodedHeader.typ !== 'APG') {
+      return null;
+    }
+    const payload: AdminPortalTokenPayload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!payload || payload.purpose !== 'admin-portal-gate') return null;
+    if (typeof payload.expiresAt !== 'number' || !Number.isFinite(payload.expiresAt)) return null;
+    if (Date.now() > payload.expiresAt) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extracts the Layer-1 portal verification cookie from the incoming request.
+ */
+export function extractPortalTokenFromRequest(req: any): string | null {
+  const cookieHeader = req.headers?.cookie || req.headers?.Cookie;
+  if (cookieHeader && typeof cookieHeader === 'string') {
+    const cookies = cookieHeader.split(';').map((c: string) => c.trim());
+    for (const c of cookies) {
+      if (c.startsWith(`${ADMIN_PORTAL_COOKIE_NAME}=`)) {
+        return decodeURIComponent(c.substring(`${ADMIN_PORTAL_COOKIE_NAME}=`.length));
+      }
+    }
+  }
+  return null;
 }
 
 /**

@@ -1370,6 +1370,31 @@ export default async function handler(req: any, res: any) {
 
         await clearLoginFailure(url, serviceKey, `login_fail:${studentEmail}`);
 
+        try {
+          await fetch(`${url}/rest/v1/audit_log`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'apikey': serviceKey,
+              'Authorization': `Bearer ${serviceKey}`,
+              'Prefer': 'return=minimal'
+            },
+            body: JSON.stringify({
+              actor_id: admin.userId,
+              action: 'admin_reset_student_password',
+              target_table: 'player_progress',
+              target_id: row.id,
+              timestamp: nowIso,
+              metadata: {
+                adminEmail: admin.email,
+                studentEmail
+              }
+            })
+          });
+        } catch {
+          // Non-blocking audit log write
+        }
+
         return res.status(200).json({
           success: true,
           studentEmail,

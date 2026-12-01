@@ -172,17 +172,22 @@ supabase functions deploy assess-pronunciation
 
 ---
 
-### Server-Side Admin Portal Setup (`/admin/login`)
+### Server-Side Two-Layer Admin Portal Setup (`/admin/login`)
 
 1. Configure **server-only** environment variables in Vercel (never prefix with `VITE_` and never place access keys in `?key=` URL parameters):
    ```env
-   ADMIN_ACCESS_KEY=your_strong_admin_access_key
+   ADMIN_ACCESS_KEY=your_strong_shared_admin_portal_key
    ADMIN_JWT_SECRET=your_long_random_hmac_secret
    PLAYER_SESSION_SECRET=your_long_random_player_secret
    SUPABASE_URL=https://your-project.supabase.co
    SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+   # Optional fallback primary admin account (when not using DB teacher rows):
+   ADMIN_EMAIL=admin@aventura.es
+   ADMIN_SECRET_KEY=your_strong_fallback_admin_password
    ```
-2. Navigate directly to **`/admin/login`** and enter `ADMIN_ACCESS_KEY` into the login form. The browser submits the key over HTTPS JSON `POST /api/admin/login`, where the server validates it in constant time against `process.env.ADMIN_ACCESS_KEY`, enforces PostgreSQL rate limiting (`check_action_rate_limit`), and issues a signed `HttpOnly` `aventura_admin_token` session cookie.
+2. Navigate directly to **`/admin/login`**:
+   - **Layer 1 (Shared Portal Access Key):** Enter `ADMIN_ACCESS_KEY`. The backend (`POST /api/admin/login`) validates it in constant time with PostgreSQL rate limiting (`check_action_rate_limit`) and issues a short-lived signed `HttpOnly` portal gate cookie (`aventura_admin_portal_token`). This step alone does **not** grant access to the dashboard or admin APIs.
+   - **Layer 2 (Individual Teacher Authentication):** Enter your registered teacher email and password (`player_progress` account with `role = 'admin'`). The backend requires the Layer-1 portal gate cookie, verifies the teacher's password hash and `'admin'` role, issues the signed `HttpOnly` `aventura_admin_token` session cookie tied to that teacher's ID and email, and records all subsequent admin actions in `audit_log`.
 
 ---
 

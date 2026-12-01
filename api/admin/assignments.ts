@@ -712,7 +712,10 @@ export default async function handler(req: any, res: any) {
           console.error('Failed to save roster:', upsertRoster.status);
           return res.status(502).json({ error: 'Failed to save teachership roster.' });
         }
-        await recordAuditLog(adminKey, 'update_teachership_roster', { count: allowedStudents.length });
+        await recordAuditLog(admin.userId, 'update_teachership_roster', {
+          email: adminKey,
+          count: allowedStudents.length
+        });
         return res.status(200).json({ success: true, students: allowedStudents, alreadyAssigned });
       }
 

@@ -7,14 +7,24 @@ import { AdminScreen } from '../components/AdminScreen';
 import playerHandler, { hashPasswordServer, verifyPasswordServer, signPlayerSessionToken } from '../../api/player';
 import adminLoginHandler from '../../api/admin/login';
 import adminSessionHandler from '../../api/admin/session';
+import adminLogoutHandler from '../../api/admin/logout';
 import superAdminHandler from '../../api/admin/superadmin';
 import assignmentsHandler from '../../api/admin/assignments';
+import curriculumHandler from '../../api/admin/curriculum';
 import caminoChatHandler from '../../api/camino-chat';
 import spanishTtsHandler from '../../api/spanish-tts';
-import { requireAdmin, applyAdminCors, signAdminToken } from '../../api/admin/requireAdmin';
+import {
+  requireAdmin,
+  applyAdminCors,
+  signAdminToken,
+  signAdminPortalToken,
+  ADMIN_PORTAL_COOKIE_NAME
+} from '../../api/admin/requireAdmin';
 import {
   verifyAdminSessionServer,
   loginAdminWithKeyServer,
+  loginAdminServer,
+  getActiveAdminSession,
   isAdminAuthenticated,
   hasAdminPortalAccess,
   logoutAdmin
@@ -454,13 +464,24 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     expect(statusCounts[401]).toBe(5);
     expect(statusCounts[429]).toBe(3);
 
-    // Concurrent admin login lockout also triggers at >10 attempts via atomic RPC
+    // Concurrent admin login lockout also triggers at >10 attempts via atomic RPC (requires valid Layer-1 portal cookie)
+    const testPortalToken = signAdminPortalToken({
+      sessionId: 'portal-rate-test',
+      purpose: 'admin-portal-gate',
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
+    const portalCookieHeader = `${ADMIN_PORTAL_COOKIE_NAME}=${encodeURIComponent(testPortalToken)}`;
     const adminResponses = await Promise.all(
       Array.from({ length: 12 }, () => {
         const r = createMockRes();
         return adminLoginHandler({
           method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.9' },
+          headers: {
+            'content-type': 'application/json',
+            'x-real-ip': '203.0.113.9',
+            cookie: portalCookieHeader
+          },
           body: { email: 'rootadmin@aventura.es', password: 'wrongAdminPass' }
         }, r).then(() => r);
       })
@@ -502,10 +523,19 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       return { ok: true, json: async () => [] } as any;
     }));
 
+    const fallthroughPortalToken = signAdminPortalToken({
+      sessionId: 'portal-fallthrough',
+      purpose: 'admin-portal-gate',
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
     const fallthroughRes = createMockRes();
     await adminLoginHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        cookie: `${ADMIN_PORTAL_COOKIE_NAME}=${encodeURIComponent(fallthroughPortalToken)}`
+      },
       body: { email: 'rootadmin@aventura.es', password: 'RootAdminSecret2026!' }
     }, fallthroughRes);
     expect(fallthroughRes.statusCode).toBe(401);
@@ -953,11 +983,12 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     }
   });
 
-  it('10. Key-only Admin Authentication: AdminScreen key form, server-side ADMIN_ACCESS_KEY validation, URL query rejection, rate limit, and session enforcement', async () => {
+  it('10. Two-Layer Admin Authentication: Shared portal key gate, teacher credential verification, unauthorized API blocking, and teacher identity in audit logs', async () => {
     const html = renderToString(<AdminScreen initialScreen="admin-login" onBackToGame={() => {}} />);
     expect(html).toContain('Admin Access Key');
+    expect(html).toContain('Verify Portal Key');
     expect(html).toContain('type="password"');
-    expect(html).not.toContain('Admin Email');
+    expect(html).not.toContain('Teacher Email');
     expect(html).not.toContain('ServerOnlyAdminKey2026!');
 
     // Reject URL query string ?key=...
@@ -971,33 +1002,87 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     }, queryKeyRes);
     expect(queryKeyRes.statusCode).toBe(400);
 
-    // Rate-limit tracking & audit mocks
-    let keyAttempts = 0;
+    const teacherHash = await hashPasswordServer('ProfGarciaPass2026!');
+    const studentHash = await hashPasswordServer('StudentOnlyPass2026!');
+    const auditLogs: Array<{ actor_id: string; action: string; target_table?: string; metadata?: any }> = [];
+    let rateCounters: Record<string, number> = {};
+
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
       const u = String(url);
       if (u.includes('/rest/v1/rpc/check_action_rate_limit')) {
-        keyAttempts += 1;
+        const body = JSON.parse(String(init?.body || '{}'));
+        const bucket = `${body.p_api_name}:${body.p_user_id}`;
+        rateCounters[bucket] = (rateCounters[bucket] || 0) + 1;
+        const maxReq = Number(body.p_max_requests ?? 10);
         return {
           ok: true,
           json: async () => [{
-            allowed: keyAttempts <= 10,
-            current_count: keyAttempts,
-            remaining_calls: Math.max(0, 10 - keyAttempts),
+            allowed: rateCounters[bucket] <= maxReq,
+            current_count: rateCounters[bucket],
+            remaining_calls: Math.max(0, maxReq - rateCounters[bucket]),
             reset_in_seconds: 900
           }]
         } as any;
       }
       if (u.includes('/rest/v1/gemini_rate_limits') && init?.method === 'DELETE') {
-        keyAttempts = 0;
+        rateCounters = {};
         return { ok: true } as any;
       }
       if (u.includes('/rest/v1/audit_log') && init?.method === 'POST') {
+        auditLogs.push(JSON.parse(String(init.body)));
         return { ok: true } as any;
+      }
+      if (u.includes('/rest/v1/player_progress') && (!init?.method || init.method === 'GET')) {
+        if (u.includes('prof.garcia%40college.edu')) {
+          return {
+            ok: true,
+            json: async () => [{
+              id: 'teacher-garcia-01',
+              email: 'prof.garcia@college.edu',
+              display_name: 'Prof. Garcia',
+              password_hash: teacherHash,
+              role: 'admin'
+            }]
+          } as any;
+        }
+        if (u.includes('student.only%40college.edu')) {
+          return {
+            ok: true,
+            json: async () => [{
+              id: 'student-01',
+              email: 'student.only@college.edu',
+              display_name: 'Student One',
+              password_hash: studentHash,
+              role: 'user'
+            }]
+          } as any;
+        }
+        if (u.includes('target.student%40college.edu')) {
+          return {
+            ok: true,
+            json: async () => [{
+              id: 'stu-target-1',
+              email: 'target.student@college.edu',
+              display_name: 'Target Student',
+              role: 'user'
+            }]
+          } as any;
+        }
+        return { ok: true, json: async () => [] } as any;
+      }
+      if (u.includes('/rest/v1/player_progress') && init?.method === 'PATCH') {
+        return { ok: true } as any;
+      }
+      if (u.includes('/rest/v1/curriculum_content') && init?.method === 'POST') {
+        return { ok: true } as any;
+      }
+      if (u.includes('/rest/v1/curriculum_content')) {
+        return { ok: true, json: async () => [] } as any;
       }
       return { ok: true, json: async () => [] } as any;
     }));
 
-    // Wrong key returns 401 without setting cookie, and 11th attempt locks out with 429
+    // Wrong portal key returns 401 without setting cookie, and 11th attempt triggers 429 lockout
     for (let i = 1; i <= 10; i++) {
       const wrongRes = createMockRes();
       await adminLoginHandler({
@@ -1017,57 +1102,236 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     expect(lockedRes.statusCode).toBe(429);
 
     // Fails closed (503) when ADMIN_ACCESS_KEY is unset on server
-    keyAttempts = 0;
+    rateCounters = {};
     delete process.env.ADMIN_ACCESS_KEY;
     const unconfiguredRes = createMockRes();
     await adminLoginHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.88' },
       body: { accessKey: 'ServerOnlyAdminKey2026!' }
     }, unconfiguredRes);
     expect(unconfiguredRes.statusCode).toBe(503);
 
-    // Valid ADMIN_ACCESS_KEY returns 200, sets HttpOnly cookie, and authorizes /api/admin/session & requireAdmin
+    // Layer 2 CANNOT bypass Layer 1 even with valid teacher credentials
     process.env.ADMIN_ACCESS_KEY = 'ServerOnlyAdminKey2026!';
-    const validRes = createMockRes();
+    const bypassAttemptRes = createMockRes();
+    await adminLoginHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.88' },
+      body: { email: 'prof.garcia@college.edu', password: 'ProfGarciaPass2026!' }
+    }, bypassAttemptRes);
+    expect(bypassAttemptRes.statusCode).toBe(403);
+    expect(bypassAttemptRes.jsonBody.code).toBe('PORTAL_KEY_REQUIRED');
+
+    // Valid Layer 1 portal key sets ONLY aventura_admin_portal_token (NEVER aventura_admin_token)
+    const layer1Res = createMockRes();
     await adminLoginHandler({
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.88' },
       body: { accessKey: 'ServerOnlyAdminKey2026!' }
-    }, validRes);
-    expect(validRes.statusCode).toBe(200);
-    expect(validRes.jsonBody.success).toBe(true);
-    const cookieHeader = String(validRes.headers['set-cookie']);
-    expect(cookieHeader).toContain('aventura_admin_token=');
-    expect(cookieHeader).toContain('HttpOnly');
+    }, layer1Res);
+    expect(layer1Res.statusCode).toBe(200);
+    expect(layer1Res.jsonBody.success).toBe(true);
+    expect(layer1Res.jsonBody.portalUnlocked).toBe(true);
+    expect(layer1Res.jsonBody.step).toBe('teacher-login');
+    const layer1SetCookie = String(layer1Res.headers['set-cookie']);
+    expect(layer1SetCookie).toContain(`${ADMIN_PORTAL_COOKIE_NAME}=`);
+    expect(layer1SetCookie).toContain('HttpOnly');
+    expect(layer1SetCookie).not.toContain('aventura_admin_token=');
 
-    const adminCookie = cookieHeader.split(';')[0];
-    const sessionRes = createMockRes();
+    const portalCookie = layer1SetCookie.split(';')[0];
+    const portalRawToken = decodeURIComponent(portalCookie.split('=')[1]);
+
+    // Portal gate check (?check=portal) reflects Layer 1 status without granting session
+    const portalCheckRes = createMockRes();
     await adminSessionHandler({
       method: 'GET',
-      headers: { cookie: adminCookie }
-    }, sessionRes);
-    expect(sessionRes.statusCode).toBe(200);
-    expect(sessionRes.jsonBody.authenticated).toBe(true);
-    expect(sessionRes.jsonBody.role).toBe('admin');
+      url: '/api/admin/session?check=portal',
+      query: { check: 'portal' },
+      headers: { cookie: portalCookie }
+    }, portalCheckRes);
+    expect(portalCheckRes.statusCode).toBe(200);
+    expect(portalCheckRes.jsonBody.portalUnlocked).toBe(true);
 
-    // Client login helper submits key in JSON POST body (never query string)
-    let postedBody = '';
-    let postedUrl = '';
+    // Layer 1 cookie alone MUST NOT authorize protected admin endpoints (all return 401/403)
+    const sessionOnlyLayer1 = createMockRes();
+    await adminSessionHandler({ method: 'GET', headers: { cookie: portalCookie } }, sessionOnlyLayer1);
+    expect(sessionOnlyLayer1.statusCode).toBe(401);
+
+    const bearerPortalAttempt = createMockRes();
+    await adminSessionHandler({ method: 'GET', headers: { authorization: `Bearer ${portalRawToken}` } }, bearerPortalAttempt);
+    expect(bearerPortalAttempt.statusCode).toBe(403);
+
+    const assignmentsOnlyLayer1 = createMockRes();
+    await assignmentsHandler({ method: 'GET', query: { mode: 'roster' }, headers: { cookie: portalCookie } }, assignmentsOnlyLayer1);
+    expect(assignmentsOnlyLayer1.statusCode).toBe(401);
+
+    const curriculumOnlyLayer1 = createMockRes();
+    await curriculumHandler({ method: 'GET', query: { mode: 'admin' }, headers: { cookie: portalCookie } }, curriculumOnlyLayer1);
+    expect(curriculumOnlyLayer1.statusCode).toBe(401);
+
+    const curriculumWriteLayer1 = createMockRes();
+    await curriculumHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: portalCookie },
+      body: {
+        cities: [
+          {
+            id: 'madrid',
+            name: 'Madrid',
+            levels: [{ id: 'm1', title: 'Saludos', questions: [{ id: 'q1', prompt: 'Hola' }] }]
+          }
+        ]
+      }
+    }, curriculumWriteLayer1);
+    expect(curriculumWriteLayer1.statusCode).toBe(401);
+
+    const resetOnlyLayer1 = createMockRes();
+    await playerHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: portalCookie },
+      body: { action: 'admin_reset_student_password', studentEmail: 'target.student@college.edu' }
+    }, resetOnlyLayer1);
+    expect(resetOnlyLayer1.statusCode).toBe(401);
+
+    // Layer 2 rejects wrong teacher password or non-admin student account even with valid Layer 1 cookie
+    const wrongTeacherPassRes = createMockRes();
+    await adminLoginHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.88', cookie: portalCookie },
+      body: { email: 'prof.garcia@college.edu', password: 'WrongPassword99!' }
+    }, wrongTeacherPassRes);
+    expect(wrongTeacherPassRes.statusCode).toBe(401);
+
+    const studentRoleRes = createMockRes();
+    await adminLoginHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.88', cookie: portalCookie },
+      body: { email: 'student.only@college.edu', password: 'StudentOnlyPass2026!' }
+    }, studentRoleRes);
+    expect(studentRoleRes.statusCode).toBe(401);
+
+    // Valid Layer 1 + Valid Layer 2 for Prof. Garcia establishes session tied to teacher-garcia-01
+    const layer2Res = createMockRes();
+    await adminLoginHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.88', cookie: portalCookie },
+      body: { email: 'prof.garcia@college.edu', password: 'ProfGarciaPass2026!' }
+    }, layer2Res);
+    expect(layer2Res.statusCode).toBe(200);
+    expect(layer2Res.jsonBody.authenticated).toBe(true);
+    expect(layer2Res.jsonBody.user).toMatchObject({
+      id: 'teacher-garcia-01',
+      email: 'prof.garcia@college.edu',
+      role: 'admin'
+    });
+    const adminCookie = String(layer2Res.headers['set-cookie']).split(';')[0];
+    expect(adminCookie).toContain('aventura_admin_token=');
+
+    // Verify /api/admin/session reflects Prof. Garcia's exact ID and email
+    const authedSessionRes = createMockRes();
+    await adminSessionHandler({
+      method: 'GET',
+      headers: { cookie: `${portalCookie}; ${adminCookie}` }
+    }, authedSessionRes);
+    expect(authedSessionRes.statusCode).toBe(200);
+    expect(authedSessionRes.jsonBody.userId).toBe('teacher-garcia-01');
+    expect(authedSessionRes.jsonBody.email).toBe('prof.garcia@college.edu');
+
+    // Admin actions (curriculum update + student password reset + logout) attribute exact teacher in audit_log
+    const currSaveRes = createMockRes();
+    await curriculumHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: {
+        cities: [
+          {
+            id: 'madrid',
+            name: 'Madrid',
+            country: 'Spain',
+            levels: [{ id: 'm1', title: 'Saludos', questions: [{ id: 'q1', prompt: 'Hola' }] }]
+          }
+        ]
+      }
+    }, currSaveRes);
+    expect(currSaveRes.statusCode).toBe(200);
+
+    const resetByTeacherRes = createMockRes();
+    await playerHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: {
+        action: 'admin_reset_student_password',
+        studentEmail: 'target.student@college.edu',
+        verifiedStudentName: 'Target Student',
+        identityVerified: true,
+        newPassword: 'TempResetPassword2026!'
+      }
+    }, resetByTeacherRes);
+    expect(resetByTeacherRes.statusCode).toBe(200);
+
+    const logoutRes = createMockRes();
+    await adminLogoutHandler({
+      method: 'POST',
+      headers: { cookie: `${portalCookie}; ${adminCookie}` }
+    }, logoutRes);
+    expect(logoutRes.statusCode).toBe(200);
+    expect(JSON.stringify(logoutRes.headers['set-cookie'])).toContain('aventura_admin_token=');
+    expect(JSON.stringify(logoutRes.headers['set-cookie'])).toContain(`${ADMIN_PORTAL_COOKIE_NAME}=`);
+
+    // Assert audit logs recorded every step and the acting teacher identity (teacher-garcia-01 / prof.garcia@college.edu)
+    expect(auditLogs.some(l => l.action === 'admin_portal_key_success')).toBe(true);
+    const loginAudit = auditLogs.find(l => l.action === 'admin_login_success');
+    expect(loginAudit?.actor_id).toBe('teacher-garcia-01');
+    expect(loginAudit?.metadata?.email).toBe('prof.garcia@college.edu');
+    const currAudit = auditLogs.find(l => l.action === 'curriculum_updated');
+    expect(currAudit?.actor_id).toBe('teacher-garcia-01');
+    expect(currAudit?.metadata?.email).toBe('prof.garcia@college.edu');
+    const resetAudit = auditLogs.find(l => l.action === 'admin_reset_student_password');
+    expect(resetAudit?.actor_id).toBe('teacher-garcia-01');
+    expect(resetAudit?.metadata?.adminEmail).toBe('prof.garcia@college.edu');
+    expect(resetAudit?.metadata?.studentEmail).toBe('target.student@college.edu');
+    const logoutAudit = auditLogs.find(l => l.action === 'admin_logout');
+    expect(logoutAudit?.actor_id).toBe('teacher-garcia-01');
+
+    // Client login helpers enforce Layer 1 -> Layer 2 sequence cleanly over JSON POST
+    const postedCalls: Array<{ url: string; body: any }> = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
-      postedUrl = String(url);
-      postedBody = String(init?.body || '');
+      const parsed = JSON.parse(String(init?.body || '{}'));
+      postedCalls.push({ url: String(url), body: parsed });
+      if (typeof parsed.accessKey === 'string') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, portalUnlocked: true, step: 'teacher-login' })
+        } as any;
+      }
       return {
         ok: true,
         status: 200,
-        json: async () => ({ success: true, user: { email: 'rootadmin@aventura.es', role: 'admin' } })
+        json: async () => ({
+          success: true,
+          authenticated: true,
+          user: { id: 'teacher-garcia-01', email: 'prof.garcia@college.edu', role: 'admin' }
+        })
       } as any;
     }));
-    const clientRes = await loginAdminWithKeyServer('ServerOnlyAdminKey2026!');
-    expect(clientRes.success).toBe(true);
-    expect(postedUrl).toBe('/api/admin/login');
-    expect(postedUrl).not.toContain('key=');
-    expect(JSON.parse(postedBody)).toEqual({ accessKey: 'ServerOnlyAdminKey2026!' });
+    logoutAdmin();
+    const clientPortalRes = await loginAdminWithKeyServer('ServerOnlyAdminKey2026!');
+    expect(clientPortalRes.success).toBe(true);
+    expect(clientPortalRes.portalUnlocked).toBe(true);
+    // Layer 1 alone NEVER marks admin session authenticated
+    expect(isAdminAuthenticated()).toBe(false);
+    expect(hasAdminPortalAccess()).toBe(false);
+
+    const clientTeacherRes = await loginAdminServer('prof.garcia@college.edu', 'ProfGarciaPass2026!');
+    expect(clientTeacherRes.success).toBe(true);
     expect(isAdminAuthenticated()).toBe(true);
+    expect(getActiveAdminSession()?.email).toBe('prof.garcia@college.edu');
+    expect(postedCalls[0]).toEqual({ url: '/api/admin/login', body: { accessKey: 'ServerOnlyAdminKey2026!' } });
+    expect(postedCalls[1]).toEqual({
+      url: '/api/admin/login',
+      body: { email: 'prof.garcia@college.edu', password: 'ProfGarciaPass2026!' }
+    });
   });
 });

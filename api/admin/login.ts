@@ -3,7 +3,17 @@
 
 // @ts-ignore Node built-in module in Vercel serverless runtime
 import crypto from 'node:crypto';
-import { signAdminToken, applyAdminCors, checkActionRateLimitDb, type AdminTokenPayload } from './requireAdmin.js';
+import {
+  signAdminToken,
+  signAdminPortalToken,
+  verifyAdminPortalToken,
+  extractPortalTokenFromRequest,
+  ADMIN_PORTAL_COOKIE_NAME,
+  applyAdminCors,
+  checkActionRateLimitDb,
+  type AdminTokenPayload,
+  type AdminPortalTokenPayload
+} from './requireAdmin.js';
 
 declare const process: any;
 declare const Buffer: any;
@@ -11,6 +21,7 @@ declare const Buffer: any;
 const MAX_ATTEMPTS = 10;
 const WINDOW_SECONDS = 15 * 60; // 15 minutes
 const SESSION_LIFETIME_MS = 2 * 60 * 60 * 1000; // 2 hours
+const PORTAL_GATE_LIFETIME_MS = 15 * 60 * 1000; // 15 minutes
 
 function safeConstantTimeEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
@@ -80,10 +91,65 @@ async function clearAdminLoginRateLimit(
   }
 }
 
+async function issueAdminPortalGateResponse(
+  req: any,
+  res: any,
+  opts: { clientIp: string }
+) {
+  const portalSessionId = crypto.randomUUID();
+  const now = Date.now();
+
+  const portalPayload: AdminPortalTokenPayload = {
+    sessionId: portalSessionId,
+    purpose: 'admin-portal-gate',
+    issuedAt: now,
+    expiresAt: now + PORTAL_GATE_LIFETIME_MS
+  };
+
+  let signedPortalToken: string;
+  try {
+    signedPortalToken = signAdminPortalToken(portalPayload);
+  } catch {
+    return res.status(503).json({
+      error: 'Service Unavailable',
+      message: 'Server admin portal signing is not configured: ADMIN_JWT_SECRET is missing or too short (min 16 chars).'
+    });
+  }
+
+  const isSecure =
+    process.env.VERCEL === '1' ||
+    process.env.NODE_ENV === 'production' ||
+    req.headers?.['x-forwarded-proto'] === 'https';
+  const cookieFlags = [
+    `${ADMIN_PORTAL_COOKIE_NAME}=${encodeURIComponent(signedPortalToken)}`,
+    'HttpOnly',
+    'SameSite=Strict',
+    'Path=/',
+    `Max-Age=${Math.floor(PORTAL_GATE_LIFETIME_MS / 1000)}`
+  ];
+  if (isSecure) {
+    cookieFlags.push('Secure');
+  }
+
+  res.setHeader('Set-Cookie', cookieFlags.join('; '));
+
+  await recordAuditLog('admin-portal-gate', 'admin_portal_key_success', {
+    portalSessionId,
+    ip: opts.clientIp
+  });
+
+  return res.status(200).json({
+    success: true,
+    portalUnlocked: true,
+    step: 'teacher-login',
+    message: 'Portal access key verified. Please sign in with your teacher email and password.'
+  });
+}
+
 async function issueAdminSessionResponse(
   req: any,
   res: any,
-  opts: { userId: string; email: string; clientIp: string; auditAction: string }
+  opts: { userId: string; email: string; displayName?: string; portalSessionId?: string; clientIp: string; auditAction: string }
 ) {
   const sessionId = crypto.randomUUID();
   const now = Date.now();
@@ -126,15 +192,21 @@ async function issueAdminSessionResponse(
 
   await recordAuditLog(opts.userId, opts.auditAction, {
     email: opts.email,
+    role: 'admin',
+    ...(opts.displayName ? { displayName: opts.displayName } : {}),
+    ...(opts.portalSessionId ? { portalSessionId: opts.portalSessionId } : {}),
     sessionId,
     ip: opts.clientIp
   });
 
   return res.status(200).json({
     success: true,
+    authenticated: true,
     redirect: '/admin/dashboard',
     user: {
+      id: opts.userId,
       email: opts.email,
+      ...(opts.displayName ? { displayName: opts.displayName } : {}),
       role: 'admin'
     }
   });
@@ -214,7 +286,7 @@ export default async function handler(req: any, res: any) {
     const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
     const expectedAdminEmail = (process.env.ADMIN_EMAIL || 'admin@aventura.es').trim().toLowerCase();
 
-    // Key-only Admin Access Authentication (validated strictly via server-side ADMIN_ACCESS_KEY)
+    // LAYER 1: Shared Admin Portal Access Key Verification (never issues full admin session alone)
     if (typeof body.accessKey === 'string') {
       const accessKey = body.accessKey.trim();
       if (!accessKey || accessKey.length > 256 || accessKey.includes('\0')) {
@@ -244,7 +316,7 @@ export default async function handler(req: any, res: any) {
       }
       if (!keyIpLimit.allowed) {
         res.setHeader('Retry-After', keyIpLimit.resetInSeconds.toString());
-        await recordAuditLog('admin-key-gate', 'admin_access_key_rate_limited', {
+        await recordAuditLog('admin-portal-gate', 'admin_portal_key_rate_limited', {
           ip: clientIp,
           resetSeconds: keyIpLimit.resetInSeconds
         });
@@ -265,7 +337,7 @@ export default async function handler(req: any, res: any) {
       const providedDigest = crypto.createHash('sha256').update(accessKey).digest('hex');
       const expectedDigest = crypto.createHash('sha256').update(expectedAccessKey).digest('hex');
       if (!safeConstantTimeEqual(providedDigest, expectedDigest)) {
-        await recordAuditLog('admin-key-gate', 'admin_access_key_rejected', { ip: clientIp });
+        await recordAuditLog('admin-portal-gate', 'admin_portal_key_rejected', { ip: clientIp });
         return res.status(401).json({
           error: 'Unauthorized',
           message: 'Invalid admin access key.'
@@ -273,16 +345,25 @@ export default async function handler(req: any, res: any) {
       }
 
       await clearAdminLoginRateLimit(supabaseUrl, serviceKey, `ip:${clientIp}`, 'admin_key_ip');
-      return issueAdminSessionResponse(req, res, {
-        userId: 'env-admin-01',
-        email: expectedAdminEmail,
-        clientIp,
-        auditAction: 'admin_access_key_success'
-      });
+      return issueAdminPortalGateResponse(req, res, { clientIp });
     }
 
+    // LAYER 2: Individual Teacher Email & Password Authentication (requires prior Layer 1 verification)
     if (typeof body.email !== 'string' || typeof body.password !== 'string') {
       return res.status(400).json({ error: 'Invalid credentials format' });
+    }
+
+    const portalToken = extractPortalTokenFromRequest(req);
+    const verifiedPortal = portalToken ? verifyAdminPortalToken(portalToken) : null;
+    if (!verifiedPortal) {
+      await recordAuditLog(body.email.trim().toLowerCase() || 'unknown', 'admin_login_blocked_no_portal_key', {
+        ip: clientIp
+      });
+      return res.status(403).json({
+        error: 'Forbidden',
+        code: 'PORTAL_KEY_REQUIRED',
+        message: 'Shared admin portal verification is required before teacher sign-in.'
+      });
     }
 
     const email = body.email.trim().toLowerCase();
@@ -337,11 +418,11 @@ export default async function handler(req: any, res: any) {
     }
 
   // Fetch admin credentials strictly from Supabase (fail closed if DB lookup fails)
-  let userRecord: { id: string; email: string; password_hash: string; role: string } | null = null;
+  let userRecord: { id: string; email: string; password_hash: string; role: string; display_name?: string } | null = null;
 
   try {
     const response = await fetch(
-      `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(email)}&select=id,email,password_hash,role`,
+      `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(email)}&select=id,email,password_hash,role,display_name`,
       {
         headers: {
           'apikey': serviceKey,
@@ -372,9 +453,30 @@ export default async function handler(req: any, res: any) {
   let isAuthenticated = false;
   let authenticatedUserId = 'admin-root';
   let authenticatedRole = 'user';
+  let authenticatedDisplayName: string | undefined;
 
 function verifyStoredPassword(password: string, storedHash: string): boolean {
   if (!storedHash || typeof storedHash !== 'string') return false;
+  if (storedHash.startsWith('scrypt$')) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 6) return false;
+    const n = parseInt(parts[1], 10);
+    const r = parseInt(parts[2], 10);
+    const p = parseInt(parts[3], 10);
+    const saltHex = parts[4];
+    const expectedHex = parts[5];
+    if (!Number.isFinite(n) || n < 4096 || n > 131072 || !Number.isFinite(r) || r < 1 || !Number.isFinite(p) || p < 1 || !saltHex || !expectedHex) {
+      return false;
+    }
+    const keyLen = Buffer.from(expectedHex, 'hex').length;
+    if (keyLen < 16 || keyLen > 128) return false;
+    try {
+      const derived = crypto.scryptSync(password.trim(), Buffer.from(saltHex, 'hex'), keyLen, { N: n, r, p }).toString('hex');
+      return safeConstantTimeEqual(derived, expectedHex);
+    } catch {
+      return false;
+    }
+  }
   if (storedHash.startsWith('pbkdf2_sha256$')) {
     const parts = storedHash.split('$');
     if (parts.length !== 4) return false;
@@ -397,6 +499,7 @@ function verifyStoredPassword(password: string, storedHash: string): boolean {
       isAuthenticated = true;
       authenticatedUserId = userRecord.id;
       authenticatedRole = 'admin';
+      authenticatedDisplayName = userRecord.display_name || undefined;
     }
   } else if (email === expectedAdminEmail) {
     if (!expectedAdminSecret) {
@@ -412,6 +515,7 @@ function verifyStoredPassword(password: string, storedHash: string): boolean {
       isAuthenticated = true;
       authenticatedUserId = 'env-admin-01';
       authenticatedRole = 'admin';
+      authenticatedDisplayName = 'Primary Admin';
     }
   }
 
@@ -422,6 +526,7 @@ function verifyStoredPassword(password: string, storedHash: string): boolean {
   if (!isAuthenticated || authenticatedRole !== 'admin') {
     await recordAuditLog(email, 'admin_login_rejected', {
       ip: clientIp,
+      portalSessionId: verifiedPortal.sessionId,
       reason: !isAuthenticated ? 'bad_credentials' : 'insufficient_privileges'
     });
 
@@ -437,6 +542,8 @@ function verifyStoredPassword(password: string, storedHash: string): boolean {
   return issueAdminSessionResponse(req, res, {
     userId: authenticatedUserId,
     email,
+    displayName: authenticatedDisplayName,
+    portalSessionId: verifiedPortal.sessionId,
     clientIp,
     auditAction: 'admin_login_success'
   });

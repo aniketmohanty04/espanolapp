@@ -19,7 +19,9 @@ const SESSION_LIFETIME_MS = 2 * 60 * 60 * 1000; // 2 hours
 
 export interface AdminSession {
   token: string;
+  userId?: string;
   email: string;
+  displayName?: string;
   authenticatedAt: number;
   expiresAt: number;
 }
@@ -274,6 +276,7 @@ export async function verifyAdminSessionServer(): Promise<boolean> {
             const now = Date.now();
             inMemorySession = {
               token: 'server-verified-cookie',
+              userId: typeof data.userId === 'string' ? data.userId : undefined,
               email: typeof data.email === 'string' ? data.email : getAdminEmail(),
               authenticatedAt: now,
               expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : now + SESSION_LIFETIME_MS
@@ -304,77 +307,128 @@ export async function verifyAdminSessionServer(): Promise<boolean> {
 }
 
 /**
- * Logs into the admin portal using the server-side API endpoint (/api/admin/login).
+ * Checks whether the Layer-1 shared portal access cookie has been verified with the backend.
+ * Never authorizes the Admin Dashboard or any protected endpoint on its own.
+ */
+export async function verifyAdminPortalServer(): Promise<boolean> {
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    try {
+      const res = await fetch('/api/admin/session?check=portal', {
+        method: 'GET',
+        credentials: 'include'
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        return data?.portalUnlocked === true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Layer 2 Teacher Login: authenticates an individual instructor email + password
+ * against /api/admin/login after Layer 1 portal key verification succeeds.
  */
 export async function loginAdminServer(
   emailInput: string,
   passwordInput: string
-): Promise<{ success: boolean; error?: string; remainingSeconds?: number }> {
+): Promise<{ success: boolean; error?: string; portalRequired?: boolean; remainingSeconds?: number }> {
   const cleanEmail = (emailInput || '').trim().toLowerCase();
   const cleanPassword = (passwordInput || '').trim();
-  const isVitest = typeof globalThis !== 'undefined' && Boolean((globalThis as any).process?.env?.VITEST);
 
-  if (typeof window !== 'undefined' && !isVitest) {
-    try {
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ email: cleanEmail, password: cleanPassword })
-      });
-
-      if (res.ok) {
-        resetAttemptTracker();
-        const now = Date.now();
-        inMemorySession = {
-          token: 'server-verified-cookie',
-          email: cleanEmail,
-          authenticatedAt: now,
-          expiresAt: now + SESSION_LIFETIME_MS
-        };
-        return { success: true };
-      }
-
-      if (res.status === 429) {
-        const data = await res.json().catch(() => ({}));
-        return {
-          success: false,
-          error: data.message || 'Demasiados intentos fallidos. Espera 15 minutos.'
-        };
-      }
-
-      if (res.status === 401 || res.status === 403) {
-        return {
-          success: false,
-          error: 'Invalid credentials or insufficient privileges.'
-        };
-      }
-
-      if (res.status >= 500) {
-        const data = await res.json().catch(() => ({}));
-        return {
-          success: false,
-          error: data.message || 'Server error: verify ADMIN_SECRET_KEY and ADMIN_JWT_SECRET in Vercel Environment Variables.'
-        };
-      }
-    } catch {
-      return {
-        success: false,
-        error: 'Unable to reach authentication server.'
-      };
-    }
+  if (!cleanEmail || !cleanPassword) {
+    return {
+      success: false,
+      error: 'Please enter both your teacher email and password.'
+    };
   }
 
-  return authenticateAdmin(cleanEmail, cleanPassword);
+  try {
+    const res = await fetch('/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ email: cleanEmail, password: cleanPassword })
+    });
+
+    if (res.ok) {
+      resetAttemptTracker();
+      const data = await res.json().catch(() => null);
+      const now = Date.now();
+      inMemorySession = {
+        token: 'server-verified-cookie',
+        userId: typeof data?.user?.id === 'string' ? data.user.id : undefined,
+        email: typeof data?.user?.email === 'string' ? data.user.email : cleanEmail,
+        displayName: typeof data?.user?.displayName === 'string' ? data.user.displayName : undefined,
+        authenticatedAt: now,
+        expiresAt: now + SESSION_LIFETIME_MS
+      };
+      return { success: true };
+    }
+
+    if (res.status === 429) {
+      const retryAfter = parseInt(res.headers?.get?.('retry-after') || '0', 10);
+      const data = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        error: data.message || 'Too many failed login attempts. Please try again later.',
+        ...(Number.isFinite(retryAfter) && retryAfter > 0 ? { remainingSeconds: retryAfter } : {})
+      };
+    }
+
+    if (res.status === 403) {
+      const data = await res.json().catch(() => ({}));
+      if (data?.code === 'PORTAL_KEY_REQUIRED') {
+        return {
+          success: false,
+          portalRequired: true,
+          error: data.message || 'Portal access key verification expired. Please re-enter the shared portal key.'
+        };
+      }
+      return {
+        success: false,
+        error: 'Invalid credentials or insufficient privileges.'
+      };
+    }
+
+    if (res.status === 400 || res.status === 401) {
+      return {
+        success: false,
+        error: 'Invalid credentials or insufficient privileges.'
+      };
+    }
+
+    if (res.status >= 500) {
+      const data = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        error: data.message || 'Server error while authenticating teacher account.'
+      };
+    }
+  } catch {
+    return {
+      success: false,
+      error: 'Unable to reach authentication server.'
+    };
+  }
+
+  return {
+    success: false,
+    error: 'Authentication failed.'
+  };
 }
 
 /**
- * Authenticates to the admin portal using ONLY the server-validated ADMIN_ACCESS_KEY.
- * Submits the key inside an HTTPS JSON POST body (never in URL query params or client bundles).
+ * Layer 1 Portal Gate Verification: validates the shared ADMIN_ACCESS_KEY on the server.
+ * Unlocks access to the Layer 2 teacher login form without granting an admin session.
  */
 export async function loginAdminWithKeyServer(
   accessKeyInput: string
-): Promise<{ success: boolean; error?: string; remainingSeconds?: number }> {
+): Promise<{ success: boolean; portalUnlocked?: boolean; error?: string; remainingSeconds?: number }> {
   const cleanKey = (accessKeyInput || '').trim();
   if (!cleanKey) {
     return {
@@ -394,14 +448,13 @@ export async function loginAdminWithKeyServer(
     if (res.ok) {
       resetAttemptTracker();
       const data = await res.json().catch(() => null);
-      const now = Date.now();
-      inMemorySession = {
-        token: 'server-verified-cookie',
-        email: typeof data?.user?.email === 'string' ? data.user.email : getAdminEmail(),
-        authenticatedAt: now,
-        expiresAt: now + SESSION_LIFETIME_MS
+      if (data?.portalUnlocked === true) {
+        return { success: true, portalUnlocked: true };
+      }
+      return {
+        success: false,
+        error: 'Portal verification was not confirmed by server.'
       };
-      return { success: true };
     }
 
     if (res.status === 429) {

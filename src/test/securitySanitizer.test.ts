@@ -157,19 +157,41 @@ describe('Security & Input Sanitization Suite', () => {
       }
     });
 
-    it('grants access strictly when an active admin session is verified', async () => {
+    it('grants access strictly after both Layer-1 portal verification and Layer-2 teacher authentication', async () => {
       logoutAdmin();
       expect(hasAdminPortalAccess()).toBe(false);
-      vi.stubGlobal('fetch', vi.fn(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({ success: true, user: { email: 'admin@aventura.es', role: 'admin' } })
-      }) as any));
+      vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: any) => {
+        const parsed = JSON.parse(String(init?.body || '{}'));
+        if (typeof parsed.accessKey === 'string') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ success: true, portalUnlocked: true, step: 'teacher-login' })
+          } as any;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            authenticated: true,
+            user: { id: 'teacher-1', email: 'teacher@aventura.es', role: 'admin' }
+          })
+        } as any;
+      }));
       try {
-        const { loginAdminWithKeyServer } = await import('../services/adminAuthService');
-        const loginRes = await loginAdminWithKeyServer('validServerKey2026!');
-        expect(loginRes.success).toBe(true);
+        const { loginAdminWithKeyServer, loginAdminServer, getActiveAdminSession } = await import('../services/adminAuthService');
+        const portalRes = await loginAdminWithKeyServer('validServerKey2026!');
+        expect(portalRes.success).toBe(true);
+        expect(portalRes.portalUnlocked).toBe(true);
+        // Layer 1 alone must NOT grant admin dashboard access
+        expect(hasAdminPortalAccess()).toBe(false);
+
+        // Layer 2 authenticates the individual teacher session
+        const teacherRes = await loginAdminServer('teacher@aventura.es', 'TeacherPass2026!');
+        expect(teacherRes.success).toBe(true);
         expect(hasAdminPortalAccess()).toBe(true);
+        expect(getActiveAdminSession()?.email).toBe('teacher@aventura.es');
       } finally {
         logoutAdmin();
         vi.unstubAllGlobals();
