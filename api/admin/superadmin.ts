@@ -374,14 +374,20 @@ export default async function handler(req: any, res: any) {
         supabaseGet('player_progress?select=id,email,display_name,role,created_at&limit=1000')
       ]);
 
-      const rosters: Record<string, string[]> = {
-        ...(Array.isArray(rostersRow) && rostersRow[0]?.data && typeof rostersRow[0].data === 'object' ? rostersRow[0].data : {})
-      };
+      const rosters: Record<string, string[]> = {};
+      if (Array.isArray(rostersRow) && rostersRow[0]?.data && typeof rostersRow[0].data === 'object') {
+        for (const [k, v] of Object.entries(rostersRow[0].data)) {
+          const emailKey = k.trim().toLowerCase();
+          if (emailKey && Array.isArray(v)) {
+            rosters[emailKey] = v.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean);
+          }
+        }
+      }
       if (Array.isArray(isolatedRostersRows)) {
         for (const r of isolatedRostersRows) {
           const emailKey = String(r?.id || '').replace(/^roster_admin::/, '').trim().toLowerCase();
           if (emailKey && Array.isArray(r?.data)) {
-            rosters[emailKey] = r.data;
+            rosters[emailKey] = r.data.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean);
           }
         }
       }
@@ -419,11 +425,15 @@ export default async function handler(req: any, res: any) {
         }
       }
 
-      const curriculumByAdmin: Record<string, any[]> = {
-        ...(Array.isArray(curriculumRow) && curriculumRow[0]?.data && typeof curriculumRow[0].data === 'object'
-          ? curriculumRow[0].data
-          : {})
-      };
+      const curriculumByAdmin: Record<string, any[]> = {};
+      if (Array.isArray(curriculumRow) && curriculumRow[0]?.data && typeof curriculumRow[0].data === 'object') {
+        for (const [k, v] of Object.entries(curriculumRow[0].data)) {
+          const emailKey = k.trim().toLowerCase();
+          if (emailKey && Array.isArray(v)) {
+            curriculumByAdmin[emailKey] = v;
+          }
+        }
+      }
       if (Array.isArray(isolatedCurrRows)) {
         for (const r of isolatedCurrRows) {
           const emailKey = String(r?.id || '').replace(/^curr_admin::/, '').trim().toLowerCase();

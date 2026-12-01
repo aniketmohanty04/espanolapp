@@ -34,7 +34,9 @@ import {
   validateQuestion,
   validateLevel,
   syncCurriculumToCloud,
-  loadAdminOwnCurriculum
+  loadAdminOwnCurriculum,
+  getFactoryDefaultCities,
+  areJsonValuesEqual
 } from '../services/adminCurriculumService';
 import {
   AssignmentItem,
@@ -659,8 +661,18 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   // Handle Publish Live to Cloud
   const handlePublishLive = async () => {
+    const active = getActiveCurriculum();
+    if (areJsonValuesEqual(active, getFactoryDefaultCities())) {
+      resetCurriculumToDefault();
+      refreshCurriculum();
+      setNotification({
+        message: '✓ Curriculum matches factory defaults (no custom overrides to publish).',
+        type: 'success'
+      });
+      return;
+    }
     setIsPublishingLive(true);
-    const res = await syncCurriculumToCloud(getActiveCurriculum());
+    const res = await syncCurriculumToCloud(active);
     setIsPublishingLive(false);
     if (res.success) {
       setNotification({

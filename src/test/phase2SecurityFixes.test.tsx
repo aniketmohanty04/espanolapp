@@ -5,6 +5,7 @@ import { GameProvider } from '../context/GameContext';
 import { AuthScreen } from '../components/AuthScreen';
 import { AdminScreen } from '../components/AdminScreen';
 import { reconcileProgression } from '../data/citiesData';
+import { areJsonValuesEqual } from '../services/adminCurriculumService';
 import playerHandler, { hashPasswordServer, verifyPasswordServer, signPlayerSessionToken } from '../../api/player';
 import adminLoginHandler from '../../api/admin/login';
 import adminSessionHandler from '../../api/admin/session';
@@ -1475,5 +1476,11 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     }, stuCurrRes);
     expect(stuCurrRes.statusCode).toBe(200);
     expect(stuCurrRes.jsonBody.cities?.[0]?.name).toBe('Madrid Custom');
+
+    // 4. Key-order-independent comparison treats PostgreSQL jsonb-reordered factory questions as unmodified
+    const factoryQ = { id: 'm1-q1', type: 'multiple-choice', prompt: 'Hola', options: ['a', 'b'], correctAnswer: 'a' };
+    const pgJsonbReorderedQ = { type: 'multiple-choice', options: ['a', 'b'], prompt: 'Hola', id: 'm1-q1', correctAnswer: 'a', englishPrompt: undefined };
+    expect(areJsonValuesEqual(pgJsonbReorderedQ, factoryQ)).toBe(true);
+    expect(areJsonValuesEqual({ ...pgJsonbReorderedQ, prompt: 'Adios' }, factoryQ)).toBe(false);
   });
 });

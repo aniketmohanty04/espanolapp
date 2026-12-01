@@ -7,7 +7,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
-import { getFactoryDefaultCities } from '../services/adminCurriculumService';
+import { areJsonValuesEqual, getFactoryDefaultCities } from '../services/adminCurriculumService';
 import { notifySubAdminChange } from '../services/adminControlChannel';
 import {
   Shield,
@@ -277,7 +277,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
           modified.push({ city, levelsCount: savedLevels.length, questionsCount: qCount, changedQuestions: qCount });
           continue;
         }
-        if (JSON.stringify(savedLevels) !== JSON.stringify(def.levels || [])) {
+        if (!areJsonValuesEqual(savedLevels, def.levels || [])) {
           let changedQuestions = 0;
           const defLevelMap = new Map<string, any>((def.levels || []).map((l: any) => [l.id, l]));
           for (const lvl of savedLevels) {
@@ -290,7 +290,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
             const defQMap = new Map<string, any>((defLvl.questions || []).map((q: any) => [q.id, q]));
             for (const q of qs) {
               const dq = defQMap.get(q?.id);
-              if (!dq || JSON.stringify(q) !== JSON.stringify(dq)) {
+              if (!dq || !areJsonValuesEqual(q, dq)) {
                 changedQuestions += 1;
               }
             }
@@ -678,7 +678,8 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                       </thead>
                       <tbody className="divide-y divide-[#EFE5D8]">
                         {filteredAdmins.map((admin) => {
-                          const subTotal = admin.assignments.reduce((s, a) => s + a.submissionCount, 0);
+                          const safeAssignments = Array.isArray(admin.assignments) ? admin.assignments : [];
+                          const subTotal = safeAssignments.reduce((s, a) => s + (a?.submissionCount || 0), 0);
                           const actualEditedCities = getModifiedCities(admin.email).length;
                           return (
                             <tr
