@@ -3,7 +3,11 @@
   "trailingSlash": false,
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|game-art/|learn$|learn/|map$|map/|verbs$|verbs/|vocabulary$|vocabulary/|quiz$|quiz/|settings$|settings/|admin$|admin/|about$|about/|faq$|faq/|guide$|guide/|syllabus$|syllabus/|.*\\.).+)",
+      "source": "/:slug((?!api$|assets$|game-art$|learn$|map$|verbs$|vocabulary$|quiz$|settings$|admin$|about$|faq$|guide$|syllabus$|superadmin$)[^.]+)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/:p1((?!api$|assets$|game-art$|learn$|map$|verbs$|vocabulary$|quiz$|settings$|admin$|about$|faq$|guide$|syllabus$)[^.]+)/:p2([^.]+)",
       "destination": "/index.html"
     }
   ],
