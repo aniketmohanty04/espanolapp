@@ -3,12 +3,8 @@
   "trailingSlash": false,
   "rewrites": [
     {
-      "source": "/:slug((?!api$|assets$|game-art$|learn$|map$|verbs$|vocabulary$|quiz$|settings$|admin$|about$|faq$|guide$|syllabus$|superadmin$)[^.]+)",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/:p1((?!api$|assets$|game-art$|learn$|map$|verbs$|vocabulary$|quiz$|settings$|admin$|about$|faq$|guide$|syllabus$)[^.]+)/:p2([^.]+)",
-      "destination": "/index.html"
+      "source": "/((?!api|assets|game-art|learn|map|verbs|vocabulary|quiz|settings|admin|about|faq|guide|syllabus|superadmin|.*\\.).+)",
+      "destination": "/"
     }
   ],
   "headers": [
