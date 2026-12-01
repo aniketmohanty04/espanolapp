@@ -21,7 +21,12 @@ import { FloatingChatbot } from './components/FloatingChatbot';
 import { AdminScreen } from './components/AdminScreen';
 import { SuperAdminScreen } from './components/SuperAdminScreen';
 import { NotFoundScreen } from './components/NotFoundScreen';
-import { isAdminAuthenticated, verifyAdminSessionServer } from './services/adminAuthService';
+import {
+  isAdminAuthenticated,
+  verifyAdminSessionServer,
+  verifyAdminPortalServer,
+  loginAdminWithKeyServer
+} from './services/adminAuthService';
 import { loadCloudCurriculum } from './services/adminCurriculumService';
 import { getCityById, getLevelById, getNextCity, ALL_CITIES } from './data/citiesData';
 import { Level } from './types';
@@ -178,26 +183,53 @@ const GameMain: React.FC = () => {
   // Live cloud curriculum sync revision (re-renders active city/level views when updated)
   const [, setCurriculumRevision] = useState<number>(0);
 
-  // Authoritative server check for direct /admin URL loads (never trusts sessionStorage alone)
+  // Authoritative server checks for direct /admin URL loads:
+  // Layer 1 (?key= validated server-side against ADMIN_ACCESS_KEY) cloaks /admin with 404 unless unlocked;
+  // Layer 2 verifies individual Teacher session cookie via /api/admin/session.
   const isDirectAdminRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
   const [adminServerVerified, setAdminServerVerified] = useState<boolean | null>(null);
+  const [adminPortalUnlocked, setAdminPortalUnlocked] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!isDirectAdminRoute && currentScreen !== 'admin' && currentScreen !== 'admin-login' && currentScreen !== 'admin-dashboard') {
       return;
     }
-    // Strip any legacy ?key= query parameter from URL bar immediately so keys never remain in URLs/logs
-    if (typeof window !== 'undefined' && window.location.search && window.location.search.includes('key=')) {
+    const searchStr = typeof window !== 'undefined' ? window.location.search : '';
+    const params = new URLSearchParams(searchStr);
+    const urlKey = params.has('key') ? (params.get('key') || '') : null;
+
+    // Strip any ?key= query parameter from browser URL immediately
+    if (typeof window !== 'undefined' && params.has('key')) {
       window.history.replaceState(null, '', window.location.pathname || '/admin/login');
     }
     if (isAdminAuthenticated()) {
       setAdminServerVerified(true);
+      setAdminPortalUnlocked(true);
       return;
     }
+
     let mounted = true;
-    verifyAdminSessionServer().then((ok) => {
-      if (mounted) setAdminServerVerified(ok);
-    });
+    (async () => {
+      const sessionOk = await verifyAdminSessionServer();
+      if (!mounted) return;
+      if (sessionOk) {
+        setAdminServerVerified(true);
+        setAdminPortalUnlocked(true);
+        return;
+      }
+      setAdminServerVerified(false);
+      if (urlKey !== null && urlKey.trim().length > 0) {
+        const portalRes = await loginAdminWithKeyServer(urlKey);
+        if (!mounted) return;
+        setAdminPortalUnlocked(Boolean(portalRes.success && portalRes.portalUnlocked));
+        return;
+      }
+      const portalOk = await verifyAdminPortalServer();
+      if (mounted) {
+        setAdminPortalUnlocked(portalOk);
+      }
+    })();
+
     return () => {
       mounted = false;
     };
@@ -286,22 +318,40 @@ const GameMain: React.FC = () => {
       );
     }
 
-    // Wait briefly for server session check on /admin/dashboard before rendering
+    // Wait briefly for server Layer-1 (?key=) / Layer-2 session check before rendering 404 or login UI
     if (
-      normalizedPathname === '/admin/dashboard' &&
       !isAdminAuthenticated() &&
       !isRevokedRedirect &&
-      adminServerVerified === null
+      (adminServerVerified === null || (!adminServerVerified && adminPortalUnlocked === null))
     ) {
       return null;
     }
 
     const hasServerAuth = Boolean(adminServerVerified || isAdminAuthenticated());
+
+    // Route Cloaking: return 404 unless Teacher session is active or URL ?key= / portal cookie verified on server
+    if (!hasServerAuth && !adminPortalUnlocked && !isRevokedRedirect) {
+      return (
+        <NotFoundScreen
+          onBackToHome={() => {
+            if (typeof window !== 'undefined') {
+              window.history.pushState(null, '', '/');
+            }
+            setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
+          }}
+        />
+      );
+    }
+
     const adminInitial = !isRevokedRedirect && hasServerAuth ? 'admin-dashboard' : 'admin-login';
 
     return (
       <AdminScreen
         initialScreen={adminInitial}
+        onPortalLocked={() => {
+          setAdminServerVerified(false);
+          setAdminPortalUnlocked(false);
+        }}
         onBackToGame={() => {
           if (typeof window !== 'undefined') {
             window.history.pushState(null, '', '/');

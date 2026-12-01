@@ -172,9 +172,9 @@ supabase functions deploy assess-pronunciation
 
 ---
 
-### Server-Side Two-Layer Admin Portal Setup (`/admin/login`)
+### Server-Side Two-Layer Admin Portal Setup (`/admin/login?key=...`)
 
-1. Configure **server-only** environment variables in Vercel (never prefix with `VITE_` and never place access keys in `?key=` URL parameters):
+1. Configure **server-only** environment variables in Vercel (never prefix with `VITE_` — `ADMIN_ACCESS_KEY` is never exposed to client JS):
    ```env
    ADMIN_ACCESS_KEY=your_strong_shared_admin_portal_key
    ADMIN_JWT_SECRET=your_long_random_hmac_secret
@@ -185,9 +185,9 @@ supabase functions deploy assess-pronunciation
    ADMIN_EMAIL=admin@aventura.es
    ADMIN_SECRET_KEY=your_strong_fallback_admin_password
    ```
-2. Navigate directly to **`/admin/login`**:
-   - **Layer 1 (Shared Portal Access Key):** Enter `ADMIN_ACCESS_KEY`. The backend (`POST /api/admin/login`) validates it in constant time with PostgreSQL rate limiting (`check_action_rate_limit`) and issues a short-lived signed `HttpOnly` portal gate cookie (`aventura_admin_portal_token`). This step alone does **not** grant access to the dashboard or admin APIs.
-   - **Layer 2 (Individual Teacher Authentication):** Enter your registered teacher email and password (`player_progress` account with `role = 'admin'`). The backend requires the Layer-1 portal gate cookie, verifies the teacher's password hash and `'admin'` role, issues the signed `HttpOnly` `aventura_admin_token` session cookie tied to that teacher's ID and email, and records all subsequent admin actions in `audit_log`.
+2. Access **`/admin/login?key=<ADMIN_ACCESS_KEY>`**:
+   - **Layer 1 (Silent URL Portal Gate & Route Cloaking):** Visiting `/admin` or `/admin/login` without a valid `?key=` renders a `404` page. When `?key=` is present, the frontend immediately strips it from the browser address bar and submits it over HTTPS JSON `POST /api/admin/login` (`{ accessKey }`), where the backend validates it against `process.env.ADMIN_ACCESS_KEY` and issues a short-lived `HttpOnly` `aventura_admin_portal_token` cookie (which alone never unlocks admin APIs).
+   - **Layer 2 (Individual Teacher Authentication):** Once unlocked, `/admin/login` displays the Teacher Email and Password form directly (`player_progress` account with `role = 'admin'`). The backend requires the Layer-1 portal gate cookie, verifies the teacher's password hash and `'admin'` role, issues the signed `HttpOnly` `aventura_admin_token` session cookie tied to that teacher's ID and email, and records all subsequent admin actions in `audit_log`.
 
 ---
 

@@ -983,12 +983,13 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     }
   });
 
-  it('10. Two-Layer Admin Authentication: Shared portal key gate, teacher credential verification, unauthorized API blocking, and teacher identity in audit logs', async () => {
+  it('10. Two-Layer Admin Authentication: Silent URL ?key= cloaking, direct Teacher login UI, unauthorized API blocking, and teacher identity in audit logs', async () => {
     const html = renderToString(<AdminScreen initialScreen="admin-login" onBackToGame={() => {}} />);
-    expect(html).toContain('Admin Access Key');
-    expect(html).toContain('Verify Portal Key');
-    expect(html).toContain('type="password"');
-    expect(html).not.toContain('Teacher Email');
+    expect(html).toContain('Teacher Email');
+    expect(html).toContain('Teacher Password');
+    expect(html).toContain('Sign In as Teacher');
+    expect(html).not.toContain('Admin Access Key');
+    expect(html).not.toContain('Verify Portal Key');
     expect(html).not.toContain('ServerOnlyAdminKey2026!');
 
     // Reject URL query string ?key=...

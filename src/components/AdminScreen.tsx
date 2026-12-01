@@ -8,9 +8,7 @@ import {
 } from '../types';
 import { 
   getActiveAdminSession,
-  loginAdminWithKeyServer,
   loginAdminServer,
-  verifyAdminPortalServer,
   verifyAdminSessionServer,
   clearAdminSession,
   logoutAdmin, 
@@ -91,14 +89,13 @@ import {
 
 interface AdminScreenProps {
   onBackToGame: () => void;
+  onPortalLocked?: () => void;
   initialScreen?: 'admin-login' | 'admin-dashboard' | 'admin';
 }
 
-export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialScreen }) => {
-  // Auth state — Two-Layer verification: Layer 1 (Shared Portal Key) -> Layer 2 (Teacher Email & Password)
+export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortalLocked, initialScreen }) => {
+  // Auth state — verifies Teacher Email & Password after URL ?key= unlocks the portal route
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
-  const [isPortalUnlocked, setIsPortalUnlocked] = useState<boolean>(false);
-  const [accessKeyInput, setAccessKeyInput] = useState<string>('');
   const [teacherEmailInput, setTeacherEmailInput] = useState<string>('');
   const [teacherPasswordInput, setTeacherPasswordInput] = useState<string>('');
   const [authError, setAuthError] = useState<string | null>(() => {
@@ -110,20 +107,14 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
   const [isSubmittingAuth, setIsSubmittingAuth] = useState<boolean>(false);
   const [lockoutSeconds, setLockoutSeconds] = useState<number>(getLockoutRemainingSeconds());
 
-  // Check server session (Layer 2) and portal gate (Layer 1) validity on mount
+  // Check server session validity on mount
   useEffect(() => {
     let isMounted = true;
-    verifyAdminSessionServer().then(async (valid) => {
+    verifyAdminSessionServer().then((valid) => {
       if (!isMounted) return;
       setIsAuthenticated(valid);
       if (valid) {
-        setIsPortalUnlocked(true);
         try { window.sessionStorage?.removeItem('aventura_admin_revoked'); } catch {}
-      } else {
-        const portalOk = await verifyAdminPortalServer();
-        if (isMounted) {
-          setIsPortalUnlocked(portalOk);
-        }
       }
       if (!valid && initialScreen === 'admin-dashboard') {
         const wasRevoked = typeof window !== 'undefined' && window.sessionStorage?.getItem('aventura_admin_revoked') === '1';
@@ -599,28 +590,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     return selectedCity.levels.find(l => l.id === selectedLevelId) || selectedCity.levels[0] || null;
   }, [selectedCity, selectedLevelId]);
 
-  // LAYER 1: Verify Shared Admin Portal Access Key (unlocks Teacher Login step only)
-  const handlePortalKeySubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSubmittingAuth(true);
-    setAuthError(null);
-
-    const submittedKey = accessKeyInput;
-    setAccessKeyInput('');
-    const result = await loginAdminWithKeyServer(submittedKey);
-    setIsSubmittingAuth(false);
-
-    if (result.success && result.portalUnlocked) {
-      setIsPortalUnlocked(true);
-    } else {
-      setAuthError(result.error || 'Invalid admin access key.');
-      if (result.remainingSeconds) {
-        setLockoutSeconds(result.remainingSeconds);
-      }
-    }
-  };
-
-  // LAYER 2: Verify Individual Teacher Email & Password (establishes HttpOnly session)
+  // Teacher Email & Password Authentication (establishes HttpOnly session after URL ?key= portal gate)
   const handleTeacherLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmittingAuth(true);
@@ -639,9 +609,6 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
       }
       refreshCurriculum();
     } else {
-      if (result.portalRequired) {
-        setIsPortalUnlocked(false);
-      }
       setAuthError(result.error || 'Invalid credentials or insufficient privileges.');
       if (result.remainingSeconds) {
         setLockoutSeconds(result.remainingSeconds);
@@ -649,45 +616,33 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     }
   };
 
-  // Lock Layer-1 Portal Gate and return to Access Key screen
-  const handleLockPortal = async () => {
+  // Handle Logout (pass keepPortal = true on idle timeout so teacher can re-enter credentials without reopening link)
+  const handleLogout = async (keepPortal = false) => {
     try {
       if (typeof window !== 'undefined') {
-        await fetch('/api/admin/logout?scope=portal', { method: 'POST', credentials: 'include' });
-      }
-    } catch {
-      // ignore
-    }
-    setIsPortalUnlocked(false);
-    setTeacherEmailInput('');
-    setTeacherPasswordInput('');
-    setAccessKeyInput('');
-    setAuthError(null);
-  };
-
-  // Handle Logout (clears both Layer-2 teacher session and Layer-1 portal cookie)
-  const handleLogout = async () => {
-    try {
-      if (typeof window !== 'undefined') {
-        await fetch('/api/admin/logout', { method: 'POST', credentials: 'include' });
+        await fetch(keepPortal ? '/api/admin/logout?scope=teacher' : '/api/admin/logout', {
+          method: 'POST',
+          credentials: 'include'
+        });
       }
     } catch {
       // ignore
     }
     clearAdminSession();
     setIsAuthenticated(false);
-    setIsPortalUnlocked(false);
-    setAccessKeyInput('');
     setTeacherEmailInput('');
     setTeacherPasswordInput('');
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', '/admin/login');
     }
+    if (!keepPortal) {
+      onPortalLocked?.();
+    }
   };
 
   // Expire admin session after 4 minutes of inactivity
   useIdleSessionTimeout(isAuthenticated, 4 * 60 * 1000, () => {
-    void handleLogout();
+    void handleLogout(true);
     setAuthError('Session expired after 4 minutes of inactivity. Please sign in again.');
   });
 
@@ -891,10 +846,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
           <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 flex items-start space-x-2">
             <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
             <div className="leading-tight">
-              <strong>Two-Layer Admin Security:</strong>{' '}
-              {!isPortalUnlocked
-                ? 'Step 1 of 2 — Verify the shared Admin Portal Access Key to unlock teacher sign-in.'
-                : 'Step 2 of 2 — Sign in with your individual Teacher Email and Password.'}
+              <strong>Cryptographic Protection Active:</strong> Sign in with your individual Teacher Email and Password. Sessions expire automatically on inactivity or logout.
             </div>
           </div>
 
@@ -905,107 +857,61 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
             </div>
           )}
 
-          {!isPortalUnlocked ? (
-            <form onSubmit={handlePortalKeySubmit} className="space-y-4">
-              <div>
-                <label htmlFor="admin-access-key" className="block text-xs font-bold text-[#4A3B32] mb-1">
-                  Admin Access Key
-                </label>
+          <form onSubmit={handleTeacherLoginSubmit} className="space-y-4">
+            <div>
+              <label htmlFor="admin-teacher-email" className="block text-xs font-bold text-[#4A3B32] mb-1">
+                Teacher Email
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#7A6B60] absolute left-3.5 top-3" />
                 <input
-                  id="admin-access-key"
-                  name="accessKey"
-                  type="password"
+                  id="admin-teacher-email"
+                  name="email"
+                  type="email"
                   required
-                  autoComplete="current-password"
-                  value={accessKeyInput}
-                  onChange={(e) => setAccessKeyInput(e.target.value)}
+                  autoComplete="username"
+                  value={teacherEmailInput}
+                  onChange={(e) => setTeacherEmailInput(e.target.value)}
                   disabled={lockoutSeconds > 0 || isSubmittingAuth}
-                  placeholder="Enter shared admin portal access key"
-                  className="w-full px-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
+                  placeholder="teacher@college.edu"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
                 />
               </div>
+            </div>
 
-              <button
-                type="submit"
+            <div>
+              <label htmlFor="admin-teacher-password" className="block text-xs font-bold text-[#4A3B32] mb-1">
+                Teacher Password
+              </label>
+              <input
+                id="admin-teacher-password"
+                name="password"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={teacherPasswordInput}
+                onChange={(e) => setTeacherPasswordInput(e.target.value)}
                 disabled={lockoutSeconds > 0 || isSubmittingAuth}
-                className="w-full py-3 bg-[#E05615] hover:bg-[#C2410C] text-white rounded-xl font-bold text-sm shadow-md transition-all flex items-center justify-center space-x-2 disabled:opacity-50 cursor-pointer"
-              >
-                <Key className="w-4 h-4" />
-                <span>
-                  {lockoutSeconds > 0
-                    ? `Locked (${lockoutSeconds}s)`
-                    : isSubmittingAuth
-                    ? 'Verifying Key...'
-                    : 'Verify Portal Key'}
-                </span>
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleTeacherLoginSubmit} className="space-y-4">
-              <div>
-                <label htmlFor="admin-teacher-email" className="block text-xs font-bold text-[#4A3B32] mb-1">
-                  Teacher Email
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#7A6B60] absolute left-3.5 top-3" />
-                  <input
-                    id="admin-teacher-email"
-                    name="email"
-                    type="email"
-                    required
-                    autoComplete="username"
-                    value={teacherEmailInput}
-                    onChange={(e) => setTeacherEmailInput(e.target.value)}
-                    disabled={lockoutSeconds > 0 || isSubmittingAuth}
-                    placeholder="teacher@college.edu"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
-                  />
-                </div>
-              </div>
+                placeholder="Enter your individual teacher password"
+                className="w-full px-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
+              />
+            </div>
 
-              <div>
-                <label htmlFor="admin-teacher-password" className="block text-xs font-bold text-[#4A3B32] mb-1">
-                  Teacher Password
-                </label>
-                <input
-                  id="admin-teacher-password"
-                  name="password"
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  value={teacherPasswordInput}
-                  onChange={(e) => setTeacherPasswordInput(e.target.value)}
-                  disabled={lockoutSeconds > 0 || isSubmittingAuth}
-                  placeholder="Enter your individual teacher password"
-                  className="w-full px-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={lockoutSeconds > 0 || isSubmittingAuth}
-                className="w-full py-3 bg-[#E05615] hover:bg-[#C2410C] text-white rounded-xl font-bold text-sm shadow-md transition-all flex items-center justify-center space-x-2 disabled:opacity-50 cursor-pointer"
-              >
-                <Lock className="w-4 h-4" />
-                <span>
-                  {lockoutSeconds > 0
-                    ? `Locked (${lockoutSeconds}s)`
-                    : isSubmittingAuth
-                    ? 'Signing In...'
-                    : 'Sign In as Teacher'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleLockPortal}
-                disabled={isSubmittingAuth}
-                className="w-full py-2 text-xs font-bold text-[#7A6B60] hover:text-[#24140E] transition cursor-pointer"
-              >
-                Lock Portal &amp; Re-enter Access Key
-              </button>
-            </form>
-          )}
+            <button
+              type="submit"
+              disabled={lockoutSeconds > 0 || isSubmittingAuth}
+              className="w-full py-3 bg-[#E05615] hover:bg-[#C2410C] text-white rounded-xl font-bold text-sm shadow-md transition-all flex items-center justify-center space-x-2 disabled:opacity-50 cursor-pointer"
+            >
+              <Lock className="w-4 h-4" />
+              <span>
+                {lockoutSeconds > 0
+                  ? `Locked (${lockoutSeconds}s)`
+                  : isSubmittingAuth
+                  ? 'Signing In...'
+                  : 'Sign In as Teacher'}
+              </span>
+            </button>
+          </form>
 
           <div className="pt-2 border-t border-[#EFE5D8] flex items-center justify-between">
             <button
@@ -1120,7 +1026,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
             </button>
 
             <button
-              onClick={handleLogout}
+              onClick={() => void handleLogout()}
               className="p-1.5 rounded-xl border border-[#D5C7B5] bg-white hover:bg-rose-50 text-rose-600 transition cursor-pointer"
               title="Sign Out of Admin Panel"
             >

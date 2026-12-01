@@ -97,10 +97,19 @@ export default async function handler(req: any, res: any) {
 
     await recordAuditLog(admin.userId, 'admin_logout', { email: admin.email });
 
-    res.setHeader('Set-Cookie', [
-      buildExpiredCookie('aventura_admin_token', isSecure),
-      buildExpiredCookie(ADMIN_PORTAL_COOKIE_NAME, isSecure)
-    ]);
+    const isTeacherOnlyScope =
+      req.query?.scope === 'teacher' ||
+      (typeof req.url === 'string' && /[?&]scope=teacher(?:&|$)/i.test(req.url));
+
+    res.setHeader(
+      'Set-Cookie',
+      isTeacherOnlyScope
+        ? buildExpiredCookie('aventura_admin_token', isSecure)
+        : [
+            buildExpiredCookie('aventura_admin_token', isSecure),
+            buildExpiredCookie(ADMIN_PORTAL_COOKIE_NAME, isSecure)
+          ]
+    );
 
     return res.status(200).json({
       success: true,
