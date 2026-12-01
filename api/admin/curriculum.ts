@@ -116,13 +116,30 @@ export default async function handler(req: any, res: any) {
           return res.status(403).json({ success: false, error: 'Cannot access another student’s curriculum.' });
         }
 
-        const rosterRes = await fetch(
-          `${url}/rest/v1/curriculum_content?id=eq.admin_teachership_rosters&select=data`,
-          { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
-        );
+        const [legacyRosterRes, isolatedRosterRes] = await Promise.all([
+          fetch(
+            `${url}/rest/v1/curriculum_content?id=eq.admin_teachership_rosters&select=data`,
+            { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
+          ),
+          fetch(
+            `${url}/rest/v1/curriculum_content?id=like.roster_admin::*&select=id,data`,
+            { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
+          )
+        ]);
 
-        const rosterRows = rosterRes.ok ? await rosterRes.json().catch(() => []) : [];
-        const rosters = (Array.isArray(rosterRows) && rosterRows[0]?.data && typeof rosterRows[0].data === 'object') ? rosterRows[0].data : {};
+        const rosterRows = legacyRosterRes.ok ? await legacyRosterRes.json().catch(() => []) : [];
+        const rosters: Record<string, any> = {
+          ...((Array.isArray(rosterRows) && rosterRows[0]?.data && typeof rosterRows[0].data === 'object') ? rosterRows[0].data : {})
+        };
+        const isolatedRows = isolatedRosterRes.ok ? await isolatedRosterRes.json().catch(() => []) : [];
+        if (Array.isArray(isolatedRows)) {
+          for (const row of isolatedRows) {
+            const adminKey = String(row?.id || '').replace(/^roster_admin::/, '').trim().toLowerCase();
+            if (adminKey && Array.isArray(row?.data)) {
+              rosters[adminKey] = row.data;
+            }
+          }
+        }
 
         let matchedAdmin: string | null = null;
         for (const [adm, students] of Object.entries(rosters)) {

@@ -18,6 +18,7 @@
 // @ts-ignore Node built-in
 import crypto from 'node:crypto';
 import { applyAdminCors, checkActionRateLimitDb } from './requireAdmin.js';
+import { buildCanonicalStarterProgress } from '../player.js';
 
 declare const process: any;
 declare const Buffer: any;
@@ -437,16 +438,16 @@ export default async function handler(req: any, res: any) {
 
       // Build per-admin summary
       const adminSummaries = admins.map((admin: any) => {
-        const adminEmail: string = admin.email || '';
-        const roster: string[] = rosters[adminEmail] || [];
+        const adminEmail: string = String(admin.email || '').trim().toLowerCase();
+        const roster: string[] = Array.isArray(rosters[adminEmail]) ? rosters[adminEmail] : [];
         const myAssignments: any[] = allAssignments.filter(
-          (a: any) => a.createdBy === adminEmail
+          (a: any) => String(a?.createdBy || '').trim().toLowerCase() === adminEmail
         );
         const mySubmissions: Record<string, any> = {};
         for (const a of myAssignments) {
           mySubmissions[a.id] = allSubmissions[a.id] || {};
         }
-        const myCurriculumEdits = curriculumByAdmin[adminEmail] || [];
+        const myCurriculumEdits = Array.isArray(curriculumByAdmin[adminEmail]) ? curriculumByAdmin[adminEmail] : [];
 
         return {
           email: adminEmail,
@@ -557,6 +558,7 @@ export default async function handler(req: any, res: any) {
           return res.status(500).json({ error: 'Database Error', message: 'Failed to update sub-admin account.' });
         }
       } else {
+        const newSubAdminId = crypto.randomUUID();
         const insertRes = await fetch(`${supabaseUrl}/rest/v1/player_progress`, {
           method: 'POST',
           headers: {
@@ -566,12 +568,12 @@ export default async function handler(req: any, res: any) {
             Prefer: 'return=minimal'
           },
           body: JSON.stringify({
-            id: crypto.randomUUID(),
+            id: newSubAdminId,
             email,
             display_name: displayName,
             password_hash: passwordHash,
             role: 'admin',
-            progress: {},
+            progress: buildCanonicalStarterProgress(newSubAdminId, email, displayName),
             updated_at: nowIso
           })
         });

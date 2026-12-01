@@ -314,6 +314,47 @@ export function buildCanonicalStarterProgress(
   };
 }
 
+function hydratePlayerProgressForResponse(
+  rawProgress: any,
+  userId: string,
+  email: string,
+  displayName: string
+): Record<string, any> {
+  const starter = buildCanonicalStarterProgress(userId, email, displayName, rawProgress);
+  const safe = rawProgress && typeof rawProgress === 'object' && !Array.isArray(rawProgress) ? rawProgress : {};
+  const safeStats = safe.stats && typeof safe.stats === 'object' && !Array.isArray(safe.stats) ? safe.stats : {};
+  const safeProfile = safe.profile && typeof safe.profile === 'object' && !Array.isArray(safe.profile) ? safe.profile : {};
+
+  return {
+    ...starter,
+    ...safe,
+    stats: {
+      ...starter.stats,
+      ...safeStats
+    },
+    profile: {
+      ...starter.profile,
+      ...safeProfile,
+      id: safeProfile.id || userId,
+      email: safeProfile.email || email,
+      displayName: safeProfile.displayName || displayName
+    },
+    unlockedCityIds: Array.isArray(safe.unlockedCityIds) && safe.unlockedCityIds.length > 0 ? safe.unlockedCityIds : starter.unlockedCityIds,
+    completedLevels: safe.completedLevels && typeof safe.completedLevels === 'object' && !Array.isArray(safe.completedLevels) ? safe.completedLevels : {},
+    completedBosses: safe.completedBosses && typeof safe.completedBosses === 'object' && !Array.isArray(safe.completedBosses) ? safe.completedBosses : {},
+    purchasedTranslations: Array.isArray(safe.purchasedTranslations) ? safe.purchasedTranslations : [],
+    purchasedVocabHints: Array.isArray(safe.purchasedVocabHints) ? safe.purchasedVocabHints : [],
+    rewardedQuestionFirstTries: Array.isArray(safe.rewardedQuestionFirstTries) ? safe.rewardedQuestionFirstTries : [],
+    rewardedDialogueIds: Array.isArray(safe.rewardedDialogueIds) ? safe.rewardedDialogueIds : [],
+    rewardedCityCompletionIds: Array.isArray(safe.rewardedCityCompletionIds) ? safe.rewardedCityCompletionIds : [],
+    incorrectQuestions: safe.incorrectQuestions && typeof safe.incorrectQuestions === 'object' && !Array.isArray(safe.incorrectQuestions) ? safe.incorrectQuestions : {},
+    achievements: safe.achievements && typeof safe.achievements === 'object' && !Array.isArray(safe.achievements) ? safe.achievements : starter.achievements,
+    completedStudyDays: Array.isArray(safe.completedStudyDays) ? safe.completedStudyDays : [],
+    festivalVisitedStalls: Array.isArray(safe.festivalVisitedStalls) ? safe.festivalVisitedStalls : [],
+    unlockedCosmetics: Array.isArray(safe.unlockedCosmetics) ? safe.unlockedCosmetics : []
+  };
+}
+
 function hasForgedInitialProgress(rawProgress: any): string | null {
   if (!rawProgress || typeof rawProgress !== 'object' || Array.isArray(rawProgress)) {
     return null;
@@ -949,7 +990,12 @@ export default async function handler(req: any, res: any) {
           createdAt: row.created_at,
           lastLoginAt: row.updated_at
         },
-        progress: row.progress
+        progress: hydratePlayerProgressForResponse(
+          row.progress,
+          String(row.id),
+          String(row.email).trim().toLowerCase(),
+          String(row.display_name || session.displayName || 'Aventurero')
+        )
       });
     }
 
@@ -1116,8 +1162,8 @@ export default async function handler(req: any, res: any) {
 
         await clearLoginFailure(url, serviceKey, emailKey);
 
-        // Transparently upgrade legacy password hashes to scrypt on successful login
-        if (verified.needsRehash) {
+        // Transparently upgrade legacy password hashes to scrypt on successful student login
+        if (verified.needsRehash && verified.user.role !== 'admin') {
           const upgradedHash = await hashPasswordServer(password);
           await fetch(
             `${url}/rest/v1/player_progress?email=eq.${encodeURIComponent(email)}`,
@@ -1153,7 +1199,12 @@ export default async function handler(req: any, res: any) {
             createdAt: verified.user.createdAt,
             lastLoginAt: new Date().toISOString()
           },
-          progress: verified.progress
+          progress: hydratePlayerProgressForResponse(
+            verified.progress,
+            verified.user.id,
+            verified.user.email,
+            verified.user.displayName
+          )
         });
       }
 

@@ -263,7 +263,8 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
 
   const getModifiedCities = useCallback(
     (adminEmail: string) => {
-      const savedCities: any[] = data?.raw?.curriculumByAdmin?.[adminEmail] || [];
+      const rawSaved = data?.raw?.curriculumByAdmin?.[adminEmail];
+      const savedCities: any[] = Array.isArray(rawSaved) ? rawSaved : [];
       const modified: { city: any; levelsCount: number; questionsCount: number; changedQuestions: number }[] = [];
       for (const city of savedCities) {
         const def = factoryCityMap.get(city?.id);
@@ -869,10 +870,13 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                       This instructor has not created any assignments.
                     </div>
                   ) : (
-                    selectedAdmin.assignments.map((a) => {
-                      const subs = selectedAdmin.submissions[a.id] || {};
+                    (Array.isArray(selectedAdmin.assignments) ? selectedAdmin.assignments : []).map((a) => {
+                      const rawSubs = selectedAdmin.submissions?.[a.id];
+                      const subs: Record<string, any> =
+                        rawSubs && typeof rawSubs === 'object' && !Array.isArray(rawSubs) ? rawSubs : {};
                       const submittedEmails = Object.keys(subs);
-                      const notSubmitted = selectedAdmin.roster.filter((e) => !subs[e]);
+                      const safeRoster = Array.isArray(selectedAdmin.roster) ? selectedAdmin.roster : [];
+                      const notSubmitted = safeRoster.filter((e) => !subs[e]);
                       return (
                         <div key={a.id} className="rounded-xl border border-[#E0D5C7] overflow-hidden">
                           <div className="px-4 py-3 bg-[#FAF7F2] border-b border-[#E0D5C7] flex flex-wrap items-center justify-between gap-2">
@@ -907,8 +911,13 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                               <tbody className="divide-y divide-[#EFE5D8]">
                                 {submittedEmails.map((studentEmail) => {
                                   const sub = subs[studentEmail];
-                                  const results: any[] = sub?.questionResults || [];
-                                  const correct = results.filter((r: any) => r.isCorrect).length;
+                                  const rawResults = sub?.questionResults;
+                                  const results: any[] = Array.isArray(rawResults)
+                                    ? rawResults
+                                    : rawResults && typeof rawResults === 'object'
+                                    ? Object.values(rawResults)
+                                    : [];
+                                  const correct = results.filter((r: any) => Boolean(r?.isCorrect)).length;
                                   const total = results.length;
                                   return (
                                     <tr key={studentEmail}>
@@ -947,7 +956,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
               {/* Detail Tab 2: Roster */}
               {detailTab === 'roster' && (
                 <div className="overflow-x-auto">
-                  {selectedAdmin.roster.length === 0 ? (
+                  {(!Array.isArray(selectedAdmin.roster) || selectedAdmin.roster.length === 0) ? (
                     <div className="py-10 text-center text-xs text-[#7A6B60]">
                       No students in this instructor&apos;s roster.
                     </div>
@@ -961,7 +970,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EFE5D8]">
-                        {selectedAdmin.roster.map((email, idx) => (
+                        {(Array.isArray(selectedAdmin.roster) ? selectedAdmin.roster : []).map((email, idx) => (
                           <tr key={email}>
                             <td className="py-2.5 px-5 text-[#7A6B60] tabular-nums w-12">{idx + 1}</td>
                             <td className="py-2.5 px-4 font-mono text-[#24140E]">{email}</td>

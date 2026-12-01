@@ -4,6 +4,7 @@ import { renderToString } from 'react-dom/server';
 import { GameProvider } from '../context/GameContext';
 import { AuthScreen } from '../components/AuthScreen';
 import { AdminScreen } from '../components/AdminScreen';
+import { reconcileProgression } from '../data/citiesData';
 import playerHandler, { hashPasswordServer, verifyPasswordServer, signPlayerSessionToken } from '../../api/player';
 import adminLoginHandler from '../../api/admin/login';
 import adminSessionHandler from '../../api/admin/session';
@@ -1386,5 +1387,93 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       url: '/api/admin/login',
       body: { email: 'prof.garcia@college.edu', password: 'ProfGarciaPass2026!' }
     });
+  });
+
+  it('11. Sub-admin student login hydration, isolated roster curriculum lookup, and reconcileProgression safety', async () => {
+    // 1. reconcileProgression handles empty {} progress safely without undefined crashes
+    const hydratedClient = reconcileProgression({} as any);
+    expect(hydratedClient.stats.lastActiveDate).toBeTruthy();
+    expect(Object.values(hydratedClient.incorrectQuestions)).toEqual([]);
+    expect(hydratedClient.unlockedCityIds).toContain('madrid');
+
+    // 2. Logging in on /api/player with a sub-admin whose DB progress was {} returns hydrated starter progress (no blank screen)
+    const pbkdfHash = await hashPasswordServer('ShaliniPass2026!');
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.includes('/rest/v1/rpc/check_action_rate_limit')) {
+        return { ok: true, json: async () => [{ allowed: true, current_count: 1, remaining_calls: 9, reset_in_seconds: 900 }] } as any;
+      }
+      if (u.includes('/rest/v1/player_progress') && (!init?.method || init.method === 'GET')) {
+        return {
+          ok: true,
+          json: async () => [{
+            id: 'sa-shalini-1',
+            email: 'shalini.supriya@vit.ac.in',
+            display_name: 'Shalini Supriya',
+            password_hash: pbkdfHash,
+            role: 'admin',
+            progress: {}
+          }]
+        } as any;
+      }
+      return { ok: true, json: async () => [] } as any;
+    }));
+
+    const loginRes = createMockRes();
+    await playerHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.42' },
+      body: { action: 'login', email: 'shalini.supriya@vit.ac.in', password: 'ShaliniPass2026!' }
+    }, loginRes);
+    expect(loginRes.statusCode).toBe(200);
+    expect(loginRes.jsonBody.progress.stats.coins).toBe(250);
+    expect(loginRes.jsonBody.progress.incorrectQuestions).toEqual({});
+    expect(loginRes.jsonBody.progress.completedLevels).toEqual({});
+    expect(loginRes.jsonBody.progress.unlockedCityIds).toContain('madrid');
+
+    // 3. Student rostered via isolated roster_admin::shalini.supriya@vit.ac.in receives her curr_admin:: curriculum
+    const studentToken = signPlayerSessionToken({
+      kind: 'player-session',
+      userId: 'stu-vit-1',
+      email: 'student.vit@vit.ac.in',
+      displayName: 'VIT Student',
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes('id=eq.admin_teachership_rosters')) {
+        return { ok: true, json: async () => [] } as any;
+      }
+      if (u.includes('id=like.roster_admin::*')) {
+        return {
+          ok: true,
+          json: async () => [{
+            id: 'roster_admin::shalini.supriya@vit.ac.in',
+            data: ['student.vit@vit.ac.in']
+          }]
+        } as any;
+      }
+      if (u.includes('curr_admin%3A%3Ashalini.supriya%40vit.ac.in')) {
+        return {
+          ok: true,
+          json: async () => [{
+            data: [{ id: 'madrid', name: 'Madrid Custom', levels: [] }],
+            updated_at: '2026-12-01T18:00:00Z'
+          }]
+        } as any;
+      }
+      return { ok: true, json: async () => [] } as any;
+    }));
+
+    const stuCurrRes = createMockRes();
+    await curriculumHandler({
+      method: 'GET',
+      url: '/api/admin/curriculum?studentEmail=student.vit@vit.ac.in',
+      query: { studentEmail: 'student.vit@vit.ac.in' },
+      headers: { cookie: `aventura_player_token=${encodeURIComponent(studentToken)}` }
+    }, stuCurrRes);
+    expect(stuCurrRes.statusCode).toBe(200);
+    expect(stuCurrRes.jsonBody.cities?.[0]?.name).toBe('Madrid Custom');
   });
 });

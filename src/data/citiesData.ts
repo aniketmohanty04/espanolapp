@@ -88,6 +88,15 @@ export function getQuestionById(questionId: string): Question | undefined {
 export function reconcileProgression(progress: PlayerProgress): PlayerProgress {
   if (!progress) return progress;
 
+  const hasValidStats = Boolean(progress.stats && typeof progress.stats === 'object' && typeof progress.stats.lastActiveDate === 'string');
+  const hasValidMaps = Boolean(
+    progress.completedLevels &&
+    progress.completedBosses &&
+    progress.incorrectQuestions &&
+    progress.achievements &&
+    progress.profile
+  );
+
   const unlocked = new Set<string>(
     progress.unlockedCityIds && progress.unlockedCityIds.length > 0
       ? progress.unlockedCityIds
@@ -114,6 +123,52 @@ export function reconcileProgression(progress: PlayerProgress): PlayerProgress {
   const isDifferent =
     sortedUnlocked.length !== prevList.length ||
     sortedUnlocked.some((id, idx) => id !== prevList[idx]);
+
+  if (!hasValidStats || !hasValidMaps) {
+    const todayStr = new Date().toISOString().split('T')[0];
+    return {
+      ...progress,
+      stats: {
+        coins: 250,
+        xp: 0,
+        level: 1,
+        streak: 1,
+        lastActiveDate: todayStr,
+        lives: 3,
+        maxLives: 3,
+        ...(progress.stats && typeof progress.stats === 'object' ? progress.stats : {})
+      },
+      profile: {
+        id: '',
+        email: '',
+        displayName: 'Aventurero',
+        character: {
+          name: 'Aventurero',
+          avatarStyle: 'adventurer',
+          skinTone: 'medium',
+          hairStyle: 'short',
+          hairColor: 'brown',
+          outfit: 'traveler',
+          accessory: 'backpack'
+        },
+        createdAt: new Date().toISOString(),
+        isGuest: false,
+        tutorialCompleted: true,
+        onboardingStep: 5,
+        ...(progress.profile && typeof progress.profile === 'object' ? progress.profile : {})
+      },
+      unlockedCityIds: sortedUnlocked,
+      completedLevels: progress.completedLevels || {},
+      completedBosses: progress.completedBosses || {},
+      purchasedTranslations: Array.isArray(progress.purchasedTranslations) ? progress.purchasedTranslations : [],
+      purchasedVocabHints: Array.isArray(progress.purchasedVocabHints) ? progress.purchasedVocabHints : [],
+      incorrectQuestions: progress.incorrectQuestions || {},
+      achievements: progress.achievements || {},
+      completedStudyDays: Array.isArray(progress.completedStudyDays) ? progress.completedStudyDays : [],
+      festivalVisitedStalls: Array.isArray(progress.festivalVisitedStalls) ? progress.festivalVisitedStalls : [],
+      unlockedCosmetics: Array.isArray(progress.unlockedCosmetics) ? progress.unlockedCosmetics : []
+    };
+  }
 
   if (isDifferent) {
     return {
