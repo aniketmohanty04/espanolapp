@@ -78,7 +78,6 @@ export function timingSafeEqual(a: string, b: string): boolean {
 // In-memory session store for active runtime & unit tests (never trusts sessionStorage for auth)
 let inMemorySession: AdminSession | null = null;
 let inMemoryAttempts: AttemptTracker = { count: 0, lockoutUntil: null };
-let inMemoryPortalAccessGranted = false;
 
 /**
  * Gets configured admin email from environment or default.
@@ -370,6 +369,72 @@ export async function loginAdminServer(
 }
 
 /**
+ * Authenticates to the admin portal using ONLY the server-validated ADMIN_ACCESS_KEY.
+ * Submits the key inside an HTTPS JSON POST body (never in URL query params or client bundles).
+ */
+export async function loginAdminWithKeyServer(
+  accessKeyInput: string
+): Promise<{ success: boolean; error?: string; remainingSeconds?: number }> {
+  const cleanKey = (accessKeyInput || '').trim();
+  if (!cleanKey) {
+    return {
+      success: false,
+      error: 'Please enter the admin access key.'
+    };
+  }
+
+  try {
+    const res = await fetch('/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ accessKey: cleanKey })
+    });
+
+    if (res.ok) {
+      resetAttemptTracker();
+      const data = await res.json().catch(() => null);
+      const now = Date.now();
+      inMemorySession = {
+        token: 'server-verified-cookie',
+        email: typeof data?.user?.email === 'string' ? data.user.email : getAdminEmail(),
+        authenticatedAt: now,
+        expiresAt: now + SESSION_LIFETIME_MS
+      };
+      return { success: true };
+    }
+
+    if (res.status === 429) {
+      const retryAfter = parseInt(res.headers?.get?.('retry-after') || '0', 10);
+      const data = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        error: data.message || 'Too many failed access key attempts. Please try again later.',
+        ...(Number.isFinite(retryAfter) && retryAfter > 0 ? { remainingSeconds: retryAfter } : {})
+      };
+    }
+
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      return {
+        success: false,
+        error: 'Invalid admin access key.'
+      };
+    }
+
+    const errData = await res.json().catch(() => ({}));
+    return {
+      success: false,
+      error: errData.message || 'Unable to verify admin access key with server.'
+    };
+  } catch {
+    return {
+      success: false,
+      error: 'Unable to reach authentication server.'
+    };
+  }
+}
+
+/**
  * Checks whether the current runtime holds an active, unexpired admin session reference.
  * Server endpoints (/api/admin/session) remain authoritative; never trusts sessionStorage.
  */
@@ -397,7 +462,7 @@ export function getActiveAdminSession(): AdminSession | null {
 }
 
 /**
- * Clears only the active admin session state without wiping a verified portal-access key gate.
+ * Clears the active admin session state.
  */
 export function clearAdminSession(): void {
   inMemorySession = null;
@@ -411,11 +476,10 @@ export function clearAdminSession(): void {
 }
 
 /**
- * Terminates the admin session and portal access grant immediately.
+ * Terminates the admin session immediately.
  */
 export function logoutAdmin(): void {
   clearAdminSession();
-  inMemoryPortalAccessGranted = false;
   if (typeof window !== 'undefined' && window.sessionStorage) {
     try {
       window.sessionStorage.removeItem(ADMIN_ACCESS_KEY_STORAGE);
@@ -428,34 +492,10 @@ export function logoutAdmin(): void {
 const ADMIN_ACCESS_KEY_STORAGE = 'aventura_admin_portal_access_v1';
 
 /**
- * Route Cloaking Gate:
- * Checks whether the visitor holds an active in-memory/server admin session or
- * an explicit deployment-configured VITE_ADMIN_ACCESS_KEY (?key=...).
- * Contains ZERO hardcoded portal keys and never trusts tamperable sessionStorage.
+ * Authorization Gate:
+ * Returns true ONLY when an active server-verified admin session is present.
+ * Never reads VITE_ADMIN_ACCESS_KEY, URL query ?key= parameters, or sessionStorage.
  */
 export function hasAdminPortalAccess(): boolean {
-  if (isAdminAuthenticated()) return true;
-
-  if (typeof window !== 'undefined') {
-    const params = new URLSearchParams(window.location.search);
-    const configuredKey = (
-      typeof import.meta !== 'undefined' && typeof import.meta.env?.VITE_ADMIN_ACCESS_KEY === 'string'
-        ? import.meta.env.VITE_ADMIN_ACCESS_KEY.trim()
-        : ''
-    );
-
-    if (params.has('key')) {
-      const candidate = params.get('key');
-      if (configuredKey.length >= 8 && candidate !== null && timingSafeEqual(candidate, configuredKey)) {
-        inMemoryPortalAccessGranted = true;
-        return true;
-      }
-      inMemoryPortalAccessGranted = false;
-      return false;
-    }
-
-    return inMemoryPortalAccessGranted;
-  }
-
-  return false;
+  return isAdminAuthenticated();
 }

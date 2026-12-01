@@ -12,11 +12,64 @@ const MAX_ATTEMPTS = 10;
 const WINDOW_SECONDS = 15 * 60; // 15 minutes
 const SESSION_LIFETIME_MS = 2 * 60 * 60 * 1000; // 2 hours
 
-async function clearAdminLoginRateLimit(supabaseUrl: string, serviceKey: string, key: string): Promise<void> {
+function safeConstantTimeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+async function parseJsonRequestBody(req: any): Promise<any> {
+  if (req.body !== undefined) {
+    if (typeof req.body === 'string') {
+      return JSON.parse(req.body);
+    }
+    return req.body;
+  }
+  if (typeof req.on !== 'function') {
+    return undefined;
+  }
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk: any) => {
+      raw += chunk;
+      if (raw.length > 64 * 1024) {
+        reject(new Error('Payload too large'));
+      }
+    });
+    req.on('end', () => {
+      if (!raw.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function getClientIpAddress(req: any): string {
+  const rawIp =
+    req.headers?.['x-vercel-forwarded-for'] ||
+    req.headers?.['x-vercel-ip'] ||
+    req.headers?.['x-real-ip'] ||
+    req.socket?.remoteAddress ||
+    req.headers?.['x-forwarded-for'] ||
+    'unknown';
+  return rawIp.toString().split(',')[0].trim();
+}
+
+async function clearAdminLoginRateLimit(
+  supabaseUrl: string,
+  serviceKey: string,
+  key: string,
+  apiName: string = 'admin_login_pair'
+): Promise<void> {
   if (!supabaseUrl || !serviceKey) return;
   try {
     await fetch(
-      `${supabaseUrl}/rest/v1/gemini_rate_limits?user_id=eq.${encodeURIComponent(key)}&api_name=eq.admin_login_pair`,
+      `${supabaseUrl}/rest/v1/gemini_rate_limits?user_id=eq.${encodeURIComponent(key)}&api_name=eq.${encodeURIComponent(apiName)}`,
       {
         method: 'DELETE',
         headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }
@@ -25,6 +78,66 @@ async function clearAdminLoginRateLimit(supabaseUrl: string, serviceKey: string,
   } catch {
     // Non-blocking
   }
+}
+
+async function issueAdminSessionResponse(
+  req: any,
+  res: any,
+  opts: { userId: string; email: string; clientIp: string; auditAction: string }
+) {
+  const sessionId = crypto.randomUUID();
+  const now = Date.now();
+
+  const tokenPayload: AdminTokenPayload = {
+    sessionId,
+    userId: opts.userId,
+    email: opts.email,
+    role: 'admin',
+    issuedAt: now,
+    expiresAt: now + SESSION_LIFETIME_MS
+  };
+
+  let signedToken: string;
+  try {
+    signedToken = signAdminToken(tokenPayload);
+  } catch {
+    return res.status(503).json({
+      error: 'Service Unavailable',
+      message: 'Server admin session signing is not configured: ADMIN_JWT_SECRET is missing or too short (min 16 chars).'
+    });
+  }
+
+  const isSecure =
+    process.env.VERCEL === '1' ||
+    process.env.NODE_ENV === 'production' ||
+    req.headers?.['x-forwarded-proto'] === 'https';
+  const cookieFlags = [
+    `aventura_admin_token=${encodeURIComponent(signedToken)}`,
+    'HttpOnly',
+    'SameSite=Strict',
+    'Path=/',
+    `Max-Age=${Math.floor(SESSION_LIFETIME_MS / 1000)}`
+  ];
+  if (isSecure) {
+    cookieFlags.push('Secure');
+  }
+
+  res.setHeader('Set-Cookie', cookieFlags.join('; '));
+
+  await recordAuditLog(opts.userId, opts.auditAction, {
+    email: opts.email,
+    sessionId,
+    ip: opts.clientIp
+  });
+
+  return res.status(200).json({
+    success: true,
+    redirect: '/admin/dashboard',
+    user: {
+      email: opts.email,
+      role: 'admin'
+    }
+  });
 }
 
 // Write to Supabase audit_log table if configured
@@ -76,18 +189,96 @@ export default async function handler(req: any, res: any) {
       return res.status(415).json({ error: 'Unsupported Media Type. Content-Type must be application/json.' });
     }
 
+    // Never accept secret keys via URL query strings
+    if (req.query?.key || (typeof req.url === 'string' && /[?&]key=/i.test(req.url))) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: 'Admin access key must be submitted in the HTTPS JSON request body, never in the URL query string.'
+      });
+    }
+
     // Parse Body
-    let body = req.body;
-    if (typeof body === 'string') {
-      try {
-        body = JSON.parse(body);
-      } catch {
-        return res.status(400).json({ error: 'Invalid JSON payload' });
-      }
+    let body: any;
+    try {
+      body = await parseJsonRequestBody(req);
+    } catch {
+      return res.status(400).json({ error: 'Invalid JSON payload' });
     }
 
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return res.status(400).json({ error: 'Invalid request body' });
+    }
+
+    const clientIp = getClientIpAddress(req);
+    const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+    const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    const expectedAdminEmail = (process.env.ADMIN_EMAIL || 'admin@aventura.es').trim().toLowerCase();
+
+    // Key-only Admin Access Authentication (validated strictly via server-side ADMIN_ACCESS_KEY)
+    if (typeof body.accessKey === 'string') {
+      const accessKey = body.accessKey.trim();
+      if (!accessKey || accessKey.length > 256 || accessKey.includes('\0')) {
+        return res.status(400).json({ error: 'Invalid access key format' });
+      }
+
+      if (!supabaseUrl || !serviceKey) {
+        return res.status(503).json({
+          error: 'Service Unavailable',
+          message: 'Database authentication service is not configured.'
+        });
+      }
+
+      const keyIpLimit = await checkActionRateLimitDb({
+        supabaseUrl,
+        serviceKey,
+        bucketKey: `ip:${clientIp}`,
+        apiName: 'admin_key_ip',
+        maxRequests: MAX_ATTEMPTS,
+        windowSeconds: WINDOW_SECONDS
+      });
+      if (!keyIpLimit.ok) {
+        return res.status(503).json({
+          error: 'Service Unavailable',
+          message: 'Rate limit verification is temporarily unavailable. Please try again shortly.'
+        });
+      }
+      if (!keyIpLimit.allowed) {
+        res.setHeader('Retry-After', keyIpLimit.resetInSeconds.toString());
+        await recordAuditLog('admin-key-gate', 'admin_access_key_rate_limited', {
+          ip: clientIp,
+          resetSeconds: keyIpLimit.resetInSeconds
+        });
+        return res.status(429).json({
+          error: 'Too Many Requests',
+          message: `Too many login attempts. Please wait ${keyIpLimit.resetInSeconds} seconds before trying again.`
+        });
+      }
+
+      const expectedAccessKey = (process.env.ADMIN_ACCESS_KEY || '').trim();
+      if (!expectedAccessKey) {
+        return res.status(503).json({
+          error: 'Service Unavailable',
+          message: 'Server admin access is not configured: ADMIN_ACCESS_KEY is missing in environment variables.'
+        });
+      }
+
+      const providedDigest = crypto.createHash('sha256').update(accessKey).digest('hex');
+      const expectedDigest = crypto.createHash('sha256').update(expectedAccessKey).digest('hex');
+      if (!safeConstantTimeEqual(providedDigest, expectedDigest)) {
+        await recordAuditLog('admin-key-gate', 'admin_access_key_rejected', { ip: clientIp });
+        return res.status(401).json({
+          error: 'Unauthorized',
+          message: 'Invalid admin access key.'
+        });
+      }
+
+      await clearAdminLoginRateLimit(supabaseUrl, serviceKey, `ip:${clientIp}`, 'admin_key_ip');
+      return issueAdminSessionResponse(req, res, {
+        userId: 'env-admin-01',
+        email: expectedAdminEmail,
+        clientIp,
+        auditAction: 'admin_access_key_success'
+      });
     }
 
     if (typeof body.email !== 'string' || typeof body.password !== 'string') {
@@ -102,18 +293,6 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ error: 'Invalid credentials format' });
     }
 
-    // Rate Limiting by trusted IP and (IP, Email) pair to prevent global email lockout DoS
-    const rawIp =
-      req.headers?.['x-vercel-forwarded-for'] ||
-      req.headers?.['x-vercel-ip'] ||
-      req.headers?.['x-real-ip'] ||
-      req.socket?.remoteAddress ||
-      req.headers?.['x-forwarded-for'] ||
-      'unknown';
-    const clientIp = rawIp.toString().split(',')[0].trim();
-
-    const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-    const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
     if (!supabaseUrl || !serviceKey) {
       return res.status(503).json({
         error: 'Service Unavailable',
@@ -187,20 +366,12 @@ export default async function handler(req: any, res: any) {
     });
   }
 
-  // Administrative email from server env (or default 'admin@aventura.es'); secret strictly from server env
-  const expectedAdminEmail = (process.env.ADMIN_EMAIL || 'admin@aventura.es').trim().toLowerCase();
+  // Administrative secret strictly from server env
   const expectedAdminSecret = process.env.ADMIN_SECRET_KEY;
 
   let isAuthenticated = false;
   let authenticatedUserId = 'admin-root';
   let authenticatedRole = 'user';
-
-function safeConstantTimeEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
 
 function verifyStoredPassword(password: string, storedHash: string): boolean {
   if (!storedHash || typeof storedHash !== 'string') return false;
@@ -260,65 +431,14 @@ function verifyStoredPassword(password: string, storedHash: string): boolean {
     });
   }
 
-  // SUCCESS: Reset rate limit for this IP+email
+  // SUCCESS: Reset rate limit for this IP+email and establish HttpOnly session cookie
   await clearAdminLoginRateLimit(supabaseUrl, serviceKey, `ip_email:${clientIp}:${email}`);
 
-  // Regenerate Session ID to prevent Session Fixation
-  const sessionId = crypto.randomUUID();
-  const now = Date.now();
-
-  const tokenPayload: AdminTokenPayload = {
-    sessionId,
+  return issueAdminSessionResponse(req, res, {
     userId: authenticatedUserId,
     email,
-    role: 'admin',
-    issuedAt: now,
-    expiresAt: now + SESSION_LIFETIME_MS
-  };
-
-  let signedToken: string;
-  try {
-    signedToken = signAdminToken(tokenPayload);
-  } catch {
-    return res.status(503).json({
-      error: 'Service Unavailable',
-      message: 'Server admin session signing is not configured: ADMIN_JWT_SECRET is missing or too short (min 16 chars).'
-    });
-  }
-
-  // Set-Cookie: HttpOnly, Secure, SameSite=Strict, Path=/
-  const isSecure =
-    process.env.VERCEL === '1' ||
-    process.env.NODE_ENV === 'production' ||
-    req.headers?.['x-forwarded-proto'] === 'https';
-  const cookieFlags = [
-    `aventura_admin_token=${encodeURIComponent(signedToken)}`,
-    'HttpOnly',
-    'SameSite=Strict',
-    'Path=/',
-    `Max-Age=${Math.floor(SESSION_LIFETIME_MS / 1000)}`
-  ];
-  if (isSecure) {
-    cookieFlags.push('Secure');
-  }
-
-  res.setHeader('Set-Cookie', cookieFlags.join('; '));
-
-  // Write success to immutable audit_log
-  await recordAuditLog(authenticatedUserId, 'admin_login_success', {
-    email,
-    sessionId,
-    ip: clientIp
-  });
-
-  // Return success without leaking any sensitive fields (password_hash, tokens)
-  return res.status(200).json({
-    success: true,
-    redirect: '/admin/dashboard',
-    user: {
-      email,
-      role: 'admin'
-    }
+    clientIp,
+    auditAction: 'admin_login_success'
   });
   } catch {
     return res.status(500).json({ error: 'Internal server error' });

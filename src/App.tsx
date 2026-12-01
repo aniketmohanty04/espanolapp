@@ -21,7 +21,7 @@ import { FloatingChatbot } from './components/FloatingChatbot';
 import { AdminScreen } from './components/AdminScreen';
 import { SuperAdminScreen } from './components/SuperAdminScreen';
 import { NotFoundScreen } from './components/NotFoundScreen';
-import { hasAdminPortalAccess, isAdminAuthenticated, verifyAdminSessionServer } from './services/adminAuthService';
+import { isAdminAuthenticated, verifyAdminSessionServer } from './services/adminAuthService';
 import { loadCloudCurriculum } from './services/adminCurriculumService';
 import { getCityById, getLevelById, getNextCity, ALL_CITIES } from './data/citiesData';
 import { Level } from './types';
@@ -186,6 +186,10 @@ const GameMain: React.FC = () => {
     if (!isDirectAdminRoute && currentScreen !== 'admin' && currentScreen !== 'admin-login' && currentScreen !== 'admin-dashboard') {
       return;
     }
+    // Strip any legacy ?key= query parameter from URL bar immediately so keys never remain in URLs/logs
+    if (typeof window !== 'undefined' && window.location.search && window.location.search.includes('key=')) {
+      window.history.replaceState(null, '', window.location.pathname || '/admin/login');
+    }
     if (isAdminAuthenticated()) {
       setAdminServerVerified(true);
       return;
@@ -268,13 +272,8 @@ const GameMain: React.FC = () => {
     const isRevokedRedirect =
       typeof window !== 'undefined' && window.sessionStorage?.getItem('aventura_admin_revoked') === '1';
 
-    // Wait for server cookie check on direct /admin visits if no in-memory session or portal key is present
-    if (!isAdminAuthenticated() && !hasAdminPortalAccess() && !isRevokedRedirect && adminServerVerified === null) {
-      return null;
-    }
-
-    // ROUTE CLOAKING: Only allow /admin entrance with a server-verified session, explicit portal key, or revoked notice
-    if (!adminServerVerified && !isAdminAuthenticated() && !hasAdminPortalAccess() && !isRevokedRedirect) {
+    const allowedAdminPaths = new Set(['/admin', '/admin/login', '/admin/dashboard']);
+    if (isDirectAdminUrl && !allowedAdminPaths.has(normalizedPathname)) {
       return (
         <NotFoundScreen
           onBackToHome={() => {
@@ -287,10 +286,18 @@ const GameMain: React.FC = () => {
       );
     }
 
-    const adminInitial =
-      (!isRevokedRedirect && (currentScreen === 'admin-dashboard' || (typeof window !== 'undefined' && window.location.pathname === '/admin/dashboard')))
-        ? 'admin-dashboard'
-        : 'admin-login';
+    // Wait briefly for server session check on /admin/dashboard before rendering
+    if (
+      normalizedPathname === '/admin/dashboard' &&
+      !isAdminAuthenticated() &&
+      !isRevokedRedirect &&
+      adminServerVerified === null
+    ) {
+      return null;
+    }
+
+    const hasServerAuth = Boolean(adminServerVerified || isAdminAuthenticated());
+    const adminInitial = !isRevokedRedirect && hasServerAuth ? 'admin-dashboard' : 'admin-login';
 
     return (
       <AdminScreen
