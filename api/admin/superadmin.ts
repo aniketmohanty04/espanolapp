@@ -17,7 +17,7 @@
 
 // @ts-ignore Node built-in
 import crypto from 'node:crypto';
-import { applyAdminCors } from './requireAdmin.js';
+import { applyAdminCors, checkActionRateLimitDb } from './requireAdmin.js';
 
 declare const process: any;
 declare const Buffer: any;
@@ -123,21 +123,25 @@ function hashSubAdminPassword(password: string): string {
   return `pbkdf2_sha256$${iterations}$${saltHex}$${derivedHex}`;
 }
 
-// ─── Rate limiting ────────────────────────────────────────────────────────────
+// ─── Rate limiting (DB-backed atomic RPC, fail-closed) ───────────────────────
 
-interface RLRecord { attempts: number; firstAt: number; }
-const rlMap = new Map<string, RLRecord>();
 const RL_MAX = 8;
-const RL_WIN = 15 * 60 * 1000;
+const RL_WIN_SEC = 15 * 60;
 
-function checkRL(key: string): boolean {
-  const now = Date.now();
-  const rec = rlMap.get(key);
-  if (!rec || now - rec.firstAt > RL_WIN) { rlMap.set(key, { attempts: 1, firstAt: now }); return true; }
-  rec.attempts += 1;
-  return rec.attempts <= RL_MAX;
+async function clearSuperAdminRL(supabaseUrl: string, serviceKey: string, key: string): Promise<void> {
+  if (!supabaseUrl || !serviceKey) return;
+  try {
+    await fetch(
+      `${supabaseUrl}/rest/v1/gemini_rate_limits?user_id=eq.${encodeURIComponent(key)}&api_name=eq.superadmin_login`,
+      {
+        method: 'DELETE',
+        headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }
+      }
+    );
+  } catch {
+    // Non-blocking
+  }
 }
-function clearRL(key: string) { rlMap.delete(key); }
 
 // ─── Main Handler ─────────────────────────────────────────────────────────────
 
@@ -175,9 +179,28 @@ export default async function handler(req: any, res: any) {
         'unknown';
       const clientIp = rawIp.toString().split(',')[0].trim();
 
-      if (!checkRL(`sa_ip:${clientIp}`)) {
-        res.setHeader('Retry-After', '900');
-        return res.status(429).json({ error: 'Too Many Requests', message: 'Too many super-admin login attempts. Wait 15 minutes.' });
+      const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+      const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+      const saRl = await checkActionRateLimitDb({
+        supabaseUrl,
+        serviceKey,
+        bucketKey: `sa_ip:${clientIp}`,
+        apiName: 'superadmin_login',
+        maxRequests: RL_MAX,
+        windowSeconds: RL_WIN_SEC
+      });
+      if (!saRl.ok) {
+        return res.status(503).json({
+          error: 'Service Unavailable',
+          message: 'Rate limit verification unavailable. Ensure database configuration is active.'
+        });
+      }
+      if (!saRl.allowed) {
+        res.setHeader('Retry-After', String(saRl.resetInSeconds));
+        return res.status(429).json({
+          error: 'Too Many Requests',
+          message: `Too many super-admin login attempts. Wait ${Math.ceil(saRl.resetInSeconds / 60)} minutes.`
+        });
       }
 
       // Credential check — env vars ONLY, never Supabase, no hardcoded fallbacks
@@ -204,7 +227,7 @@ export default async function handler(req: any, res: any) {
         return res.status(401).json({ error: 'Unauthorized', message: 'Invalid super-admin credentials.' });
       }
 
-      clearRL(`sa_ip:${clientIp}`);
+      await clearSuperAdminRL(supabaseUrl, serviceKey, `sa_ip:${clientIp}`);
 
       const now = Date.now();
       const payload: SuperAdminPayload = {
@@ -217,7 +240,7 @@ export default async function handler(req: any, res: any) {
 
       let token: string;
       try { token = signSuperAdminToken(payload); }
-      catch (e: any) { return res.status(503).json({ error: 'Service Unavailable', message: e.message }); }
+      catch { return res.status(503).json({ error: 'Service Unavailable', message: 'Super-admin token signing is not configured on this server.' }); }
 
       const isSecure = process.env.VERCEL === '1' || process.env.NODE_ENV === 'production' || req.headers?.['x-forwarded-proto'] === 'https';
       const cookieParts = [
@@ -260,31 +283,90 @@ export default async function handler(req: any, res: any) {
       const pl = requireSuperAdmin(req, res);
       if (!pl) return;
 
-      // Fetch all data from Supabase curriculum_content (column is `data`) in parallel
+      // Fetch legacy and isolated per-admin rows from Supabase curriculum_content in parallel
       const [
         rostersRow,
+        isolatedRostersRows,
         assignmentsRow,
+        isolatedAsgRows,
         submissionsRow,
+        isolatedSubRows,
         curriculumRow,
+        isolatedCurrRows,
         allAdminsRow,
         allPlayersRow
       ] = await Promise.all([
         supabaseGet('curriculum_content?id=eq.admin_teachership_rosters&select=data'),
+        supabaseGet('curriculum_content?id=like.roster_admin::*&select=id,data'),
         supabaseGet('curriculum_content?id=eq.active_assignments&select=data'),
+        supabaseGet('curriculum_content?id=like.asg_admin::*&select=id,data'),
         supabaseGet('curriculum_content?id=eq.assignment_submissions&select=data'),
+        supabaseGet('curriculum_content?id=like.asg_sub::*&select=id,data'),
         supabaseGet('curriculum_content?id=eq.curriculum_by_admin&select=data'),
+        supabaseGet('curriculum_content?id=like.curr_admin::*&select=id,data'),
         supabaseGet('player_progress?role=eq.admin&select=id,email,display_name,role,created_at'),
         supabaseGet('player_progress?select=id,email,display_name,role,created_at&limit=1000')
       ]);
 
-      const rosters: Record<string, string[]> =
-        Array.isArray(rostersRow) && rostersRow[0]?.data ? rostersRow[0].data : {};
-      const allAssignments: any[] =
-        Array.isArray(assignmentsRow) && assignmentsRow[0]?.data ? assignmentsRow[0].data : [];
-      const allSubmissions: Record<string, Record<string, any>> =
-        Array.isArray(submissionsRow) && submissionsRow[0]?.data ? submissionsRow[0].data : {};
-      const curriculumByAdmin: Record<string, any[]> =
-        Array.isArray(curriculumRow) && curriculumRow[0]?.data ? curriculumRow[0].data : {};
+      const rosters: Record<string, string[]> = {
+        ...(Array.isArray(rostersRow) && rostersRow[0]?.data && typeof rostersRow[0].data === 'object' ? rostersRow[0].data : {})
+      };
+      if (Array.isArray(isolatedRostersRows)) {
+        for (const r of isolatedRostersRows) {
+          const emailKey = String(r?.id || '').replace(/^roster_admin::/, '').trim().toLowerCase();
+          if (emailKey && Array.isArray(r?.data)) {
+            rosters[emailKey] = r.data;
+          }
+        }
+      }
+
+      const legacyAssignments: any[] =
+        Array.isArray(assignmentsRow) && Array.isArray(assignmentsRow[0]?.data) ? assignmentsRow[0].data : [];
+      const assignmentMap = new Map<string, any>();
+      for (const a of legacyAssignments) {
+        if (a?.id) assignmentMap.set(a.id, a);
+      }
+      if (Array.isArray(isolatedAsgRows)) {
+        for (const r of isolatedAsgRows) {
+          const items = Array.isArray(r?.data) ? r.data : [];
+          for (const a of items) {
+            if (a?.id) assignmentMap.set(a.id, a);
+          }
+        }
+      }
+      const allAssignments: any[] = Array.from(assignmentMap.values());
+
+      const allSubmissions: Record<string, Record<string, any>> = {
+        ...(Array.isArray(submissionsRow) && submissionsRow[0]?.data && typeof submissionsRow[0].data === 'object'
+          ? submissionsRow[0].data
+          : {})
+      };
+      if (Array.isArray(isolatedSubRows)) {
+        for (const r of isolatedSubRows) {
+          const parts = String(r?.id || '').split('::');
+          if (parts.length >= 3 && r?.data && typeof r.data === 'object') {
+            const asgId = parts[1];
+            const studentEmail = parts.slice(2).join('::');
+            if (!allSubmissions[asgId]) allSubmissions[asgId] = {};
+            allSubmissions[asgId][studentEmail] = r.data;
+          }
+        }
+      }
+
+      const curriculumByAdmin: Record<string, any[]> = {
+        ...(Array.isArray(curriculumRow) && curriculumRow[0]?.data && typeof curriculumRow[0].data === 'object'
+          ? curriculumRow[0].data
+          : {})
+      };
+      if (Array.isArray(isolatedCurrRows)) {
+        for (const r of isolatedCurrRows) {
+          const emailKey = String(r?.id || '').replace(/^curr_admin::/, '').trim().toLowerCase();
+          if (emailKey && Array.isArray(r?.data)) {
+            curriculumByAdmin[emailKey] = r.data;
+          }
+        }
+      }
+
       const admins: any[] = Array.isArray(allAdminsRow) ? allAdminsRow : [];
       const allPlayers: any[] = Array.isArray(allPlayersRow) ? allPlayersRow : [];
 
@@ -429,10 +511,10 @@ export default async function handler(req: any, res: any) {
           })
         });
         if (!insertRes.ok) {
-          const errText = await insertRes.text().catch(() => '');
+          console.error('[superadmin] failed to create sub-admin account', insertRes.status);
           return res.status(500).json({
             error: 'Database Error',
-            message: `Failed to create sub-admin account.${errText ? ` (${errText.slice(0, 140)})` : ''}`
+            message: 'Failed to create sub-admin account.'
           });
         }
       }
@@ -480,12 +562,13 @@ export default async function handler(req: any, res: any) {
         return res.status(500).json({ error: 'Database Error', message: 'Failed to remove sub-admin from the system.' });
       }
 
-      // Clean up this sub-admin's roster, curriculum overrides, and assignments
+      // Clean up BOTH legacy shared rows and isolated per-admin rows (roster_admin::*, curr_admin::*, asg_admin::*, asg_sub::*)
       try {
-        const [rostersRow, currRow, asgRow] = await Promise.all([
+        const [rostersRow, currRow, asgRow, isolatedAsgRow] = await Promise.all([
           supabaseGet('curriculum_content?id=eq.admin_teachership_rosters&select=data'),
           supabaseGet('curriculum_content?id=eq.curriculum_by_admin&select=data'),
-          supabaseGet('curriculum_content?id=eq.active_assignments&select=data')
+          supabaseGet('curriculum_content?id=eq.active_assignments&select=data'),
+          supabaseGet(`curriculum_content?id=eq.${encodeURIComponent(`asg_admin::${email}`)}&select=data`)
         ]);
 
         const nowIso = new Date().toISOString();
@@ -507,7 +590,38 @@ export default async function handler(req: any, res: any) {
             })
           });
 
-        const updates: Promise<any>[] = [];
+        const deleteContentRow = (filterQuery: string) =>
+          fetch(`${supabaseUrl}/rest/v1/curriculum_content?${filterQuery}`, {
+            method: 'DELETE',
+            headers: {
+              apikey: serviceKey,
+              Authorization: `Bearer ${serviceKey}`,
+              Prefer: 'return=minimal'
+            }
+          });
+
+        const updates: Promise<any>[] = [
+          deleteContentRow(`id=eq.${encodeURIComponent(`roster_admin::${email}`)}`),
+          deleteContentRow(`id=eq.${encodeURIComponent(`curr_admin::${email}`)}`),
+          deleteContentRow(`id=eq.${encodeURIComponent(`asg_admin::${email}`)}`)
+        ];
+
+        // Delete submissions tied exclusively to this admin's assignments
+        const isolatedOwnedIds: string[] =
+          Array.isArray(isolatedAsgRow) && Array.isArray(isolatedAsgRow[0]?.data)
+            ? isolatedAsgRow[0].data.map((a: any) => String(a?.id || '')).filter(Boolean)
+            : [];
+        const legacyOwnedIds: string[] =
+          Array.isArray(asgRow) && Array.isArray(asgRow[0]?.data)
+            ? asgRow[0].data
+                .filter((a: any) => String(a?.createdBy || '').trim().toLowerCase() === email)
+                .map((a: any) => String(a?.id || ''))
+                .filter(Boolean)
+            : [];
+        const ownedAssignmentIds = Array.from(new Set([...isolatedOwnedIds, ...legacyOwnedIds]));
+        for (const asgId of ownedAssignmentIds) {
+          updates.push(deleteContentRow(`id=like.${encodeURIComponent(`asg_sub::${asgId}::*`)}`));
+        }
 
         if (Array.isArray(rostersRow) && rostersRow[0]?.data && typeof rostersRow[0].data === 'object') {
           const rosters = { ...rostersRow[0].data };
@@ -535,8 +649,8 @@ export default async function handler(req: any, res: any) {
         }
 
         if (updates.length > 0) await Promise.all(updates);
-      } catch {
-        // Non-blocking cleanup
+      } catch (err) {
+        console.warn('[superadmin] partial cleanup failure during remove-admin:', err);
       }
 
       return res.status(200).json({ success: true });

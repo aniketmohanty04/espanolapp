@@ -153,7 +153,12 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
 
     saveStudentSubmission(userKey, sub);
     setSubmissions(prev => ({ ...prev, [activeAssignment.id]: sub }));
-    void submitAssignmentToCloud(sub);
+    void submitAssignmentToCloud(sub).then(res => {
+      if (res.success && res.submission) {
+        saveStudentSubmission(userKey, res.submission);
+        setSubmissions(prev => ({ ...prev, [activeAssignment.id]: res.submission! }));
+      }
+    });
   };
 
   return (

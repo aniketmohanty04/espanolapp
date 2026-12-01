@@ -3,13 +3,13 @@ import { checkGeminiRateLimit, getRateLimitUserId, askCaminoGemini } from '../se
 import { supabaseService } from '../services/supabaseClient';
 import { authDatabaseService } from '../services/authDatabaseService';
 
-describe('Gemini Rate Limiter Service', () => {
+describe('Gemini Rate Limiter Service (Server-Enforced & Fail-Closed)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     authDatabaseService.setCurrentSession(null);
   });
 
-  it('generates or returns a valid user ID for rate limiting', () => {
+  it('generates or returns a valid identifier for telemetry without overriding server limits', () => {
     authDatabaseService.setCurrentSession('student@example.com');
     expect(getRateLimitUserId()).toBe('student@example.com');
 
@@ -19,49 +19,37 @@ describe('Gemini Rate Limiter Service', () => {
     expect(typeof anonId).toBe('string');
   });
 
-  it('fails open gracefully when Supabase client is offline or unavailable', async () => {
+  it('fails closed when backend / Supabase rate-limit store is unavailable', async () => {
     vi.spyOn(supabaseService, 'getClient').mockReturnValue(null);
 
     const status = await checkGeminiRateLimit();
-    expect(status.allowed).toBe(true);
-    expect(status.remaining).toBe(20);
-    expect(status.resetInSeconds).toBe(0);
-  });
-
-  it('enforces rate limit when Supabase reports limit exceeded', async () => {
-    const mockRpc = vi.fn().mockResolvedValue({
-      data: [{ allowed: false, current_count: 20, remaining_calls: 0, reset_in_seconds: 35 }],
-      error: null
-    });
-
-    vi.spyOn(supabaseService, 'getClient').mockReturnValue({
-      rpc: mockRpc
-    } as any);
-
-    const status = await checkGeminiRateLimit('test_user');
     expect(status.allowed).toBe(false);
     expect(status.remaining).toBe(0);
-    expect(status.resetInSeconds).toBe(35);
-    expect(mockRpc).toHaveBeenCalledWith('check_gemini_rate_limit', {
-      p_user_id: 'test_user',
-      p_max_requests: 20,
-      p_window_seconds: 60
-    });
+    expect(status.resetInSeconds).toBeGreaterThan(0);
   });
 
-  it('askCaminoGemini returns friendly rate limit notice when limit is reached', async () => {
-    const mockRpc = vi.fn().mockResolvedValue({
-      data: [{ allowed: false, current_count: 20, remaining_calls: 0, reset_in_seconds: 42 }],
-      error: null
-    });
-
-    vi.spyOn(supabaseService, 'getClient').mockReturnValue({
-      rpc: mockRpc
-    } as any);
+  it('askCaminoGemini returns friendly rate limit notice when backend returns HTTP 429', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: 'Too many AI tutor requests.', resetInSeconds: 42 })
+    }));
 
     const response = await askCaminoGemini('¿Cómo estás?');
     expect(response.source).toBe('fallback');
     expect(response.text).toContain('límite de 20 preguntas por minuto');
     expect(response.text).toContain('42 segundos');
+  });
+
+  it('askCaminoGemini fails closed and falls back cleanly when server returns HTTP 503', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      json: async () => ({ error: 'Rate limit verification unavailable.' })
+    }));
+
+    const response = await askCaminoGemini('¿Cómo estás?');
+    expect(response.source).toBe('fallback');
+    expect(response.text.toLowerCase()).toContain('rate limit');
   });
 });

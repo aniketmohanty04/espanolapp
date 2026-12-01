@@ -134,7 +134,7 @@ export async function loadCloudAssignments(studentEmail?: string): Promise<Assig
   try {
     const res = await fetch(
       `/api/admin/assignments?studentEmail=${encodeURIComponent(cleanEmail)}`,
-      { method: 'GET', cache: 'no-store' }
+      { method: 'GET', credentials: 'include', cache: 'no-store' }
     );
     if (!res.ok) return getLocalAssignments();
     const ct = res.headers.get('content-type') || '';
@@ -204,19 +204,29 @@ export function saveStudentSubmission(userKey: string, submission: AssignmentSub
 
 export async function submitAssignmentToCloud(
   submission: AssignmentSubmission
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; submission?: AssignmentSubmission; error?: string }> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return { success: false, error: 'Fetch unavailable' };
   }
   try {
     const res = await fetch('/api/admin/assignments', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'submit', submission })
+      body: JSON.stringify({
+        action: 'submit',
+        submission: {
+          assignmentId: submission.assignmentId,
+          answers: submission.answers,
+          submittedAt: submission.submittedAt
+        }
+      })
     });
-    if (res.ok) return { success: true };
     const data = await res.json().catch(() => ({}));
-    return { success: false, error: data.error || `HTTP ${res.status}` };
+    if (res.ok && data?.success) {
+      return { success: true, submission: data.submission };
+    }
+    return { success: false, error: data?.error || `HTTP ${res.status}` };
   } catch {
     return { success: false, error: 'Network error submitting assignment' };
   }

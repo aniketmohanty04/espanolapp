@@ -329,6 +329,7 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
   try {
     const res = await fetch(`/api/admin/curriculum${query}`, {
       method: 'GET',
+      credentials: 'include',
       cache: 'no-store'
     });
     if (!res.ok) return false;

@@ -139,14 +139,22 @@ export function sanitizePassword(password: unknown, minLength: number = 6, maxLe
  * Prevents Cross-Origin Resource Sharing (CORS) wildcard attacks in production.
  */
 export function isOriginAllowed(origin: string | undefined, host: string | undefined): boolean {
-  if (!origin) return false;
-  const cleanOrigin = origin.toLowerCase().trim();
-  const cleanHost = (host || '').toLowerCase().trim();
+  if (!origin || typeof origin !== 'string') return false;
+  try {
+    const parsed = new URL(origin.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const exactOrigin = parsed.origin.toLowerCase();
 
-  // Allow same-origin or localhost in development
-  if (cleanHost && cleanOrigin.includes(cleanHost)) return true;
-  if (cleanOrigin.startsWith('http://localhost:') || cleanOrigin.startsWith('http://127.0.0.1:')) return true;
-  if (cleanOrigin.endsWith('.vercel.app') || cleanOrigin === 'https://espanolapp.vercel.app') return true;
+    if (exactOrigin === 'https://espanolapp.vercel.app') return true;
+    if (/^https:\/\/espanolapp(?:-[a-z0-9-]+)?\.vercel\.app$/.test(exactOrigin)) return true;
+    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(exactOrigin)) return true;
 
-  return false;
+    const cleanHost = (host || '').toLowerCase().trim();
+    if (cleanHost && /^[a-z0-9.-]+(:\d+)?$/.test(cleanHost)) {
+      if (exactOrigin === `https://${cleanHost}`) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }

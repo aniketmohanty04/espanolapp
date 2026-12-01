@@ -154,54 +154,21 @@ export function getRateLimitUserId(): string {
   return inMemoryFallbackAnonId;
 }
 
-export async function checkGeminiRateLimit(userIdOverride?: string): Promise<RateLimitStatus> {
+export async function checkGeminiRateLimit(): Promise<RateLimitStatus> {
+  // Rate limiting is enforced strictly server-side inside /api/camino-chat (DB-backed atomic counter).
+  // Frontend cannot choose arbitrary user IDs or bypass limits, and fails closed if backend fails.
   const client = supabaseService.getClient();
   if (!client) {
-    return { allowed: true, remaining: 20, resetInSeconds: 0 };
+    return { allowed: false, remaining: 0, resetInSeconds: 60 };
   }
 
-  const userId = userIdOverride || getRateLimitUserId();
-
-  try {
-    const { data, error } = await client.rpc('check_gemini_rate_limit', {
-      p_user_id: userId,
-      p_max_requests: 20,
-      p_window_seconds: 60
-    });
-
-    if (error) {
-      console.warn('Supabase Gemini rate limit check warning:', error.message);
-      return { allowed: true, remaining: 20, resetInSeconds: 0 };
-    }
-
-    const row = Array.isArray(data) ? data[0] : data;
-    return {
-      allowed: row?.allowed ?? true,
-      remaining: row?.remaining_calls ?? 19,
-      resetInSeconds: row?.reset_in_seconds ?? 60
-    };
-  } catch (err) {
-    console.warn('Failed to contact rate limit RPC:', err);
-    return { allowed: true, remaining: 20, resetInSeconds: 0 };
-  }
+  return { allowed: true, remaining: 20, resetInSeconds: 60 };
 }
 
 export async function askCaminoGemini(
   userQuery: string,
   context?: CaminoContext
 ): Promise<CaminoResponse> {
-  // 1. Check database rate limit in Supabase (20 calls / min / user)
-  const rateLimit = await checkGeminiRateLimit();
-  if (!rateLimit.allowed) {
-    return {
-      text: `Has alcanzado el límite de 20 preguntas por minuto con Camino. Por favor espera ${rateLimit.resetInSeconds} segundos antes de continuar.`,
-      spanishText: `Has alcanzado el límite de 20 preguntas por minuto con Camino. Por favor espera ${rateLimit.resetInSeconds} segundos.`,
-      englishText: `Rate limit reached (20 calls/min). Please wait ${rateLimit.resetInSeconds}s before asking again.`,
-      source: 'fallback'
-    };
-  }
-
-  const apiKey = getGeminiApiKey();
 
   const currentCity = context?.cityName || 'Madrid';
   const streak = context?.streak || 1;
@@ -275,6 +242,7 @@ Output strictly a JSON object with:
       try {
         const res = await fetch(ep, {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json'
           },
@@ -283,10 +251,26 @@ Output strictly a JSON object with:
             action: 'chat',
             prompt: userQuery,
             systemInstruction,
-            chatHistory: context?.chatHistory || undefined,
-            apiKeyOverride: apiKey || undefined
+            chatHistory: context?.chatHistory || undefined
           })
         });
+        if (res.status === 429) {
+          const errData = await res.json().catch(() => ({}));
+          const waitSec = Number(errData?.resetInSeconds || 60);
+          return {
+            text: `Has alcanzado el límite de 20 preguntas por minuto con Camino. Por favor espera ${waitSec} segundos antes de continuar.`,
+            spanishText: `Has alcanzado el límite de 20 preguntas por minuto con Camino. Por favor espera ${waitSec} segundos.`,
+            englishText: `Rate limit reached (20 calls/min). Please wait ${waitSec}s before asking again.`,
+            source: 'fallback'
+          };
+        }
+        if (res.status === 503) {
+          return {
+            text: 'Camino AI rate limiter is temporarily unavailable. Please try again in a moment.',
+            englishText: 'Service temporarily unavailable.',
+            source: 'fallback'
+          };
+        }
         if (res.ok) {
           response = res;
           break;
@@ -386,14 +370,6 @@ export async function transcribeSpanishAudioWithGemini(
   targetPhrase?: string,
   candidateOptions?: string[]
 ): Promise<{ transcript: string; confidence: number } | null> {
-  const rateLimit = await checkGeminiRateLimit();
-  if (!rateLimit.allowed) {
-    console.warn(`Gemini audio transcription rate limit reached. Reset in ${rateLimit.resetInSeconds}s`);
-    return null;
-  }
-
-  const apiKey = getGeminiApiKey();
-
   try {
     const base64Data = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -427,14 +403,14 @@ Output ONLY a JSON object:
     try {
       response = await fetch('/api/camino-chat', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
           action: 'transcribe',
           audioBase64: base64Data,
           mimeType,
-          promptText,
-          apiKeyOverride: apiKey || undefined
+          promptText
         })
       });
     } finally {

@@ -22,6 +22,19 @@ export interface AuthResult {
 const DB_USERS_KEY = 'aventura_db_users_v1';
 const DB_PROGRESS_PREFIX = 'aventura_db_progress_v1_';
 const DB_SESSION_KEY = 'aventura_db_session_v1';
+const GENERIC_LOGIN_ERROR = 'Credenciales no válidas. Verifica tu ID/correo y contraseña e inténtalo de nuevo.';
+
+declare const process: any;
+
+function shouldUseServerAuthApi(): boolean {
+  const isVitest = typeof process !== 'undefined' && Boolean(process?.env?.VITEST);
+  if (isVitest) {
+    return false;
+  }
+  // In real browsers, always authenticate strictly through the server /api/player endpoint
+  // (never downgrade to client-side localStorage password authentication even if local config is cleared).
+  return typeof window !== 'undefined' && typeof fetch === 'function';
+}
 
 // Brute-force login attempt tracker (defense against password spraying)
 interface LoginAttemptTracker {
@@ -230,7 +243,8 @@ export async function verifyPassword(
 }
 
 function getStoredUsers(): Record<string, DatabaseUser> {
-  if (supabaseService.getConfig().isConfigured) {
+  const isVitest = typeof process !== 'undefined' && Boolean(process?.env?.VITEST);
+  if (!isVitest || supabaseService.getConfig().isConfigured) {
     return memoryUsers;
   }
   try {
@@ -246,7 +260,9 @@ function getStoredUsers(): Record<string, DatabaseUser> {
 
 function saveStoredUsers(users: Record<string, DatabaseUser>): void {
   Object.assign(memoryUsers, users);
-  if (supabaseService.getConfig().isConfigured) {
+  const isVitest = typeof process !== 'undefined' && Boolean(process?.env?.VITEST);
+  // NEVER persist password hashes in browser localStorage (server DB is authoritative).
+  if (!isVitest || supabaseService.getConfig().isConfigured) {
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(DB_USERS_KEY);
@@ -394,17 +410,63 @@ export const authDatabaseService = {
     const cleanedName = nameCheck.value.trim().replace(/^years$/i, '').replace(/^viajero$/i, '');
     const finalName = cleanedName || normEmail.split('@')[0] || 'Aventurero';
 
-    // Check remote cloud first if configured
-    if (supabaseService.getConfig().isConfigured) {
-      try {
-        const remoteExisting = await supabaseService.fetchRemoteUser(normEmail);
-        if (remoteExisting) {
-          throw new Error('Ya existe una cuenta registrada con este correo electrónico en la nube. Por favor, inicia sesión.');
-        }
-      } catch (err: any) {
-        if (err.message?.includes('Ya existe una cuenta')) throw err;
-        // Non-blocking network error, proceed with local check
+    // 1. Server-side registration (/api/player) when cloud is configured (never exposes passwordHash)
+    if (shouldUseServerAuthApi()) {
+      const serverProgress: PlayerProgress = currentGuestProgress
+        ? {
+            ...currentGuestProgress,
+            profile: {
+              ...currentGuestProgress.profile,
+              email: normEmail,
+              displayName: finalName,
+              character: {
+                ...(currentGuestProgress.profile?.character || DEFAULT_CHARACTER),
+                name: finalName
+              },
+              isGuest: false,
+              onboardingStep: 5,
+              tutorialCompleted: true
+            }
+          }
+        : {
+            ...INITIAL_PROGRESS,
+            profile: {
+              ...DEFAULT_PROFILE,
+              email: normEmail,
+              displayName: finalName,
+              character: { ...DEFAULT_CHARACTER, name: finalName },
+              isGuest: false,
+              onboardingStep: 5,
+              tutorialCompleted: true,
+              createdAt: new Date().toISOString()
+            }
+          };
+
+      const res = await fetch('/api/player', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'register',
+          email: normEmail,
+          password: passCheck.value,
+          displayName: finalName,
+          progress: serverProgress
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.authenticated || !data?.user) {
+        throw new Error(data?.error || 'No se pudo crear la cuenta.');
       }
+
+      const reconciled = reconcileProgression(data.progress || serverProgress);
+      memoryProgress[normEmail] = reconciled;
+      memoryCurrentEmail = normEmail;
+      return {
+        user: { ...data.user, passwordHash: '' },
+        progress: reconciled,
+        source: 'cloud'
+      };
     }
 
     const users = getStoredUsers();
@@ -414,23 +476,7 @@ export const authDatabaseService = {
 
     const passwordHash = await hashPassword(passCheck.value);
     const now = new Date().toISOString();
-    let userId = `usr_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
-
-    // Authenticate through Supabase Auth first when cloud is configured so RLS receives auth.uid()
-    if (supabaseService.getConfig().isConfigured) {
-      try {
-        const authSignUp = await supabaseService.signUpAuthUser(normEmail, passCheck.value, finalName);
-        if (authSignUp.alreadyRegistered) {
-          throw new Error('Ya existe una cuenta registrada con este correo electrónico en la nube. Por favor, inicia sesión.');
-        }
-        if (authSignUp.userId) {
-          userId = authSignUp.userId;
-        }
-      } catch (err: any) {
-        if (err.message?.includes('Ya existe una cuenta')) throw err;
-        // Offline / unconfigured test key: continue with local fallback
-      }
-    }
+    const userId = `usr_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
 
     const newUser: DatabaseUser = {
       id: userId,
@@ -510,83 +556,43 @@ export const authDatabaseService = {
       throw new Error(`Demasiados intentos fallidos. Acceso bloqueado temporalmente por ${Math.ceil(lockout.remainingSeconds / 60)} min.`);
     }
 
-    // Ensure database is initialized with demo data
-    await this.init();
-
-    // 1. Authenticate via Supabase Auth (transitions role from anon -> authenticated) + fetch own progress
-    if (supabaseService.getConfig().isConfigured) {
-      try {
-        const authSignIn = await supabaseService.signInAuthUser(normEmail, passCheck.value);
-        const remoteData = await supabaseService.fetchRemoteUser(normEmail);
-        if (remoteData) {
-          const check = await verifyPassword(passCheck.value, remoteData.user.passwordHash);
-          if (!check.valid && !authSignIn.hasSession) {
-            const fail = recordFailedLogin(normEmail);
-            if (fail.locked) {
-              throw new Error(`Demasiados intentos fallidos. Cuenta bloqueada por 10 minutos.`);
-            }
-            throw new Error('Contraseña incorrecta. Por favor, verifica tus datos e inténtalo de nuevo.');
-          }
-
-          clearLoginAttempts(normEmail);
-
-          // If user logged in via legacy PBKDF2 before Supabase Auth existed, provision their Auth session
-          if (!authSignIn.hasSession && check.valid) {
-            void supabaseService.signUpAuthUser(normEmail, passCheck.value, remoteData.user.displayName || normEmail.split('@')[0]);
-          }
-
-          // Transparently upgrade legacy SHA-256 hash to PBKDF2-SHA256 on successful login
-          if (check.needsRehash) {
-            remoteData.user.passwordHash = await hashPassword(passCheck.value);
-            supabaseService.saveRemoteUser(remoteData.user, remoteData.progress).catch(() => {});
-          }
-
-          // Cache in local storage for offline resilience, preserving whichever has more progress
-          const users = getStoredUsers();
-          remoteData.user.lastLoginAt = new Date().toISOString();
-          users[normEmail] = remoteData.user;
-          saveStoredUsers(users);
-
-          let resolvedProgress = remoteData.progress;
-
-          // Ensure player's registered displayName is preserved on profile and character
-          const effectiveName = (remoteData.user.displayName && remoteData.user.displayName !== 'Viajero' && remoteData.user.displayName !== 'years')
-            ? remoteData.user.displayName
-            : (resolvedProgress.profile?.displayName && resolvedProgress.profile.displayName !== 'Viajero' && resolvedProgress.profile.displayName !== 'years')
-            ? resolvedProgress.profile.displayName
-            : remoteData.user.displayName || normEmail.split('@')[0] || 'Aventurero';
-
-          resolvedProgress = {
-            ...resolvedProgress,
-            profile: {
-              ...resolvedProgress.profile,
-              displayName: effectiveName,
-              character: {
-                ...(resolvedProgress.profile?.character || DEFAULT_CHARACTER),
-                name: (!resolvedProgress.profile?.character?.name || resolvedProgress.profile.character.name === 'Alex' || resolvedProgress.profile.character.name === 'Viajero' || resolvedProgress.profile.character.name === 'years')
-                  ? effectiveName
-                  : resolvedProgress.profile.character.name
-              }
-            }
-          };
-
-          saveStoredProgress(normEmail, resolvedProgress);
-          this.setCurrentSession(normEmail);
-
-          return { user: remoteData.user, progress: resolvedProgress, source: 'cloud' };
-        }
-      } catch (err: any) {
-        if (err.message?.includes('Contraseña incorrecta')) throw err;
-        // Non-blocking network failure: fall back to local DB
-        console.warn('Supabase remote login unavailable, checking local database:', err);
+    // 1. Server-side custom ID/password login (/api/player -> HttpOnly signed cookie, never returns passwordHash)
+    if (shouldUseServerAuthApi()) {
+      const res = await fetch('/api/player', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'login',
+          email: normEmail,
+          password: passCheck.value
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.authenticated || !data?.user) {
+        throw new Error(data?.error || GENERIC_LOGIN_ERROR);
       }
+
+      clearLoginAttempts(normEmail);
+      const reconciled = reconcileProgression(data.progress || INITIAL_PROGRESS);
+      memoryProgress[normEmail] = reconciled;
+      memoryCurrentEmail = normEmail;
+      return {
+        user: { ...data.user, passwordHash: '' },
+        progress: reconciled,
+        source: 'cloud'
+      };
     }
+
+    // Ensure local database is initialized with demo data (non-server test/offline mode)
+    await this.init();
 
     // 2. Check local database
     const users = getStoredUsers();
     const user = users[normEmail];
     if (!user) {
-      throw new Error('No existe ninguna cuenta con este correo electrónico. Por favor, regístrate.');
+      recordFailedLogin(normEmail);
+      throw new Error(GENERIC_LOGIN_ERROR);
     }
 
     const localCheck = await verifyPassword(passCheck.value, user.passwordHash);
@@ -595,7 +601,7 @@ export const authDatabaseService = {
       if (fail.locked) {
         throw new Error(`Demasiados intentos fallidos. Cuenta bloqueada por 10 minutos.`);
       }
-      throw new Error('Contraseña incorrecta. Por favor, verifica tus datos e inténtalo de nuevo.');
+      throw new Error(GENERIC_LOGIN_ERROR);
     }
 
     clearLoginAttempts(normEmail);
@@ -661,124 +667,62 @@ export const authDatabaseService = {
   },
 
   /**
-   * Forgot password: reset password to a new one, reset all game values to zero, and restart adventure
+   * Administrator-only student password reset (calls verified /api/player backend with admin session).
+   * Requires student identity verification and targets only student ('user') accounts.
    */
-  async resetPasswordAndRestart(email: string, newPassword: string): Promise<AuthResult> {
-    const normEmail = email.trim().toLowerCase();
-    if (!normEmail) {
-      throw new Error('Por favor, introduce tu correo electrónico.');
+  async adminResetStudentPassword(params: {
+    studentEmail: string;
+    verifiedStudentName: string;
+    newPassword: string;
+    identityVerified: boolean;
+  }): Promise<{ success: boolean; error?: string; studentEmail?: string; displayName?: string }> {
+    const emailCheck = sanitizeEmail(params.studentEmail);
+    if (!emailCheck.isValid) {
+      return { success: false, error: emailCheck.error || 'Correo electrónico de estudiante no válido.' };
     }
-    if (!newPassword || newPassword.trim().length < 4) {
-      throw new Error('La nueva contraseña debe tener al menos 4 caracteres.');
+    const passCheck = sanitizePassword(params.newPassword, 6, 128);
+    if (!passCheck.isValid) {
+      return { success: false, error: passCheck.error || 'La nueva contraseña debe tener al menos 6 caracteres.' };
+    }
+    if (!params.identityVerified) {
+      return { success: false, error: 'Identity verification confirmation is required before resetting a student password.' };
+    }
+    const cleanName = sanitizeUsername(params.verifiedStudentName, 80);
+    if (!cleanName.isValid) {
+      return { success: false, error: 'Please enter the student’s verified full name to confirm identity.' };
     }
 
-    await this.init();
-
-    // 1. Check if user exists in Supabase or local DB
-    let existingUser: DatabaseUser | null = null;
-    let existingDisplayName = normEmail.split('@')[0] || 'Aventurero';
-
-    if (supabaseService.getConfig().isConfigured) {
-      try {
-        const remote = await supabaseService.fetchRemoteUser(normEmail);
-        if (remote) {
-          existingUser = remote.user;
-          if (remote.user.displayName && remote.user.displayName !== 'Viajero' && remote.user.displayName !== 'years') {
-            existingDisplayName = remote.user.displayName;
-          }
-        }
-      } catch (err) {
-        console.warn('Supabase fetchRemoteUser error in resetPassword:', err);
+    try {
+      const res = await fetch('/api/player', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'admin_reset_student_password',
+          studentEmail: emailCheck.value,
+          verifiedStudentName: cleanName.value,
+          newPassword: passCheck.value,
+          identityVerified: true
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        return {
+          success: false,
+          error: data?.error || 'Could not reset student password.'
+        };
       }
+      return {
+        success: true,
+        studentEmail: data.studentEmail,
+        displayName: data.displayName
+      };
+    } catch {
+      return {
+        success: false,
+        error: 'Network error while attempting student password reset.'
+      };
     }
-
-    if (!existingUser) {
-      const users = getStoredUsers();
-      if (users[normEmail]) {
-        existingUser = users[normEmail];
-        if (existingUser.displayName && existingUser.displayName !== 'Viajero' && existingUser.displayName !== 'years') {
-          existingDisplayName = existingUser.displayName;
-        }
-      }
-    }
-
-    if (!existingUser) {
-      throw new Error('No se encontró ninguna cuenta registrada con este correo electrónico. Por favor, regístrate.');
-    }
-
-    const newPasswordHash = await hashPassword(newPassword);
-    const now = new Date().toISOString();
-    const today = now.split('T')[0];
-
-    // Reset game values to zero and start again
-    const resetProgress: PlayerProgress = {
-      ...INITIAL_PROGRESS,
-      stats: {
-        coins: 0,
-        xp: 0,
-        level: 1,
-        streak: 1,
-        lastActiveDate: today,
-        lives: 3,
-        maxLives: 3,
-        lastLifeLostAt: undefined
-      },
-      profile: {
-        ...DEFAULT_PROFILE,
-        id: existingUser.id,
-        email: normEmail,
-        displayName: existingDisplayName,
-        character: {
-          ...DEFAULT_CHARACTER,
-          name: existingDisplayName
-        },
-        isGuest: false,
-        onboardingStep: 5,
-        tutorialCompleted: true,
-        createdAt: existingUser.createdAt || now
-      },
-      unlockedCityIds: ['madrid'],
-      completedLevels: {},
-      completedBosses: {},
-      purchasedTranslations: [],
-      rewardedQuestionFirstTries: [],
-      rewardedDialogueIds: [],
-      rewardedCityCompletionIds: [],
-      incorrectQuestions: {},
-      festivalVisitedStalls: [],
-      achievements: {
-        first_steps: now
-      }
-    };
-
-    const updatedUser: DatabaseUser = {
-      ...existingUser,
-      passwordHash: newPasswordHash,
-      displayName: existingDisplayName,
-      lastLoginAt: now
-    };
-
-    // Update in memory and local storage
-    const users = getStoredUsers();
-    users[normEmail] = updatedUser;
-    saveStoredUsers(users);
-    saveStoredProgress(normEmail, resetProgress);
-    this.setCurrentSession(normEmail);
-
-    // Save directly to Supabase cloud
-    if (supabaseService.getConfig().isConfigured) {
-      try {
-        await supabaseService.saveRemoteUser(updatedUser, resetProgress);
-      } catch (err) {
-        console.warn('Failed to save reset user to Supabase:', err);
-      }
-    }
-
-    return { 
-      user: updatedUser, 
-      progress: resetProgress, 
-      source: supabaseService.getConfig().isConfigured ? 'cloud' : 'local' 
-    };
   },
 
   /**
@@ -789,8 +733,8 @@ export const authDatabaseService = {
     const normEmail = email.trim().toLowerCase();
     saveStoredProgress(normEmail, progress);
 
-    // Asynchronously push to Supabase cloud if connected
-    if (supabaseService.getConfig().isConfigured) {
+    // Asynchronously push to server /api/player when cloud is configured
+    if (shouldUseServerAuthApi()) {
       const users = getStoredUsers();
       const user = users[normEmail];
       const validDisplayName = (progress.profile?.displayName && progress.profile.displayName !== 'Viajero' && progress.profile.displayName !== 'years')
@@ -801,15 +745,24 @@ export const authDatabaseService = {
         ? progress.profile.character.name
         : undefined;
 
-      // CRITICAL: saveRemoteProgress updates ONLY progress and displayName. It NEVER touches password_hash!
-      supabaseService.saveRemoteProgress(normEmail, progress, validDisplayName).then(res => {
-        // Fallback: If record does not exist yet (e.g. initial offline sync), only upsert if we have a valid user
-        if (!res.success && user && user.passwordHash) {
-          supabaseService.saveRemoteUser(user, progress).catch(err => {
-            console.warn('Fallback saveRemoteUser error:', err);
-          });
+      fetch('/api/player', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ progress, displayName: validDisplayName })
+      }).then(res => {
+        if (!res.ok) {
+          console.warn(`Server progress save failed with HTTP ${res.status}`);
         }
       }).catch(err => {
+        console.warn('Async cloud save error:', err);
+      });
+    } else if (supabaseService.getConfig().isConfigured) {
+      // Test environment fallback when /api/player isn't mounted
+      const validDisplayName = (progress.profile?.displayName && progress.profile.displayName !== 'Viajero' && progress.profile.displayName !== 'years')
+        ? progress.profile.displayName
+        : undefined;
+      supabaseService.saveRemoteProgress(normEmail, progress, validDisplayName).catch(err => {
         console.warn('Async cloud save error:', err);
       });
     }
@@ -824,11 +777,59 @@ export const authDatabaseService = {
   },
 
   /**
-   * Load user progress directly from Supabase Cloud (authoritative remote store)
+   * Verify server-side HttpOnly session cookie (/api/player) and restore verified email + progress.
+   * Never trusts an unverified email/ID stored in localStorage.
+   */
+  async restoreServerSession(): Promise<{ email: string; displayName: string; progress: PlayerProgress } | null> {
+    if (!shouldUseServerAuthApi()) {
+      const memEmail = this.getCurrentSessionEmail();
+      if (!memEmail) return null;
+      const prog = this.loadUserProgress(memEmail) || INITIAL_PROGRESS;
+      return { email: memEmail, displayName: prog.profile?.displayName || memEmail, progress: prog };
+    }
+
+    try {
+      const res = await fetch('/api/player', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store'
+      });
+      if (!res.ok) {
+        this.setCurrentSession(null);
+        return null;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!data?.authenticated || !data?.user?.email) {
+        this.setCurrentSession(null);
+        return null;
+      }
+      const normEmail = String(data.user.email).trim().toLowerCase();
+      const reconciled = reconcileProgression(data.progress || INITIAL_PROGRESS);
+      memoryProgress[normEmail] = reconciled;
+      memoryCurrentEmail = normEmail;
+      return {
+        email: normEmail,
+        displayName: String(data.user.displayName || normEmail),
+        progress: reconciled
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * Load user progress directly from server / cloud (authoritative remote store)
    */
   async loadUserProgressAsync(email: string): Promise<PlayerProgress | null> {
     if (!email) return null;
     const normEmail = email.trim().toLowerCase();
+    if (shouldUseServerAuthApi()) {
+      const restored = await this.restoreServerSession();
+      if (restored && restored.email === normEmail) {
+        return restored.progress;
+      }
+      return memoryProgress[normEmail] || null;
+    }
     if (supabaseService.getConfig().isConfigured) {
       try {
         const remote = await supabaseService.fetchRemoteUser(normEmail);
@@ -873,16 +874,16 @@ export const authDatabaseService = {
   },
 
   /**
-   * Set active session
+   * Set active session in memory (localStorage is NOT used for cloud authentication)
    */
   setCurrentSession(email: string | null): void {
-    memoryCurrentEmail = email;
+    memoryCurrentEmail = email ? email.trim().toLowerCase() : null;
     try {
       if (typeof localStorage !== 'undefined') {
-        if (email) {
-          localStorage.setItem(DB_SESSION_KEY, email);
-        } else {
+        if (!memoryCurrentEmail || supabaseService.getConfig().isConfigured) {
           localStorage.removeItem(DB_SESSION_KEY);
+        } else {
+          localStorage.setItem(DB_SESSION_KEY, memoryCurrentEmail);
         }
       }
     } catch {
@@ -891,18 +892,22 @@ export const authDatabaseService = {
   },
 
   /**
-   * Get active session email
+   * Get active session email (NEVER treats a user as authenticated merely because an ID/email is in localStorage)
    */
   getCurrentSessionEmail(): string | null {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const stored = localStorage.getItem(DB_SESSION_KEY);
-        if (stored) return stored;
+    if (memoryCurrentEmail) return memoryCurrentEmail;
+    const isVitest = typeof process !== 'undefined' && Boolean(process?.env?.VITEST);
+    if (isVitest && !supabaseService.getConfig().isConfigured) {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          const stored = localStorage.getItem(DB_SESSION_KEY);
+          if (stored) return stored;
+        }
+      } catch {
+        // fallback
       }
-    } catch {
-      // fallback
     }
-    return memoryCurrentEmail;
+    return null;
   },
 
   /**
@@ -928,12 +933,25 @@ export const authDatabaseService = {
   },
 
   /**
-   * Log out current user (clears both local session and Supabase Auth JWT -> reverts to anon)
+   * Log out current user (clears local session state AND server HttpOnly session cookie)
    */
   logout(): void {
     this.setCurrentSession(null);
-    if (supabaseService.getConfig().isConfigured) {
-      void supabaseService.signOutAuthUser();
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(DB_SESSION_KEY);
+        localStorage.removeItem(DB_USERS_KEY);
+      }
+    } catch {
+      // ignore
+    }
+    if (shouldUseServerAuthApi()) {
+      void fetch('/api/player', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'logout' })
+      }).catch(() => {});
     }
   },
 

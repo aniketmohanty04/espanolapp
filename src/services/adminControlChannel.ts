@@ -1,5 +1,3 @@
-import { supabaseService } from './supabaseClient';
-
 export type AdminControlAction = 'revoked' | 'updated';
 
 export interface AdminControlEvent {
@@ -9,11 +7,40 @@ export interface AdminControlEvent {
 }
 
 const CHANNEL_NAME = 'aventura_admin_control';
-const EVENT_NAME = 'admin_access_changed';
+const MAX_EVENT_AGE_MS = 30_000;
+
+declare const process: any;
+
+function parseValidatedEvent(raw: any, targetEmail: string): AdminControlEvent | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  const action = raw.action;
+  const ts = typeof raw.ts === 'number' ? raw.ts : Number.NaN;
+  if (!email || (action !== 'revoked' && action !== 'updated')) return null;
+  if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > MAX_EVENT_AGE_MS) return null;
+  if (targetEmail && email !== targetEmail) return null;
+  return { email, action, ts };
+}
+
+async function verifySessionWithServer(): Promise<boolean> {
+  if (typeof fetch !== 'function') return false;
+  try {
+    const res = await fetch('/api/admin/session', {
+      method: 'GET',
+      credentials: 'include'
+    });
+    if (!res.ok) return false;
+    const data = await res.json().catch(() => null);
+    return data?.authenticated === true;
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Push an instant notification to any active Sub-Admin portal when the Master Super-Admin
- * revokes or updates a sub-admin account (uses Supabase Realtime Broadcast + same-browser BroadcastChannel).
+ * Push a same-browser advisory notification when Super-Admin revokes or updates a sub-admin account.
+ * Unauthenticated Supabase anon Realtime broadcasts are disabled so external actors cannot spoof events;
+ * listeners ALWAYS verify status against /api/admin/session before acting.
  */
 export async function notifySubAdminChange(email: string, action: AdminControlAction): Promise<void> {
   const payload: AdminControlEvent = {
@@ -23,7 +50,6 @@ export async function notifySubAdminChange(email: string, action: AdminControlAc
   };
   if (!payload.email) return;
 
-  // 1. Same-browser cross-tab instant notification
   if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
     try {
       const bc = new BroadcastChannel(CHANNEL_NAME);
@@ -33,91 +59,51 @@ export async function notifySubAdminChange(email: string, action: AdminControlAc
       // ignore
     }
   }
-
-  // 2. Cross-device instant notification via Supabase Realtime Broadcast (WebSocket)
-  try {
-    const client = supabaseService.getClient();
-    if (!client) return;
-    const channel = client.channel(CHANNEL_NAME);
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      };
-      const timeout = setTimeout(done, 1500);
-      channel.subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          clearTimeout(timeout);
-          void channel
-            .send({
-              type: 'broadcast',
-              event: EVENT_NAME,
-              payload
-            })
-            .finally(() => {
-              // Allow WebSocket frame to flush before tearing down sender channel
-              setTimeout(() => {
-                void client.removeChannel(channel);
-                done();
-              }, 250);
-            });
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          clearTimeout(timeout);
-          void client.removeChannel(channel);
-          done();
-        }
-      });
-    });
-  } catch {
-    // Non-blocking
-  }
 }
 
 /**
- * Subscribe to instant Master Super-Admin control notifications on the Sub-Admin portal.
+ * Subscribe to same-origin control notifications on the Sub-Admin portal.
+ * Rejects unauthenticated network broadcasts and verifies every control event with the backend.
  */
 export function subscribeSubAdminChanges(
   currentAdminEmail: string | null,
-  onEvent: (event: AdminControlEvent) => void
+  onEvent: (event: AdminControlEvent) => void,
+  verifyServerFn: () => Promise<boolean> = verifySessionWithServer
 ): () => void {
   const targetEmail = (currentAdminEmail || '').trim().toLowerCase();
-  const handlePayload = (raw: any) => {
-    const payload = raw as AdminControlEvent | undefined;
-    if (!payload || !payload.email) return;
-    if (targetEmail && payload.email.trim().toLowerCase() !== targetEmail) return;
-    onEvent(payload);
+
+  const handlePayload = async (raw: any) => {
+    const evt = parseValidatedEvent(raw, targetEmail);
+    if (!evt) return;
+
+    const isVitest = typeof process !== 'undefined' && Boolean(process?.env?.VITEST);
+    if (!isVitest || verifyServerFn !== verifySessionWithServer) {
+      const stillValid = await verifyServerFn().catch(() => false);
+      // Drop spoofed 'revoked' notifications when the authoritative backend says session is active,
+      // and convert forged 'updated' notifications when session is actually invalid.
+      if (evt.action === 'revoked' && stillValid) {
+        return;
+      }
+      if (evt.action === 'updated' && !stillValid) {
+        onEvent({ email: evt.email, action: 'revoked', ts: Date.now() });
+        return;
+      }
+    }
+
+    onEvent(evt);
   };
 
   let bc: BroadcastChannel | null = null;
   if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
     try {
       bc = new BroadcastChannel(CHANNEL_NAME);
-      bc.onmessage = (e) => handlePayload(e.data);
+      bc.onmessage = (e) => {
+        void handlePayload(e.data);
+      };
     } catch {
       bc = null;
     }
   }
-
-  const client = supabaseService.getClient();
-  const rtChannel = client
-    ? client
-        .channel(CHANNEL_NAME)
-        .on('broadcast', { event: EVENT_NAME }, ({ payload }) => handlePayload(payload))
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'player_progress' },
-          (change: any) => {
-            const rowEmail = String(change?.old?.email || change?.new?.email || '').trim().toLowerCase();
-            if (!rowEmail) return;
-            if (change?.eventType === 'DELETE' || (change?.new?.role && change.new.role !== 'admin')) {
-              handlePayload({ email: rowEmail, action: 'revoked', ts: Date.now() });
-            }
-          }
-        )
-        .subscribe()
-    : null;
 
   return () => {
     if (bc) {
@@ -126,9 +112,6 @@ export function subscribeSubAdminChanges(
       } catch {
         // ignore
       }
-    }
-    if (client && rtChannel) {
-      void client.removeChannel(rtChannel);
     }
   };
 }

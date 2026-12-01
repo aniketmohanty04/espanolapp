@@ -1,101 +1,262 @@
 // Supabase Edge Function: assess-pronunciation
 // Evaluates Spanish pronunciation using Azure AI Speech Pronunciation Assessment REST API.
-// Runs on Deno / Supabase Edge Functions.
-
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+// Runs on Deno / Supabase Edge Functions with verified session auth, shared DB rate limiting,
+// explicit origin CORS allowlist, and sanitized error handling.
 
 const ALLOWED_LOCALES = new Set(["es-ES", "es-MX"]);
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 MB maximum audio size
 const MIN_AUDIO_BYTES = 200; // Minimum audio byte length
 const MAX_TEXT_LENGTH = 500;
 const TIMEOUT_MS = 12000;
-const RATE_LIMIT_WINDOW_MS = 60000;
+const RATE_LIMIT_WINDOW_SECONDS = 60;
 const MAX_REQUESTS_PER_WINDOW = 15;
+const MAX_REQUESTS_PER_IP = 30;
 
-// Rate Limiting Architecture Note:
-// The in-memory sliding-window limiter below provides instance-local protection against rapid burst floods
-// on an individual warm Edge instance.
-//
-// IMPORTANT ARCHITECTURAL LIMITATION:
-// Rate limiting is instance-local unless shared infrastructure actually enforces it.
-// Because Edge Functions run in isolated, ephemeral Deno runtimes globally distributed across Cloudflare locations,
-// this in-memory Map does NOT provide shared distributed rate limiting across instances.
-// For production deployments requiring shared abuse prevention across all instances without added paid services,
-// dependable rate limiting should be configured at the Supabase API Gateway (Kong) or Cloudflare WAF level.
-interface RateLimitEntry {
-  timestamps: number[];
+export interface EdgeEnvProvider {
+  get(key: string): string | undefined;
 }
-const rateLimitMap = new Map<string, RateLimitEntry>();
 
-function getClientIdentifier(req: Request): string {
-  // 1. If authenticated user token is present in Authorization header, use it as primary identity
+function getDefaultEnvProvider(): EdgeEnvProvider {
+  const denoEnv = (globalThis as { Deno?: { env?: EdgeEnvProvider } })?.Deno?.env;
+  if (denoEnv && typeof denoEnv.get === "function") return denoEnv;
+  const procEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } })?.process?.env;
+  return {
+    get: (k: string) => procEnv?.[k],
+  };
+}
+
+export function getTrustedEdgeOrigins(env: EdgeEnvProvider = getDefaultEnvProvider()): Set<string> {
+  const allowed = new Set<string>([
+    "https://espanolapp.vercel.app",
+    "http://localhost:5173",
+    "http://localhost:5174",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:5174",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+  ]);
+  const extra = env.get("ALLOWED_ORIGINS") || "";
+  for (const raw of extra.split(",")) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        allowed.add(parsed.origin);
+      }
+    } catch {
+      // Ignore invalid origin
+    }
+  }
+  return allowed;
+}
+
+export function buildCorsHeaders(
+  req: Request,
+  env: EdgeEnvProvider = getDefaultEnvProvider(),
+): Record<string, string> {
+  const origin = req.headers.get("origin") || "";
+  const base: Record<string, string> = {
+    "Vary": "Origin",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, content-type, accept",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+  };
+  if (!origin) return base;
+  try {
+    const parsed = new URL(origin);
+    if (getTrustedEdgeOrigins(env).has(parsed.origin)) {
+      base["Access-Control-Allow-Origin"] = parsed.origin;
+      base["Access-Control-Allow-Credentials"] = "true";
+    }
+  } catch {
+    // Untrusted/invalid origin omits Allow-Origin
+  }
+  return base;
+}
+
+function base64UrlToBytes(b64u: string): Uint8Array {
+  const pad = b64u.length % 4 === 0 ? "" : "=".repeat(4 - (b64u.length % 4));
+  const b64 = b64u.replace(/-/g, "+").replace(/_/g, "/") + pad;
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function constantTimeBytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function hmacSha256Bytes(keyBytes: Uint8Array, data: string): Promise<Uint8Array> {
+  const keyBuf = keyBytes.slice().buffer as ArrayBuffer;
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    keyBuf,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(data));
+  return new Uint8Array(sig);
+}
+
+function extractCookiesMap(req: Request): Record<string, string> {
+  const map: Record<string, string> = {};
+  const cookieHeader = req.headers.get("cookie") || "";
+  for (const part of cookieHeader.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const k = part.slice(0, eqIdx).trim();
+    const v = part.slice(eqIdx + 1).trim();
+    try {
+      map[k] = decodeURIComponent(v);
+    } catch {
+      map[k] = v;
+    }
+  }
+  return map;
+}
+
+export async function verifyEdgeSession(
+  req: Request,
+  env: EdgeEnvProvider = getDefaultEnvProvider(),
+): Promise<{ email: string; role: "player" | "admin" } | null> {
+  const cookies = extractCookiesMap(req);
   const authHeader = req.headers.get("authorization") || "";
-  if (authHeader.startsWith("Bearer ") && authHeader.length > 20) {
-    const tokenPart = authHeader.substring(7);
-    // Simple fast hash of token
-    let hash = 0;
-    for (let i = 0; i < Math.min(tokenPart.length, 64); i++) {
-      hash = (hash << 5) - hash + tokenPart.charCodeAt(i);
-      hash |= 0;
-    }
-    return `auth_${hash}`;
-  }
+  const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
 
-  // 2. Trust Cloudflare connecting IP in Supabase Edge Functions
-  const cfIp = req.headers.get("cf-connecting-ip");
-  if (cfIp) return `cf_${cfIp.trim()}`;
+  const playerToken = cookies["aventura_player_token"] || (bearer.startsWith("v1.") ? bearer : "");
+  const playerSecretRaw = (env.get("PLAYER_SESSION_SECRET") || env.get("ADMIN_JWT_SECRET") || "").trim();
 
-  // 3. Fallback to x-real-ip
-  const realIp = req.headers.get("x-real-ip");
-  if (realIp) return `real_${realIp.trim()}`;
-
-  // 4. Sanitize leftmost client IP from x-forwarded-for
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const firstIp = forwarded.split(",")[0].trim();
-    if (/^[a-fA-F0-9:.]+$/.test(firstIp)) {
-      return `fwd_${firstIp}`;
-    }
-  }
-
-  return "anonymous_client";
-}
-
-function checkRateLimit(clientId: string): boolean {
-  const now = Date.now();
-  const windowStart = now - RATE_LIMIT_WINDOW_MS;
-
-  // Prune expired entries periodically if map grows
-  if (rateLimitMap.size > 500) {
-    for (const [key, entry] of rateLimitMap.entries()) {
-      entry.timestamps = entry.timestamps.filter(t => t > windowStart);
-      if (entry.timestamps.length === 0) {
-        rateLimitMap.delete(key);
+  if (playerToken && playerSecretRaw.length >= 16) {
+    const parts = playerToken.split(".");
+    if (parts.length === 3 && parts[0] === "v1" && parts[1] && parts[2]) {
+      try {
+        const derivedKey = await hmacSha256Bytes(
+          new TextEncoder().encode(playerSecretRaw),
+          "aventura-player-session-v1",
+        );
+        const expectedSig = await hmacSha256Bytes(derivedKey, `v1.${parts[1]}`);
+        const providedSig = base64UrlToBytes(parts[2]);
+        if (constantTimeBytesEqual(expectedSig, providedSig)) {
+          const decodedJson = new TextDecoder().decode(base64UrlToBytes(parts[1]));
+          const payload = JSON.parse(decodedJson);
+          if (
+            payload?.kind === "player-session" &&
+            typeof payload?.email === "string" &&
+            payload.email.includes("@") &&
+            typeof payload?.expiresAt === "number" &&
+            Number.isFinite(payload.expiresAt) &&
+            Date.now() <= payload.expiresAt
+          ) {
+            return { email: payload.email.trim().toLowerCase(), role: "player" };
+          }
+        }
+      } catch {
+        // Ignore invalid token
       }
     }
   }
 
-  let entry = rateLimitMap.get(clientId);
-  if (!entry) {
-    entry = { timestamps: [] };
-    rateLimitMap.set(clientId, entry);
+  const adminToken = cookies["aventura_admin_token"] || (!bearer.startsWith("v1.") ? bearer : "");
+  const adminSecretRaw = (env.get("ADMIN_JWT_SECRET") || "").trim();
+
+  if (adminToken && adminSecretRaw.length >= 16) {
+    const parts = adminToken.split(".");
+    if (parts.length === 3 && parts[0] && parts[1] && parts[2]) {
+      try {
+        const expectedSig = await hmacSha256Bytes(
+          new TextEncoder().encode(adminSecretRaw),
+          `${parts[0]}.${parts[1]}`,
+        );
+        const providedSig = base64UrlToBytes(parts[2]);
+        if (constantTimeBytesEqual(expectedSig, providedSig)) {
+          const header = JSON.parse(new TextDecoder().decode(base64UrlToBytes(parts[0])));
+          const payload = JSON.parse(new TextDecoder().decode(base64UrlToBytes(parts[1])));
+          if (
+            header?.alg === "HS256" &&
+            header?.typ === "JWT" &&
+            payload?.role === "admin" &&
+            typeof payload?.email === "string" &&
+            typeof payload?.expiresAt === "number" &&
+            Number.isFinite(payload.expiresAt) &&
+            Date.now() <= payload.expiresAt
+          ) {
+            return { email: payload.email.trim().toLowerCase(), role: "admin" };
+          }
+        }
+      } catch {
+        // Ignore invalid token
+      }
+    }
   }
 
-  entry.timestamps = entry.timestamps.filter(t => t > windowStart);
-
-  if (entry.timestamps.length >= MAX_REQUESTS_PER_WINDOW) {
-    return false;
-  }
-
-  entry.timestamps.push(now);
-  return true;
+  return null;
 }
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, accept",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+function getTrustedClientIp(req: Request): string {
+  const cfIp = req.headers.get("cf-connecting-ip");
+  if (cfIp && /^[a-fA-F0-9:.]+$/.test(cfIp.trim())) return cfIp.trim();
+
+  const realIp = req.headers.get("x-real-ip");
+  if (realIp && /^[a-fA-F0-9:.]+$/.test(realIp.trim())) return realIp.trim();
+
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const firstIp = forwarded.split(",")[0].trim();
+    if (/^[a-fA-F0-9:.]+$/.test(firstIp)) return firstIp;
+  }
+
+  return "unknown_ip";
+}
+
+async function checkEdgeDbRateLimit(
+  env: EdgeEnvProvider,
+  bucketKey: string,
+  apiName: string,
+  maxRequests: number,
+  windowSeconds: number,
+): Promise<{ ok: boolean; allowed: boolean; resetInSeconds: number }> {
+  const supabaseUrl = (env.get("SUPABASE_URL") || "").trim().replace(/\/+$/, "");
+  const serviceKey = (env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
+  if (!supabaseUrl || !serviceKey) {
+    return { ok: false, allowed: false, resetInSeconds: windowSeconds };
+  }
+  try {
+    const res = await fetch(`${supabaseUrl}/rest/v1/rpc/check_action_rate_limit`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": serviceKey,
+        "Authorization": `Bearer ${serviceKey}`,
+      },
+      body: JSON.stringify({
+        p_bucket_key: bucketKey,
+        p_api_name: apiName,
+        p_max_requests: maxRequests,
+        p_window_seconds: windowSeconds,
+      }),
+    });
+    if (!res.ok) {
+      return { ok: false, allowed: false, resetInSeconds: windowSeconds };
+    }
+    const data = await res.json().catch(() => null);
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || typeof row.allowed !== "boolean") {
+      return { ok: false, allowed: false, resetInSeconds: windowSeconds };
+    }
+    return {
+      ok: true,
+      allowed: row.allowed,
+      resetInSeconds: Math.max(1, Number(row.reset_in_seconds ?? windowSeconds)),
+    };
+  } catch {
+    return { ok: false, allowed: false, resetInSeconds: windowSeconds };
+  }
+}
 
 export interface AzurePronunciationWord {
   word: string;
@@ -300,16 +461,38 @@ export function validateWavHeader(bytes: Uint8Array): WavValidationResult {
   };
 }
 
-serve(async (req: Request) => {
+export async function handlePronunciationRequest(
+  req: Request,
+  env: EdgeEnvProvider = getDefaultEnvProvider(),
+): Promise<Response> {
+  const corsHeaders = buildCorsHeaders(req, env);
+
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    const origin = req.headers.get("origin");
+    if (origin && !corsHeaders["Access-Control-Allow-Origin"]) {
+      return new Response(null, { status: 403, headers: corsHeaders });
+    }
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
 
   if (req.method !== "POST") {
     return new Response(
       JSON.stringify({ success: false, error: "Method not allowed. Use POST.", errorCode: "METHOD_NOT_ALLOWED" }),
-      { status: 405, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+      { status: 405, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  }
+
+  // Require cryptographically verified session (never trust unverified Bearer strings)
+  const verifiedUser = await verifyEdgeSession(req, env);
+  if (!verifiedUser) {
+    return new Response(
+      JSON.stringify({
+        success: false,
+        error: "Authentication required for pronunciation assessment.",
+        errorCode: "UNAUTHENTICATED"
+      }),
+      { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 
@@ -324,14 +507,43 @@ serve(async (req: Request) => {
           error: `Request payload (${(contentLength / 1024 / 1024).toFixed(1)}MB) exceeds limit of ${MAX_AUDIO_BYTES / 1024 / 1024}MB.`,
           errorCode: "PAYLOAD_TOO_LARGE"
         }),
-        { status: 413, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 413, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
   }
 
-  // Rate limiting safeguard with trusted headers
-  const clientId = getClientIdentifier(req);
-  if (!checkRateLimit(clientId)) {
+  // Enforce atomic database-backed per-user and per-IP rate limiting (fail closed if unavailable)
+  const clientIp = getTrustedClientIp(req);
+  const [userRl, ipRl] = await Promise.all([
+    checkEdgeDbRateLimit(
+      env,
+      `pron_user:${verifiedUser.email}`,
+      "pronunciation_user",
+      MAX_REQUESTS_PER_WINDOW,
+      RATE_LIMIT_WINDOW_SECONDS,
+    ),
+    checkEdgeDbRateLimit(
+      env,
+      `pron_ip:${clientIp}`,
+      "pronunciation_ip",
+      MAX_REQUESTS_PER_IP,
+      RATE_LIMIT_WINDOW_SECONDS,
+    ),
+  ]);
+
+  if (!userRl.ok || !ipRl.ok) {
+    return new Response(
+      JSON.stringify({
+        success: false,
+        error: "Rate limit service temporarily unavailable.",
+        errorCode: "RATE_LIMIT_UNAVAILABLE"
+      }),
+      { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  }
+
+  if (!userRl.allowed || !ipRl.allowed) {
+    const resetSec = Math.max(userRl.resetInSeconds, ipRl.resetInSeconds);
     return new Response(
       JSON.stringify({
         success: false,
@@ -339,13 +551,20 @@ serve(async (req: Request) => {
         errorCode: "RATE_LIMITED",
         guidance: "Has realizado demasiadas solicitudes seguidas. Espera un momento antes de volver a intentarlo."
       }),
-      { status: 429, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+      {
+        status: 429,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "application/json",
+          "Retry-After": String(resetSec),
+        },
+      }
     );
   }
 
   // Check Azure server-side configuration
-  const azureKey = Deno.env.get("AZURE_SPEECH_KEY");
-  const azureRegion = Deno.env.get("AZURE_SPEECH_REGION") || "eastus";
+  const azureKey = env.get("AZURE_SPEECH_KEY");
+  const azureRegion = env.get("AZURE_SPEECH_REGION") || "eastus";
 
   if (!azureKey) {
     return new Response(
@@ -355,7 +574,7 @@ serve(async (req: Request) => {
         errorCode: "AZURE_NOT_CONFIGURED",
         guidance: "El servicio de evaluación Azure Speech no está configurado en el servidor. Usa el modo local aproximado."
       }),
-      { status: 503, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+      { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 
@@ -368,7 +587,7 @@ serve(async (req: Request) => {
           error: "Invalid Content-Type. Expected multipart/form-data.",
           errorCode: "INVALID_CONTENT_TYPE"
         }),
-        { status: 400, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -390,7 +609,7 @@ serve(async (req: Request) => {
                 error: `Request stream exceeded maximum size limit of ${MAX_AUDIO_BYTES / 1024 / 1024}MB.`,
                 errorCode: "PAYLOAD_TOO_LARGE"
               }),
-              { status: 413, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+              { status: 413, headers: { ...corsHeaders, "Content-Type": "application/json" } }
             );
           }
           bodyChunks.push(value);
@@ -412,18 +631,18 @@ serve(async (req: Request) => {
     });
 
     const formData = await bufferedReq.formData();
-    const audioEntry = formData.get("audio");
+    const audioEntry = formData.get("audio") as unknown as { arrayBuffer?: () => Promise<ArrayBuffer> } | string | null;
     const referenceTextRaw = formData.get("referenceText");
     const localeRaw = formData.get("locale");
 
-    if (!audioEntry || !(audioEntry instanceof File || audioEntry instanceof Blob)) {
+    if (!audioEntry || typeof audioEntry === "string" || typeof audioEntry.arrayBuffer !== "function") {
       return new Response(
         JSON.stringify({
           success: false,
           error: "Missing or invalid 'audio' file in form data.",
           errorCode: "MISSING_AUDIO"
         }),
-        { status: 400, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -434,7 +653,7 @@ serve(async (req: Request) => {
           error: "Missing or empty 'referenceText' parameter.",
           errorCode: "MISSING_REFERENCE_TEXT"
         }),
-        { status: 400, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -446,7 +665,7 @@ serve(async (req: Request) => {
           error: `Reference text exceeds maximum length of ${MAX_TEXT_LENGTH} characters.`,
           errorCode: "TEXT_TOO_LONG"
         }),
-        { status: 400, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -458,7 +677,7 @@ serve(async (req: Request) => {
           error: `Unsupported locale '${locale}'. Supported Spanish locales are 'es-ES' and 'es-MX'.`,
           errorCode: "INVALID_LOCALE"
         }),
-        { status: 400, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -471,7 +690,7 @@ serve(async (req: Request) => {
           errorCode: "EMPTY_AUDIO",
           guidance: "El micrófono no capturó audio suficiente. Asegúrate de hablar claramente cerca del micrófono."
         }),
-        { status: 400, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -482,7 +701,7 @@ serve(async (req: Request) => {
           error: `Audio file size (${(audioBytes.byteLength / 1024 / 1024).toFixed(1)}MB) exceeds limit of ${MAX_AUDIO_BYTES / 1024 / 1024}MB.`,
           errorCode: "AUDIO_TOO_LARGE"
         }),
-        { status: 413, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 413, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -509,7 +728,7 @@ serve(async (req: Request) => {
             errorCode: wavValidation.errorCode || "INVALID_WAV_FORMAT",
             guidance: "El archivo WAV debe ser PCM lineal de 16-bit, 16000 Hz y mono (1 canal)."
           }),
-          { status: 400, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
       // Documented content type for genuine 16 kHz, mono, 16-bit PCM WAV
@@ -524,7 +743,7 @@ serve(async (req: Request) => {
           errorCode: "UNSUPPORTED_AUDIO_FORMAT",
           guidance: "Formato de audio no compatible. Asegúrate de que el conversor a WAV esté activo en tu navegador."
         }),
-        { status: 415, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 415, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     } else {
       return new Response(
@@ -533,7 +752,7 @@ serve(async (req: Request) => {
           error: "Formato de audio no reconocido o dañado. Se requiere WAV PCM o OGG Opus genuino.",
           errorCode: "INVALID_AUDIO_FORMAT"
         }),
-        { status: 400, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -580,23 +799,22 @@ serve(async (req: Request) => {
           errorCode: isAbort ? "TIMEOUT" : "PROVIDER_NETWORK_ERROR",
           guidance: "Tiempo de espera agotado o error de conexión con Azure. Prueba de nuevo en unos segundos."
         }),
-        { status: isAbort ? 504 : 502, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: isAbort ? 504 : 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     } finally {
       clearTimeout(timeoutId);
     }
 
-    // Handle provider status errors
+    // Handle provider status errors (never expose raw upstream Azure error payloads)
     if (!azureRes.ok) {
-      const errText = await azureRes.text().catch(() => "");
       let errorCode = "AZURE_ERROR";
       let errorMsg = `Azure Speech returned HTTP ${azureRes.status}`;
       let guidance = "Ocurrió un error en el proveedor de evaluación de voz.";
 
       if (azureRes.status === 401) {
         errorCode = "AZURE_UNAUTHORIZED";
-        errorMsg = "Invalid or expired Azure Speech key.";
-        guidance = "Clave de Azure Speech inválida o expirada en el servidor.";
+        errorMsg = "Azure Speech service authentication failed.";
+        guidance = "Error de autenticación con el servicio de voz.";
       } else if (azureRes.status === 403) {
         errorCode = "AZURE_QUOTA_EXCEEDED";
         errorMsg = "Azure Speech resource limit or quota exceeded.";
@@ -607,7 +825,7 @@ serve(async (req: Request) => {
         guidance = "Demasiadas peticiones simultáneas a Azure. Espera un momento.";
       } else if (azureRes.status === 400) {
         errorCode = "AZURE_BAD_AUDIO";
-        errorMsg = `Azure rejected the audio format: ${errText || 'Bad audio payload'}`;
+        errorMsg = "Azure rejected the submitted audio payload.";
         guidance = "Formato de audio no reconocido por Azure. Habla claro y prueba grabar de nuevo.";
       }
 
@@ -619,7 +837,7 @@ serve(async (req: Request) => {
           guidance,
           providerStatus: azureRes.status
         }),
-        { status: azureRes.status >= 500 ? 502 : azureRes.status, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: azureRes.status >= 500 ? 502 : azureRes.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -644,7 +862,7 @@ serve(async (req: Request) => {
           guidance,
           words: []
         }),
-        { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -661,7 +879,7 @@ serve(async (req: Request) => {
           recognitionStatus,
           displayText: azureData.DisplayText
         }),
-        { status: 502, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -702,18 +920,22 @@ serve(async (req: Request) => {
 
     return new Response(
       JSON.stringify(responsePayload),
-      { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
 
-  } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
+  } catch {
     return new Response(
       JSON.stringify({
         success: false,
-        error: `Server error processing pronunciation assessment: ${errorMsg}`,
+        error: "Unable to process pronunciation assessment request.",
         errorCode: "INTERNAL_SERVER_ERROR"
       }),
-      { status: 500, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-});
+}
+
+const denoRuntime = (globalThis as { Deno?: { serve?: (h: (req: Request) => Promise<Response> | Response) => void } }).Deno;
+if (denoRuntime && typeof denoRuntime.serve === "function") {
+  denoRuntime.serve((req: Request) => handlePronunciationRequest(req));
+}

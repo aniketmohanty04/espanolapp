@@ -131,10 +131,19 @@ describe('Supabase Remote Cloud Database Integration', () => {
     expect(loginCheck.progress.stats.coins).toBe(500);
   });
 
-  it('keeps unauthenticated clients as anon (null auth session) and clears session on logout', async () => {
-    const anonUser = await supabaseService.getAuthSessionUser();
-    expect(anonUser).toBeNull();
+  it('never trusts localStorage email alone as an authenticated cloud session', () => {
+    const mockStorage: Record<string, string> = {};
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => mockStorage[k] ?? null,
+      setItem: (k: string, v: string) => { mockStorage[k] = v; },
+      removeItem: (k: string) => { delete mockStorage[k]; },
+      get length() { return Object.keys(mockStorage).length; },
+      key: (i: number) => Object.keys(mockStorage)[i] ?? null
+    };
 
-    await expect(supabaseService.signOutAuthUser()).resolves.toBeUndefined();
+    supabaseService.saveConfig('https://dxamjklrbeulpgdkxsha.supabase.co', 'sb_publishable_dummy_key');
+    globalThis.localStorage.setItem('aventura_db_session_v1', 'prajakta@college.edu');
+
+    expect(authDatabaseService.getCurrentSessionEmail()).toBeNull();
   });
 });

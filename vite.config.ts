@@ -7,6 +7,9 @@ import caminoChatHandler from './api/camino-chat.ts';
 import adminLoginHandler from './api/admin/login.ts';
 import adminSessionHandler from './api/admin/session.ts';
 import adminLogoutHandler from './api/admin/logout.ts';
+import playerHandler from './api/player.ts';
+import assignmentsHandler from './api/admin/assignments.ts';
+import curriculumHandler from './api/admin/curriculum.ts';
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -16,6 +19,9 @@ export default defineConfig(({ mode }) => {
   if (env.GEMINI_API_KEY) process.env.GEMINI_API_KEY = env.GEMINI_API_KEY;
   if (env.ADMIN_SECRET_KEY) process.env.ADMIN_SECRET_KEY = env.ADMIN_SECRET_KEY;
   if (env.ADMIN_JWT_SECRET) process.env.ADMIN_JWT_SECRET = env.ADMIN_JWT_SECRET;
+  if (env.PLAYER_SESSION_SECRET) process.env.PLAYER_SESSION_SECRET = env.PLAYER_SESSION_SECRET;
+  if (env.SUPABASE_URL) process.env.SUPABASE_URL = env.SUPABASE_URL;
+  if (env.VITE_SUPABASE_URL && !process.env.SUPABASE_URL) process.env.SUPABASE_URL = env.VITE_SUPABASE_URL;
   if (env.SUPABASE_SERVICE_ROLE_KEY) process.env.SUPABASE_SERVICE_ROLE_KEY = env.SUPABASE_SERVICE_ROLE_KEY;
 
   return {
@@ -91,6 +97,39 @@ export default defineConfig(({ mode }) => {
           server.middlewares.use('/api/admin/logout', async (req, res) => {
             try {
               await adminLogoutHandler(req, res);
+            } catch (err: unknown) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json');
+              const message = err instanceof Error ? err.message : String(err);
+              res.end(JSON.stringify({ success: false, error: message }));
+            }
+          });
+
+          server.middlewares.use('/api/player', async (req, res) => {
+            try {
+              await playerHandler(req, res);
+            } catch (err: unknown) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json');
+              const message = err instanceof Error ? err.message : String(err);
+              res.end(JSON.stringify({ success: false, error: message }));
+            }
+          });
+
+          server.middlewares.use('/api/admin/assignments', async (req, res) => {
+            try {
+              await assignmentsHandler(req, res);
+            } catch (err: unknown) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json');
+              const message = err instanceof Error ? err.message : String(err);
+              res.end(JSON.stringify({ success: false, error: message }));
+            }
+          });
+
+          server.middlewares.use('/api/admin/curriculum', async (req, res) => {
+            try {
+              await curriculumHandler(req, res);
             } catch (err: unknown) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json');

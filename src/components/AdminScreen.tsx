@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { 
   isAdminAuthenticated, 
+  getActiveAdminSession,
   authenticateAdmin, 
   loginAdminServer,
   verifyAdminSessionServer,
@@ -18,6 +19,7 @@ import {
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
 import { subscribeSubAdminChanges } from '../services/adminControlChannel';
 import { speakSpanish as speakSpanishNative } from '../services/spanishSpeechService';
+import { authDatabaseService } from '../services/authDatabaseService';
 import { SpanishPronunciationModal } from './SpanishPronunciationModal';
 import { 
   getActiveCurriculum, 
@@ -163,6 +165,12 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
   const [viewingAssignmentSubmissions, setViewingAssignmentSubmissions] = useState<AssignmentItem | null>(null);
   const [registeredStudents, setRegisteredStudents] = useState<RegisteredStudent[]>([]);
   const [showRosterDropdown, setShowRosterDropdown] = useState<boolean>(false);
+  const [studentResetModalOpen, setStudentResetModalOpen] = useState<boolean>(false);
+  const [resetStudentEmail, setResetStudentEmail] = useState<string>('');
+  const [resetVerifiedName, setResetVerifiedName] = useState<string>('');
+  const [resetNewPassword, setResetNewPassword] = useState<string>('');
+  const [resetIdentityConfirmed, setResetIdentityConfirmed] = useState<boolean>(false);
+  const [isResettingStudentPassword, setIsResettingStudentPassword] = useState<boolean>(false);
 
   const studentPrefixIndex = useMemo(
     () => buildStudentPrefixIndex(registeredStudents),
@@ -225,17 +233,21 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
       }
     };
 
-    // Instant push notification from Master Super-Admin (zero polling overhead)
-    const unsubscribeAdminControl = subscribeSubAdminChanges(null, async (evt) => {
-      if (evt.action === 'revoked') {
-        const stillValid = await verifyAdminSessionServer();
-        if (!stillValid) {
-          handleRevokedKickout();
+    // Advisory cross-tab notification; always re-verifies session with backend before acting
+    const unsubscribeAdminControl = subscribeSubAdminChanges(
+      getActiveAdminSession()?.email || null,
+      async (evt) => {
+        if (evt.action === 'revoked') {
+          const stillValid = await verifyAdminSessionServer();
+          if (!stillValid) {
+            handleRevokedKickout();
+          }
+        } else if (evt.action === 'updated') {
+          void syncAdminData();
         }
-      } else if (evt.action === 'updated') {
-        void syncAdminData();
-      }
-    });
+      },
+      verifyAdminSessionServer
+    );
 
     const timer = window.setInterval(syncAdminData, 30_000);
     window.addEventListener('focus', syncAdminData);
@@ -338,6 +350,46 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     const res = await saveAdminRoster(getAdminEmail() || 'admin', nextRoster);
     setIsSavingRoster(false);
     setAdminRoster(res.students);
+  };
+
+  const openStudentResetModal = (prefillEmail?: string) => {
+    const cleanEmail = (prefillEmail || '').trim().toLowerCase();
+    setResetStudentEmail(cleanEmail);
+    setResetVerifiedName('');
+    setResetNewPassword('');
+    setResetIdentityConfirmed(false);
+    setStudentResetModalOpen(true);
+  };
+
+  const handleAdminResetStudentPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetIdentityConfirmed) {
+      setNotification({ message: 'Please confirm that you verified the student’s college identity.', type: 'error' });
+      return;
+    }
+    setIsResettingStudentPassword(true);
+    const res = await authDatabaseService.adminResetStudentPassword({
+      studentEmail: resetStudentEmail,
+      verifiedStudentName: resetVerifiedName,
+      newPassword: resetNewPassword,
+      identityVerified: resetIdentityConfirmed
+    });
+    setIsResettingStudentPassword(false);
+    if (res.success) {
+      setStudentResetModalOpen(false);
+      setResetNewPassword('');
+      setResetVerifiedName('');
+      setResetIdentityConfirmed(false);
+      setNotification({
+        message: `Password reset completed for student ${res.studentEmail || resetStudentEmail}. Progress was preserved.`,
+        type: 'success'
+      });
+    } else {
+      setNotification({
+        message: res.error || 'Failed to reset student password.',
+        type: 'error'
+      });
+    }
   };
 
   const handleRefreshSubmissions = async () => {
@@ -1655,13 +1707,13 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
                 </div>
                 <button
                   onClick={() => {
-                    navigator.clipboard.writeText(`-- Enforce RLS on Player Progress
+                    navigator.clipboard.writeText(`-- Enforce RLS on Player Progress (Backend Service Role Only)
 alter table public.player_progress enable row level security;
+revoke all on public.player_progress from anon, authenticated;
 
--- Only permit users to access their own progress
 drop policy if exists "Users own progress" on public.player_progress;
 create policy "Users own progress" on public.player_progress
-  for all using (auth.uid()::text = id);`);
+  for all using (auth.role() = 'service_role');`);
                     setNotification({ message: '✓ SQL copiado al portapapeles', type: 'success' });
                   }}
                   className="px-3 py-1 bg-white/10 hover:bg-white/20 rounded-xl text-xs font-mono font-bold transition cursor-pointer"
@@ -1671,30 +1723,28 @@ create policy "Users own progress" on public.player_progress
               </div>
 
               <pre className="text-xs font-mono bg-black/40 p-4 rounded-xl overflow-x-auto text-[#EADFCF] leading-relaxed">
-{`-- 1. Habilitar RLS en todas las tablas
+{`-- 1. Habilitar RLS en todas las tablas y revocar acceso directo al cliente
 alter table public.player_progress enable row level security;
 alter table public.gemini_rate_limits enable row level security;
+revoke all on public.player_progress from anon, authenticated;
 
--- 2. Política de aislamiento de jugadores: solo acceden a sus propios registros
+-- 2. Política estricta: solo el backend (service_role) opera sobre player_progress
 drop policy if exists "Aislamiento de Jugador" on public.player_progress;
 create policy "Aislamiento de Jugador" on public.player_progress
   for all
-  using (auth.uid()::text = id);
+  using (auth.role() = 'service_role');
 
--- 3. Tabla opcional para sincronización remota de currículo personalizado
-create table if not exists public.curriculum_overrides (
+-- 3. Tabla para currículo personalizado y tareas (exclusivo para service_role / Admin)
+create table if not exists public.curriculum_content (
   id text primary key default 'active_curriculum',
   data jsonb not null,
   updated_at timestamptz default now()
 );
 
-alter table public.curriculum_overrides enable row level security;
+alter table public.curriculum_content enable row level security;
+revoke all on public.curriculum_content from anon, authenticated;
 
--- Lectura pública para jugadores, escritura exclusiva para el service_role (Admin)
-create policy "Lectura pública de currículo" on public.curriculum_overrides
-  for select using (true);
-
-create policy "Escritura exclusiva admin" on public.curriculum_overrides
+create policy "Escritura exclusiva admin" on public.curriculum_content
   for all to service_role using (true);`}
               </pre>
             </div>
@@ -1754,6 +1804,14 @@ create policy "Escritura exclusiva admin" on public.curriculum_overrides
                     Add your students&apos; email IDs to track who submitted and who did not.
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => openStudentResetModal()}
+                  className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Key className="w-3.5 h-3.5 text-[#E05615]" />
+                  <span>Reset Student Password</span>
+                </button>
               </div>
               <form onSubmit={handleAddRosterEmails} className="relative flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
@@ -1819,6 +1877,14 @@ create policy "Escritura exclusiva admin" on public.curriculum_overrides
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FAF7F2] border border-[#E0D5C7] text-[11px] font-semibold text-[#24140E]"
                     >
                       <span>{email}</span>
+                      <button
+                        type="button"
+                        onClick={() => openStudentResetModal(email)}
+                        className="text-[#8C7A6B] hover:text-[#E05615] cursor-pointer"
+                        title="Reset password for this student"
+                      >
+                        <Key className="w-3 h-3" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleRemoveRosterEmail(email)}
@@ -2757,6 +2823,99 @@ create policy "Escritura exclusiva admin" on public.curriculum_overrides
                 Yes, Reset All
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {studentResetModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-[#E0D5C7] shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#EFE5D8]">
+              <h3 className="font-serif font-black text-lg text-[#24140E] flex items-center gap-2">
+                <Key className="w-5 h-5 text-[#E05615]" />
+                <span>Reset Student Password</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setStudentResetModalOpen(false)}
+                className="p-1 rounded-full text-[#7A6B60] hover:bg-[#FAF7F2] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-[#6B584D] leading-relaxed">
+              Verify the student&apos;s identity in person or via official college records before resetting their password.
+              This action applies strictly to student accounts and preserves their course progress.
+            </p>
+            <form onSubmit={handleAdminResetStudentPassword} className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[#524136] mb-1">
+                  Student ID / Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={resetStudentEmail}
+                  onChange={(e) => setResetStudentEmail(e.target.value)}
+                  placeholder="student@college.edu"
+                  className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[#524136] mb-1">
+                  Verified Student Registered Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={resetVerifiedName}
+                  onChange={(e) => setResetVerifiedName(e.target.value)}
+                  placeholder="Exact student display name for verification"
+                  className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[#524136] mb-1">
+                  New Temporary Password (min 6 chars)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={128}
+                  value={resetNewPassword}
+                  onChange={(e) => setResetNewPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs"
+                />
+              </div>
+              <label className="flex items-start gap-2 text-xs text-[#24140E] bg-[#FAF7F2] p-2.5 rounded-xl border border-[#E0D5C7] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={resetIdentityConfirmed}
+                  onChange={(e) => setResetIdentityConfirmed(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  I confirm I have verified this student&apos;s identity and they hold a student account.
+                </span>
+              </label>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EFE5D8]">
+                <button
+                  type="button"
+                  onClick={() => setStudentResetModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs font-bold text-[#6B584D] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isResettingStudentPassword}
+                  className="px-5 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isResettingStudentPassword ? 'Resetting...' : 'Reset Student Password'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

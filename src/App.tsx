@@ -21,7 +21,7 @@ import { FloatingChatbot } from './components/FloatingChatbot';
 import { AdminScreen } from './components/AdminScreen';
 import { SuperAdminScreen } from './components/SuperAdminScreen';
 import { NotFoundScreen } from './components/NotFoundScreen';
-import { hasAdminPortalAccess, isAdminAuthenticated } from './services/adminAuthService';
+import { hasAdminPortalAccess, isAdminAuthenticated, verifyAdminSessionServer } from './services/adminAuthService';
 import { loadCloudCurriculum } from './services/adminCurriculumService';
 import { getCityById, getLevelById, getNextCity, ALL_CITIES } from './data/citiesData';
 import { Level } from './types';
@@ -172,11 +172,32 @@ const GameMain: React.FC = () => {
     nextCityId?: string;
   } | null>(null);
 
-  // Auth screen mode: login, register, or forgot-password
-  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot-password'>('login');
+  // Auth screen mode: login or register
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
 
   // Live cloud curriculum sync revision (re-renders active city/level views when updated)
   const [, setCurriculumRevision] = useState<number>(0);
+
+  // Authoritative server check for direct /admin URL loads (never trusts sessionStorage alone)
+  const isDirectAdminRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
+  const [adminServerVerified, setAdminServerVerified] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!isDirectAdminRoute && currentScreen !== 'admin' && currentScreen !== 'admin-login' && currentScreen !== 'admin-dashboard') {
+      return;
+    }
+    if (isAdminAuthenticated()) {
+      setAdminServerVerified(true);
+      return;
+    }
+    let mounted = true;
+    verifyAdminSessionServer().then((ok) => {
+      if (mounted) setAdminServerVerified(ok);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [isDirectAdminRoute, currentScreen]);
 
   useEffect(() => {
     void loadCloudCurriculum(true, currentUserEmail || undefined);
@@ -247,8 +268,13 @@ const GameMain: React.FC = () => {
     const isRevokedRedirect =
       typeof window !== 'undefined' && window.sessionStorage?.getItem('aventura_admin_revoked') === '1';
 
-    // ROUTE CLOAKING: If unauthenticated user tries to probe /admin without access token, cloak with 404
-    if (!isAdminAuthenticated() && !hasAdminPortalAccess() && !isRevokedRedirect) {
+    // Wait for server cookie check on direct /admin visits if no in-memory session or portal key is present
+    if (!isAdminAuthenticated() && !hasAdminPortalAccess() && !isRevokedRedirect && adminServerVerified === null) {
+      return null;
+    }
+
+    // ROUTE CLOAKING: Only allow /admin entrance with a server-verified session, explicit portal key, or revoked notice
+    if (!adminServerVerified && !isAdminAuthenticated() && !hasAdminPortalAccess() && !isRevokedRedirect) {
       return (
         <NotFoundScreen
           onBackToHome={() => {
@@ -261,9 +287,10 @@ const GameMain: React.FC = () => {
       );
     }
 
-    const adminInitial = currentScreen === 'admin-dashboard' || (typeof window !== 'undefined' && window.location.pathname === '/admin/dashboard')
-      ? 'admin-dashboard'
-      : 'admin-login';
+    const adminInitial =
+      (!isRevokedRedirect && (currentScreen === 'admin-dashboard' || (typeof window !== 'undefined' && window.location.pathname === '/admin/dashboard')))
+        ? 'admin-dashboard'
+        : 'admin-login';
 
     return (
       <AdminScreen

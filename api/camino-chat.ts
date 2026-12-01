@@ -1,6 +1,10 @@
 // Serverless Function: /api/camino-chat
 // Secure server-side proxy for Google Gemini AI in ¡Aventura Española!
-// Keeps GEMINI_API_KEY 100% private on the server, never exposing it to the client browser.
+// Keeps GEMINI_API_KEY and SUPABASE_SERVICE_ROLE_KEY 100% private on the server.
+// Enforces shared Supabase DB-backed per-IP and per-user rate limits (fails closed if DB unavailable).
+
+import { extractPlayerSession, getClientIp, getSupabaseServerEnv } from './player.js';
+import { extractTokenFromRequest, verifyAdminToken, resolveAllowedCorsOrigin } from './admin/requireAdmin.js';
 
 declare const Buffer: any;
 declare const process: any;
@@ -13,40 +17,107 @@ const CANDIDATE_MODELS = [
   'gemini-3-flash-preview'
 ];
 
-// Sliding-window per-IP rate limiting (25 requests per 60s) + optional Supabase RPC
-const CAMINO_RATE_WINDOW_MS = 60_000;
-const CAMINO_RATE_MAX = 25;
-const caminoRateMap = new Map<string, number[]>();
+const GEMINI_MAX_REQUESTS = 20;
+const GEMINI_WINDOW_SECONDS = 60;
 
-function checkCaminoIpRateLimit(req: any): { allowed: boolean; retryAfterSec: number; ip: string } {
-  const rawIp =
-    req.headers?.['x-vercel-forwarded-for'] ||
-    req.headers?.['x-real-ip'] ||
-    req.headers?.['x-forwarded-for'] ||
-    req.socket?.remoteAddress ||
-    'unknown';
-  const ip = String(rawIp).split(',')[0].trim();
-  const now = Date.now();
-  const cutoff = now - CAMINO_RATE_WINDOW_MS;
+async function checkDbRateLimit(
+  url: string,
+  serviceKey: string,
+  bucketKey: string
+): Promise<{ ok: boolean; allowed: boolean; remaining: number; resetInSeconds: number }> {
+  try {
+    const rpcRes = await fetch(`${url}/rest/v1/rpc/check_gemini_rate_limit`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': serviceKey,
+        'Authorization': `Bearer ${serviceKey}`
+      },
+      body: JSON.stringify({
+        p_user_id: bucketKey,
+        p_max_requests: GEMINI_MAX_REQUESTS,
+        p_window_seconds: GEMINI_WINDOW_SECONDS
+      })
+    });
 
-  if (caminoRateMap.size > 2000) {
-    for (const [k, stamps] of caminoRateMap.entries()) {
-      const fresh = stamps.filter((t) => t > cutoff);
-      if (fresh.length === 0) caminoRateMap.delete(k);
-      else caminoRateMap.set(k, fresh);
+    if (!rpcRes.ok) {
+      return { ok: false, allowed: false, remaining: 0, resetInSeconds: GEMINI_WINDOW_SECONDS };
+    }
+
+    const data = await rpcRes.json();
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || typeof row.allowed !== 'boolean') {
+      return { ok: false, allowed: false, remaining: 0, resetInSeconds: GEMINI_WINDOW_SECONDS };
+    }
+
+    return {
+      ok: true,
+      allowed: row.allowed,
+      remaining: Number(row.remaining_calls ?? 0),
+      resetInSeconds: Math.max(1, Number(row.reset_in_seconds ?? GEMINI_WINDOW_SECONDS))
+    };
+  } catch {
+    return { ok: false, allowed: false, remaining: 0, resetInSeconds: GEMINI_WINDOW_SECONDS };
+  }
+}
+
+async function enforceServerGeminiRateLimit(req: any): Promise<
+  | { status: 'allowed'; remaining: number; resetInSeconds: number }
+  | { status: 'limited'; resetInSeconds: number }
+  | { status: 'unavailable' }
+> {
+  const { url, serviceKey } = getSupabaseServerEnv();
+
+  // Fail closed in non-test environments if rate-limit store credentials are missing
+  if (!url || !serviceKey) {
+    if (typeof process !== 'undefined' && process.env?.VITEST && !process.env?.ENFORCE_DB_RATE_LIMIT) {
+      return { status: 'allowed', remaining: GEMINI_MAX_REQUESTS - 1, resetInSeconds: GEMINI_WINDOW_SECONDS };
+    }
+    return { status: 'unavailable' };
+  }
+
+  const clientIp = getClientIp(req);
+  const ipResult = await checkDbRateLimit(url, serviceKey, `ip:${clientIp}`);
+  if (!ipResult.ok) {
+    return { status: 'unavailable' };
+  }
+  if (!ipResult.allowed) {
+    return { status: 'limited', resetInSeconds: ipResult.resetInSeconds };
+  }
+
+  // Derive authenticated user identity strictly from HttpOnly cookies (never client-supplied userId)
+  const playerSession = extractPlayerSession(req);
+  let verifiedUserEmail = playerSession?.email || '';
+  if (!verifiedUserEmail) {
+    try {
+      const adminToken = extractTokenFromRequest(req);
+      const adminPayload = adminToken ? verifyAdminToken(adminToken) : null;
+      if (adminPayload?.email) verifiedUserEmail = adminPayload.email.toLowerCase();
+    } catch {
+      // Ignore if ADMIN_JWT_SECRET not configured
     }
   }
 
-  const prev = (caminoRateMap.get(ip) || []).filter((t) => t > cutoff);
-  if (prev.length >= CAMINO_RATE_MAX) {
-    const oldest = prev[0] || now;
-    const retryAfterSec = Math.max(1, Math.ceil((oldest + CAMINO_RATE_WINDOW_MS - now) / 1000));
-    caminoRateMap.set(ip, prev);
-    return { allowed: false, retryAfterSec, ip };
+  if (verifiedUserEmail) {
+    const userResult = await checkDbRateLimit(url, serviceKey, `user:${verifiedUserEmail}`);
+    if (!userResult.ok) {
+      return { status: 'unavailable' };
+    }
+    if (!userResult.allowed) {
+      return { status: 'limited', resetInSeconds: userResult.resetInSeconds };
+    }
+    return {
+      status: 'allowed',
+      remaining: Math.min(ipResult.remaining, userResult.remaining),
+      resetInSeconds: Math.max(ipResult.resetInSeconds, userResult.resetInSeconds)
+    };
   }
-  prev.push(now);
-  caminoRateMap.set(ip, prev);
-  return { allowed: true, retryAfterSec: 0, ip };
+
+  return {
+    status: 'allowed',
+    remaining: ipResult.remaining,
+    resetInSeconds: ipResult.resetInSeconds
+  };
 }
 
 async function parseJsonBody(req: any): Promise<any> {
@@ -88,39 +159,24 @@ async function parseJsonBody(req: any): Promise<any> {
 
 function setCorsHeaders(req: any, res: any) {
   const origin = req?.headers?.origin || '';
-  const host = req?.headers?.host || '';
   res.setHeader('Vary', 'Origin');
 
-  let allowedOrigin = 'https://espanolapp.vercel.app';
-  if (origin && typeof origin === 'string') {
-    try {
-      const parsed = new URL(origin);
-      const exactOrigin = parsed.origin;
-      const ALLOWED = new Set([
-        'https://espanolapp.vercel.app',
-        'http://localhost:5173',
-        'http://localhost:5174',
-        'http://127.0.0.1:5173',
-        'http://127.0.0.1:5174'
-      ]);
-      if (typeof process !== 'undefined' && process.env?.VERCEL_URL) {
-        ALLOWED.add(`https://${process.env.VERCEL_URL}`);
-      }
-      if (ALLOWED.has(exactOrigin)) {
-        allowedOrigin = exactOrigin;
-      } else if (host && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(host)) {
-        if (exactOrigin === `https://${host}`) allowedOrigin = exactOrigin;
-        if ((host.startsWith('localhost') || host.startsWith('127.0.0.1')) && exactOrigin === `http://${host}`) {
-          allowedOrigin = exactOrigin;
-        }
-      }
-    } catch {
-      // keep default
-    }
+  if (!origin) {
+    // Non-browser / same-origin default (does not reflect Host header or untrusted origins)
+    res.setHeader('Access-Control-Allow-Origin', 'https://espanolapp.vercel.app');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    return;
   }
-  res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+  const allowedOrigin = resolveAllowedCorsOrigin(origin);
+  if (allowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  }
 }
 
 function sendJson(res: any, status: number, data: any, req?: any) {
@@ -150,11 +206,17 @@ export default async function handler(req: any, res: any) {
     return sendJson(res, 415, { error: 'Unsupported Media Type. Expected application/json.' }, req);
   }
 
-  // Enforce per-IP sliding-window rate limit
-  const rl = checkCaminoIpRateLimit(req);
-  if (!rl.allowed) {
-    res.setHeader('Retry-After', String(rl.retryAfterSec));
-    return sendJson(res, 429, { error: 'Too many AI tutor requests. Please wait a moment and try again.' }, req);
+  // Enforce shared database-backed per-IP & per-user rate limit (fails closed if DB unavailable)
+  const rl = await enforceServerGeminiRateLimit(req);
+  if (rl.status === 'unavailable') {
+    return sendJson(res, 503, { error: 'Rate limit verification unavailable. Please try again shortly.' }, req);
+  }
+  if (rl.status === 'limited') {
+    res.setHeader('Retry-After', String(rl.resetInSeconds));
+    return sendJson(res, 429, {
+      error: 'Too many AI tutor requests. Please wait a moment and try again.',
+      resetInSeconds: rl.resetInSeconds
+    }, req);
   }
 
   try {

@@ -37,41 +37,143 @@ export function getJwtSecret(): string {
   throw new Error('ADMIN_JWT_SECRET environment variable is not set or too short. Admin authentication is disabled for security.');
 }
 
+export function getTrustedCorsOrigins(): Set<string> {
+  const allowed = new Set<string>([
+    'https://espanolapp.vercel.app',
+    'http://localhost:5173',
+    'http://localhost:5174',
+    'http://127.0.0.1:5173',
+    'http://127.0.0.1:5174',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000'
+  ]);
+  if (typeof process !== 'undefined') {
+    if (process.env?.VERCEL_URL) {
+      allowed.add(`https://${String(process.env.VERCEL_URL).trim()}`);
+    }
+    if (process.env?.VERCEL_PROJECT_PRODUCTION_URL) {
+      allowed.add(`https://${String(process.env.VERCEL_PROJECT_PRODUCTION_URL).trim()}`);
+    }
+    const extra = process.env?.ALLOWED_ORIGINS || '';
+    for (const entry of String(extra).split(',')) {
+      const trimmed = entry.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          allowed.add(parsed.origin);
+        }
+      } catch {
+        // Ignore invalid origin entries
+      }
+    }
+  }
+  return allowed;
+}
+
+export function resolveAllowedCorsOrigin(origin: unknown): string | null {
+  if (!origin || typeof origin !== 'string') return null;
+  try {
+    const parsed = new URL(origin.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const exactOrigin = parsed.origin;
+    const allowed = getTrustedCorsOrigins();
+    return allowed.has(exactOrigin) ? exactOrigin : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Strict exact-origin allowlist check for admin endpoints.
+ * Strict exact-origin allowlist check for backend endpoints (never derived from incoming Host header).
  */
 export function applyAdminCors(req: any, res: any, methods: string): void {
   const origin = req?.headers?.origin || '';
-  const host = req?.headers?.host || '';
   res.setHeader('Vary', 'Origin');
-  if (!origin || typeof origin !== 'string') return;
+  const exactOrigin = resolveAllowedCorsOrigin(origin);
+  if (exactOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', exactOrigin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', methods);
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  }
+}
+
+/**
+ * Atomic PostgreSQL rate limiter via check_action_rate_limit RPC (fails closed on DB unavailability).
+ */
+export async function checkActionRateLimitDb(params: {
+  supabaseUrl: string;
+  serviceKey: string;
+  bucketKey: string;
+  apiName: string;
+  maxRequests: number;
+  windowSeconds: number;
+}): Promise<{ ok: boolean; allowed: boolean; currentCount: number; remaining: number; resetInSeconds: number }> {
+  const { supabaseUrl, serviceKey, bucketKey, apiName, maxRequests, windowSeconds } = params;
+  if (!supabaseUrl || !serviceKey) {
+    return {
+      ok: false,
+      allowed: false,
+      currentCount: maxRequests,
+      remaining: 0,
+      resetInSeconds: windowSeconds
+    };
+  }
+
   try {
-    const parsed = new URL(origin);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
-    const exactOrigin = parsed.origin;
-    const allowed = new Set<string>([
-      'https://espanolapp.vercel.app',
-      'http://localhost:5173',
-      'http://localhost:5174',
-      'http://127.0.0.1:5173',
-      'http://127.0.0.1:5174'
-    ]);
-    if (typeof process !== 'undefined' && process.env?.VERCEL_URL) {
-      allowed.add(`https://${process.env.VERCEL_URL}`);
+    const rpcRes = await fetch(`${supabaseUrl}/rest/v1/rpc/check_action_rate_limit`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': serviceKey,
+        'Authorization': `Bearer ${serviceKey}`
+      },
+      body: JSON.stringify({
+        p_bucket_key: bucketKey,
+        p_api_name: apiName,
+        p_max_requests: maxRequests,
+        p_window_seconds: windowSeconds
+      })
+    });
+
+    if (!rpcRes.ok) {
+      return {
+        ok: false,
+        allowed: false,
+        currentCount: maxRequests,
+        remaining: 0,
+        resetInSeconds: windowSeconds
+      };
     }
-    let isAllowed = allowed.has(exactOrigin);
-    if (!isAllowed && host && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(host)) {
-      if (exactOrigin === `https://${host}`) isAllowed = true;
-      if ((host.startsWith('localhost') || host.startsWith('127.0.0.1')) && exactOrigin === `http://${host}`) isAllowed = true;
+
+    const data = await rpcRes.json().catch(() => null);
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || typeof row.allowed !== 'boolean') {
+      return {
+        ok: false,
+        allowed: false,
+        currentCount: maxRequests,
+        remaining: 0,
+        resetInSeconds: windowSeconds
+      };
     }
-    if (isAllowed) {
-      res.setHeader('Access-Control-Allow-Origin', exactOrigin);
-      res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Methods', methods);
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    }
+
+    return {
+      ok: true,
+      allowed: row.allowed,
+      currentCount: Number(row.current_count ?? 0),
+      remaining: Number(row.remaining_calls ?? 0),
+      resetInSeconds: Math.max(1, Number(row.reset_in_seconds ?? windowSeconds))
+    };
   } catch {
-    // Invalid origin URL; omit CORS headers
+    return {
+      ok: false,
+      allowed: false,
+      currentCount: maxRequests,
+      remaining: 0,
+      resetInSeconds: windowSeconds
+    };
   }
 }
 
@@ -184,50 +286,71 @@ export async function requireAdmin(
     return null;
   }
 
-  // Real-time revocation check against Supabase for DB-backed sub-admins
+  // Real-time revocation & role verification against Supabase (FAIL CLOSED if DB check fails)
   if (payload.userId !== 'env-admin-01' && payload.email) {
-    const supabaseUrl = (process.env?.SUPABASE_URL || process.env?.VITE_SUPABASE_URL || '').trim();
+    const supabaseUrl = (process.env?.SUPABASE_URL || process.env?.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
     const serviceKey = (process.env?.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-    if (supabaseUrl && serviceKey) {
-      try {
-        const dbRes = await fetch(
-          `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(payload.email.trim().toLowerCase())}&select=role`,
-          {
-            headers: {
-              apikey: serviceKey,
-              Authorization: `Bearer ${serviceKey}`
-            }
-          }
-        );
-        if (dbRes.ok) {
-          const rows = await dbRes.json();
-          const currentRole = Array.isArray(rows) && rows.length > 0 ? rows[0]?.role : null;
-          if (currentRole !== 'admin') {
-            if (res) {
-              const isSecure =
-                process.env?.VERCEL === '1' ||
-                process.env?.NODE_ENV === 'production' ||
-                req.headers?.['x-forwarded-proto'] === 'https';
-              const clearFlags = [
-                'aventura_admin_token=',
-                'HttpOnly',
-                'SameSite=Strict',
-                'Path=/',
-                'Max-Age=0'
-              ];
-              if (isSecure) clearFlags.push('Secure');
-              res.setHeader('Set-Cookie', clearFlags.join('; '));
-              res.status(403).json({
-                error: 'Forbidden',
-                message: 'Admin privileges have been revoked.'
-              });
-            }
-            return null;
+    if (!supabaseUrl || !serviceKey) {
+      if (res) {
+        res.status(503).json({
+          error: 'Service Unavailable',
+          message: 'Unable to verify admin privileges because the authorization database is not configured.'
+        });
+      }
+      return null;
+    }
+
+    try {
+      const dbRes = await fetch(
+        `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(payload.email.trim().toLowerCase())}&select=role`,
+        {
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`
           }
         }
-      } catch {
-        // Non-blocking fallback if transient network error
+      );
+      if (!dbRes.ok) {
+        if (res) {
+          res.status(503).json({
+            error: 'Service Unavailable',
+            message: 'Unable to verify admin privileges right now. Please try again.'
+          });
+        }
+        return null;
       }
+      const rows = await dbRes.json().catch(() => null);
+      const currentRole = Array.isArray(rows) && rows.length > 0 ? rows[0]?.role : null;
+      if (currentRole !== 'admin') {
+        if (res) {
+          const isSecure =
+            process.env?.VERCEL === '1' ||
+            process.env?.NODE_ENV === 'production' ||
+            req.headers?.['x-forwarded-proto'] === 'https';
+          const clearFlags = [
+            'aventura_admin_token=',
+            'HttpOnly',
+            'SameSite=Strict',
+            'Path=/',
+            'Max-Age=0'
+          ];
+          if (isSecure) clearFlags.push('Secure');
+          res.setHeader('Set-Cookie', clearFlags.join('; '));
+          res.status(403).json({
+            error: 'Forbidden',
+            message: 'Admin privileges have been revoked.'
+          });
+        }
+        return null;
+      }
+    } catch {
+      if (res) {
+        res.status(503).json({
+          error: 'Service Unavailable',
+          message: 'Database connection error while verifying admin privileges.'
+        });
+      }
+      return null;
     }
   }
 

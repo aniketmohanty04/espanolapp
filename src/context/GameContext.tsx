@@ -90,7 +90,6 @@ interface GameContextType {
   // Database Auth & Progress
   loginUser: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   registerUser: (email: string, password: string, name: string) => Promise<{ success: boolean; error?: string }>;
-  resetPasswordAndRestart: (email: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
   logoutUser: () => void;
   currentUserEmail: string | null;
 }
@@ -130,14 +129,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const progressRef = useRef<PlayerProgress>(progress);
   progressRef.current = progress;
   
-  // Track whether remote authoritative progress has finished loading from Supabase cloud
+  // Track whether remote authoritative progress / server session check has finished
   const [isRemoteSyncReady, setIsRemoteSyncReady] = useState<boolean>(() => {
-    const sessionEmail = authDatabaseService.getCurrentSessionEmail();
-    if (!sessionEmail || !supabaseService.getConfig().isConfigured) return true;
+    if (!supabaseService.getConfig().isConfigured) return true;
     return false;
   });
 
-  // Seed demo account and load authoritative progress from Supabase cloud on start
+  // Verify HttpOnly server session and load authoritative progress on mount (never trusts localStorage email)
   useEffect(() => {
     authDatabaseService.init().catch(err => console.warn('Auth DB init error:', err));
 
@@ -151,21 +149,31 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.location.hash === '#admin'
     );
 
-    const sessionEmail = authDatabaseService.getCurrentSessionEmail();
-    if (sessionEmail && supabaseService.getConfig().isConfigured) {
-      authDatabaseService.loadUserProgressAsync(sessionEmail).then(remoteProg => {
-        if (remoteProg) {
-          setProgress(reconcileProgression(remoteProg));
+    if (supabaseService.getConfig().isConfigured) {
+      authDatabaseService.restoreServerSession().then(restored => {
+        if (restored) {
+          setCurrentUserEmail(restored.email);
+          setProgress(reconcileProgression(restored.progress));
           if (!isAtAdminRoute) {
             setCurrentScreen('world-map');
+          }
+        } else {
+          setCurrentUserEmail(null);
+          if (!isAtAdminRoute) {
+            setCurrentScreen('auth');
           }
         }
         setIsRemoteSyncReady(true);
       }).catch(err => {
-        console.warn('Failed to load initial Supabase progress:', err);
+        console.warn('Failed to verify server player session:', err);
+        setCurrentUserEmail(null);
+        if (!isAtAdminRoute) {
+          setCurrentScreen('auth');
+        }
         setIsRemoteSyncReady(true);
       });
     } else {
+      const sessionEmail = authDatabaseService.getCurrentSessionEmail();
       setIsRemoteSyncReady(true);
       if (!sessionEmail && !isAtAdminRoute) {
         setCurrentScreen('auth');
@@ -483,20 +491,6 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, error: err?.message || 'Error al registrar la cuenta.' };
     }
   }, [progress]);
-
-  // Database Auth: Reset password when forgotten, reset all game stats to zero, and restart adventure
-  const resetPasswordAndRestart = useCallback(async (email: string, newPassword: string): Promise<{ success: boolean; error?: string }> => {
-    try {
-      const { user, progress: resetProgress } = await authDatabaseService.resetPasswordAndRestart(email, newPassword);
-      setIsRemoteSyncReady(true);
-      setCurrentUserEmail(user.email);
-      setProgress(resetProgress);
-      setCurrentScreen('world-map');
-      return { success: true };
-    } catch (err: any) {
-      return { success: false, error: err?.message || 'Error al restablecer la contraseña.' };
-    }
-  }, []);
 
   // Database Auth: Log out user, save their current progress to Supabase, and return to 1st screen (Login page)
   const logoutUser = useCallback(() => {
@@ -1051,7 +1045,6 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         awardLife,
         loginUser,
         registerUser,
-        resetPasswordAndRestart,
         logoutUser,
         currentUserEmail
       }}

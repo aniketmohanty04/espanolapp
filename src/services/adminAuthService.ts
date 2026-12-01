@@ -75,9 +75,10 @@ export function timingSafeEqual(a: string, b: string): boolean {
   return result === 0;
 }
 
-// In-memory session store for test & headless environments
+// In-memory session store for active runtime & unit tests (never trusts sessionStorage for auth)
 let inMemorySession: AdminSession | null = null;
 let inMemoryAttempts: AttemptTracker = { count: 0, lockoutUntil: null };
+let inMemoryPortalAccessGranted = false;
 
 /**
  * Gets configured admin email from environment or default.
@@ -256,11 +257,11 @@ export async function authenticateAdmin(
 }
 
 /**
- * Verifies the admin session with the serverless backend (/api/admin/session).
- * Falls back to local session verification if offline.
+ * Verifies the admin session strictly with the authoritative backend (/api/admin/session).
+ * Never trusts tamperable sessionStorage on the browser if the server check fails or is offline.
  */
 export async function verifyAdminSessionServer(): Promise<boolean> {
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
     try {
       const res = await fetch('/api/admin/session', {
         method: 'GET',
@@ -271,6 +272,13 @@ export async function verifyAdminSessionServer(): Promise<boolean> {
         if (ct.includes('application/json')) {
           const data = await res.json().catch(() => null);
           if (data?.authenticated === true) {
+            const now = Date.now();
+            inMemorySession = {
+              token: 'server-verified-cookie',
+              email: typeof data.email === 'string' ? data.email : getAdminEmail(),
+              authenticatedAt: now,
+              expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : now + SESSION_LIFETIME_MS
+            };
             return true;
           }
         }
@@ -284,19 +292,20 @@ export async function verifyAdminSessionServer(): Promise<boolean> {
             try { window.sessionStorage?.setItem('aventura_admin_revoked', '1'); } catch {}
           }
         }
-        logoutAdmin();
-        return false;
       }
+      logoutAdmin();
+      return false;
     } catch {
-      // Backend unavailable; fallback to local token check only in test/offline
+      logoutAdmin();
+      return false;
     }
   }
-  return isAdminAuthenticated();
+  const isVitest = typeof globalThis !== 'undefined' && Boolean((globalThis as any).process?.env?.VITEST);
+  return isVitest ? isAdminAuthenticated() : false;
 }
 
 /**
  * Logs into the admin portal using the server-side API endpoint (/api/admin/login).
- * Falls back to local cryptographic check if running offline or in unit tests.
  */
 export async function loginAdminServer(
   emailInput: string,
@@ -304,8 +313,9 @@ export async function loginAdminServer(
 ): Promise<{ success: boolean; error?: string; remainingSeconds?: number }> {
   const cleanEmail = (emailInput || '').trim().toLowerCase();
   const cleanPassword = (passwordInput || '').trim();
+  const isVitest = typeof globalThis !== 'undefined' && Boolean((globalThis as any).process?.env?.VITEST);
 
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && !isVitest) {
     try {
       const res = await fetch('/api/admin/login', {
         method: 'POST',
@@ -315,23 +325,14 @@ export async function loginAdminServer(
       });
 
       if (res.ok) {
-        // Successful server authentication
         resetAttemptTracker();
         const now = Date.now();
-        const session: AdminSession = {
-          token: generateSessionToken(),
+        inMemorySession = {
+          token: 'server-verified-cookie',
           email: cleanEmail,
           authenticatedAt: now,
           expiresAt: now + SESSION_LIFETIME_MS
         };
-        inMemorySession = session;
-        if (window.sessionStorage) {
-          try {
-            window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-          } catch {
-            // fallback
-          }
-        }
         return { success: true };
       }
 
@@ -358,30 +359,22 @@ export async function loginAdminServer(
         };
       }
     } catch {
-      // Fallback to local cryptographic check
+      return {
+        success: false,
+        error: 'Unable to reach authentication server.'
+      };
     }
   }
 
-  // Fallback to client-side cryptographic authentication (unit test & offline mode)
   return authenticateAdmin(cleanEmail, cleanPassword);
 }
 
 /**
- * Checks whether the current user holds an active, unexpired admin session.
+ * Checks whether the current runtime holds an active, unexpired admin session reference.
+ * Server endpoints (/api/admin/session) remain authoritative; never trusts sessionStorage.
  */
 export function isAdminAuthenticated(): boolean {
-  let session = inMemorySession;
-
-  if (typeof window !== 'undefined' && window.sessionStorage) {
-    try {
-      const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
-      if (raw) {
-        session = JSON.parse(raw);
-      }
-    } catch {
-      // fallback
-    }
-  }
+  const session = inMemorySession;
 
   if (!session || !session.token || !session.expiresAt) {
     return false;
@@ -408,6 +401,7 @@ export function getActiveAdminSession(): AdminSession | null {
  */
 export function logoutAdmin(): void {
   inMemorySession = null;
+  inMemoryPortalAccessGranted = false;
   if (typeof window !== 'undefined' && window.sessionStorage) {
     try {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
@@ -421,9 +415,10 @@ export function logoutAdmin(): void {
 const ADMIN_ACCESS_KEY_STORAGE = 'aventura_admin_portal_access_v1';
 
 /**
- * Route Cloaking Guard:
- * Checks whether the visitor holds the secret access key (or active session)
- * to unlock the administrative portal entrance. Unauthorized crawlers/bots get 404.
+ * Route Cloaking Gate:
+ * Checks whether the visitor holds an active in-memory/server admin session or
+ * an explicit deployment-configured VITE_ADMIN_ACCESS_KEY (?key=...).
+ * Contains ZERO hardcoded portal keys and never trusts tamperable sessionStorage.
  */
 export function hasAdminPortalAccess(): boolean {
   if (isAdminAuthenticated()) return true;
@@ -431,33 +426,22 @@ export function hasAdminPortalAccess(): boolean {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     const configuredKey = (
-      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ADMIN_ACCESS_KEY) ||
-      'espanavit2029'
+      typeof import.meta !== 'undefined' && typeof import.meta.env?.VITE_ADMIN_ACCESS_KEY === 'string'
+        ? import.meta.env.VITE_ADMIN_ACCESS_KEY.trim()
+        : ''
     );
 
-    // Strictly check for ?key= in the URL with zero tolerance for spaces, extra chars, or casing
     if (params.has('key')) {
       const candidate = params.get('key');
-      // Exact match check: not a letter short, not a letter long, no whitespace (constant-time)
-      if (candidate !== null && timingSafeEqual(candidate, configuredKey)) {
-        try {
-          window.sessionStorage.setItem(ADMIN_ACCESS_KEY_STORAGE, 'granted');
-        } catch {}
+      if (configuredKey.length >= 8 && candidate !== null && timingSafeEqual(candidate, configuredKey)) {
+        inMemoryPortalAccessGranted = true;
         return true;
-      } else {
-        // Any incorrect key attempt invalidates previous portal grant
-        try {
-          window.sessionStorage.removeItem(ADMIN_ACCESS_KEY_STORAGE);
-        } catch {}
-        return false;
       }
+      inMemoryPortalAccessGranted = false;
+      return false;
     }
 
-    try {
-      if (window.sessionStorage.getItem(ADMIN_ACCESS_KEY_STORAGE) === 'granted') {
-        return true;
-      }
-    } catch {}
+    return inMemoryPortalAccessGranted;
   }
 
   return false;

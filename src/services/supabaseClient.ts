@@ -161,8 +161,8 @@ export const supabaseService = {
 
       cachedClient = createClient(formattedUrl, config.anonKey, {
         auth: {
-          persistSession: true,
-          autoRefreshToken: true
+          persistSession: false,
+          autoRefreshToken: false
         }
       });
       lastClientKey = clientKey;
@@ -174,107 +174,9 @@ export const supabaseService = {
   },
 
   /**
-   * Sign up a player through Supabase Authentication (returns authenticated user id & session)
-   */
-  async signUpAuthUser(
-    email: string,
-    password: string,
-    displayName: string
-  ): Promise<{ userId?: string; hasSession: boolean; error?: string; alreadyRegistered?: boolean }> {
-    const client = this.getClient();
-    if (!client) {
-      return { hasSession: false, error: 'Supabase no está configurado.' };
-    }
-
-    try {
-      const { data, error } = await client.auth.signUp({
-        email: email.trim().toLowerCase(),
-        password,
-        options: {
-          data: { display_name: displayName.trim() }
-        }
-      });
-
-      if (error) {
-        const msg = error.message || '';
-        const alreadyRegistered = /already registered|user already exists/i.test(msg);
-        return { hasSession: false, error: msg, alreadyRegistered };
-      }
-
-      return {
-        userId: data.user?.id,
-        hasSession: Boolean(data.session)
-      };
-    } catch (err: any) {
-      return { hasSession: false, error: err?.message || 'Error de autenticación' };
-    }
-  },
-
-  /**
-   * Sign in a player through Supabase Authentication (switches client role from anon -> authenticated)
-   */
-  async signInAuthUser(
-    email: string,
-    password: string
-  ): Promise<{ userId?: string; email?: string; hasSession: boolean; error?: string; invalidCredentials?: boolean }> {
-    const client = this.getClient();
-    if (!client) {
-      return { hasSession: false, error: 'Supabase no está configurado.' };
-    }
-
-    try {
-      const { data, error } = await client.auth.signInWithPassword({
-        email: email.trim().toLowerCase(),
-        password
-      });
-
-      if (error) {
-        const msg = error.message || '';
-        const invalidCredentials = /invalid login credentials|invalid credentials/i.test(msg);
-        return { hasSession: false, error: msg, invalidCredentials };
-      }
-
-      return {
-        userId: data.user?.id,
-        email: data.user?.email?.toLowerCase(),
-        hasSession: Boolean(data.session)
-      };
-    } catch (err: any) {
-      return { hasSession: false, error: err?.message || 'Error de autenticación' };
-    }
-  },
-
-  /**
-   * Sign out the authenticated Supabase session (reverts client role back to anon)
-   */
-  async signOutAuthUser(): Promise<void> {
-    const client = this.getClient();
-    if (!client) return;
-    try {
-      await client.auth.signOut();
-    } catch {
-      // Ignore signOut errors on offline cleanup
-    }
-  },
-
-  /**
-   * Return the currently authenticated Supabase Auth user (null when anon)
-   */
-  async getAuthSessionUser(): Promise<{ id: string; email: string } | null> {
-    const client = this.getClient();
-    if (!client) return null;
-    try {
-      const { data } = await client.auth.getSession();
-      const user = data?.session?.user;
-      if (!user?.id || !user?.email) return null;
-      return { id: user.id, email: user.email.toLowerCase() };
-    } catch {
-      return null;
-    }
-  },
-
-  /**
-   * Test connection to Supabase and verify the player_progress table is accessible
+   * RLS-safe connectivity diagnostic check.
+   * Uses the authenticated backend health check (/api/player?health=1) instead of
+   * querying player_progress directly from anon clients, preserving strict RLS.
    */
   async testConnection(testUrl?: string, testKey?: string): Promise<{
     success: boolean;
@@ -298,9 +200,10 @@ export const supabaseService = {
     }
 
     // Format & Host validation
+    let parsedUrl: URL;
     try {
-      const parsed = new URL(rawUrl);
-      if (!parsed.hostname || !parsed.hostname.includes('.')) {
+      parsedUrl = new URL(rawUrl);
+      if (!parsedUrl.hostname || !parsedUrl.hostname.includes('.')) {
         return {
           success: false,
           tableReady: false,
@@ -315,61 +218,69 @@ export const supabaseService = {
       };
     }
 
-    let client: SupabaseClient | null = null;
-    try {
-      client = createClient(rawUrl, rawKey);
-    } catch (err: any) {
-      return {
-        success: false,
-        tableReady: false,
-        message: `Error al inicializar cliente de Supabase: ${err?.message || 'Error de configuración'}`
-      };
-    }
-
     const start = performance.now();
     try {
-      // Fast timeout safeguard (2000ms) to ensure UI never hangs on unresolvable hosts
-      const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Tiempo de espera agotado al conectar con Supabase (2s)')), 2000)
-      );
+      // Check server-side RLS-safe diagnostic endpoint first when testing active project or relative API
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 3000) : null;
+      try {
+        if (typeof fetch === 'function') {
+          const activeUrl = (this.getConfig().url || '').trim().replace(/\/+$/, '');
+          const cleanInputUrl = parsedUrl.origin.replace(/\/+$/, '');
+          if (!testUrl || cleanInputUrl === activeUrl) {
+            const healthRes = await fetch('/api/player?health=1', {
+              method: 'GET',
+              credentials: 'include',
+              ...(controller ? { signal: controller.signal } : {})
+            });
+            const latency = Math.max(1, Math.round(performance.now() - start));
+            const data = await healthRes.json().catch(() => null);
+            if (data && typeof data.tableReady === 'boolean') {
+              return {
+                success: Boolean(data.success),
+                tableReady: Boolean(data.tableReady),
+                latencyMs: Number(data.latencyMs ?? latency),
+                message: String(data.message || 'Diagnóstico de base de datos completado.')
+              };
+            }
+          }
 
-      const queryPromise = client
-        .from('player_progress')
-        .select('id')
-        .limit(1);
-
-      const { error } = await Promise.race([queryPromise, timeoutPromise]);
-      const latency = Math.round(performance.now() - start);
-
-      if (error) {
-        // Check if table does not exist
-        if (error.code === '42P01' || error.message?.includes('relation "player_progress" does not exist') || error.message?.includes('does not exist')) {
+          // Fallback public GoTrue health ping (never queries player_progress via anon role)
+          const goTrueRes = await fetch(`${cleanInputUrl}/auth/v1/health`, {
+            method: 'GET',
+            headers: { apikey: rawKey },
+            ...(controller ? { signal: controller.signal } : {})
+          });
+          const latency = Math.max(1, Math.round(performance.now() - start));
+          if (!goTrueRes.ok) {
+            return {
+              success: false,
+              tableReady: false,
+              latencyMs: latency,
+              message: `El servicio de Supabase respondió con estado HTTP ${goTrueRes.status}.`
+            };
+          }
           return {
             success: true,
-            tableReady: false,
+            tableReady: true,
             latencyMs: latency,
-            message: '¡Conexión establecida con Supabase! Sin embargo, la tabla "player_progress" aún no ha sido creada. Ejecuta el archivo SQL provisto en el Editor SQL de Supabase.'
+            message: `¡Conexión segura con Supabase verificada sin exponer datos privados! (${latency}ms)`
           };
         }
-        return {
-          success: false,
-          tableReady: false,
-          latencyMs: latency,
-          message: `Error al consultar la tabla: ${error.message}`
-        };
+      } finally {
+        if (timer) clearTimeout(timer);
       }
 
       return {
-        success: true,
-        tableReady: true,
-        latencyMs: latency,
-        message: `¡Conexión con Supabase exitosa y tabla lista! (${latency}ms)`
+        success: false,
+        tableReady: false,
+        message: 'El cliente HTTP no está disponible para diagnosticar la conexión.'
       };
-    } catch (err: any) {
+    } catch {
       return {
         success: false,
         tableReady: false,
-        message: `Error de red al conectar con Supabase: ${err?.message || 'Host inalcanzable'}`
+        message: 'Error de red al verificar la conexión con Supabase.'
       };
     }
   },
@@ -387,7 +298,7 @@ export const supabaseService = {
 
       const { data, error } = await client
         .from('player_progress')
-        .select('id, email, display_name, password_hash, progress, created_at, updated_at')
+        .select('id, email, display_name, progress, created_at, updated_at')
         .eq('email', normEmail)
         .maybeSingle();
 
@@ -403,7 +314,7 @@ export const supabaseService = {
         id: record.id,
         email: record.email,
         displayName: record.display_name || 'Viajero',
-        passwordHash: record.password_hash,
+        passwordHash: '',
         createdAt: record.created_at || new Date().toISOString(),
         lastLoginAt: record.updated_at || new Date().toISOString()
       };
@@ -428,20 +339,12 @@ export const supabaseService = {
 
     try {
       const normEmail = user.email.toLowerCase().trim();
-      const authUser = await this.getAuthSessionUser();
-      const authoritativeId = (authUser && authUser.email === normEmail) ? authUser.id : user.id;
-
       const record: Record<string, any> = {
-        id: authoritativeId,
+        id: user.id,
         email: normEmail,
         progress,
         updated_at: new Date().toISOString()
       };
-
-      // Only include password_hash if non-empty, preventing accidental wipe/deletion
-      if (user.passwordHash && user.passwordHash.trim().length > 0) {
-        record.password_hash = user.passwordHash.trim();
-      }
 
       // Only update display_name if a valid, personalized name is provided
       if (user.displayName && user.displayName.trim().length > 0 && user.displayName !== 'Viajero' && user.displayName !== 'years') {

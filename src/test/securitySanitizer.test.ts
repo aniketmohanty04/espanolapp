@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { 
   escapeHtml, 
   stripHtml, 
@@ -148,21 +148,45 @@ describe('Security & Input Sanitization Suite', () => {
       }
     });
 
+    it('rejects legacy hardcoded portal keys when VITE_ADMIN_ACCESS_KEY is unset and ignores forged sessionStorage', () => {
+      logoutAdmin();
+      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', '');
+      const mockStorage = new Map<string, string>([
+        ['aventura_admin_portal_access_v1', 'granted'],
+        ['aventura_admin_session_token_v1', JSON.stringify({ token: 'forged', expiresAt: Date.now() + 999999 })]
+      ]);
+      const originalWindow = (globalThis as any).window;
+      (globalThis as any).window = {
+        location: { search: '?key=espanavit2029' },
+        sessionStorage: {
+          getItem: (k: string) => mockStorage.get(k) || null,
+          setItem: (k: string, v: string) => mockStorage.set(k, v),
+          removeItem: (k: string) => mockStorage.delete(k)
+        }
+      };
+      try {
+        expect(hasAdminPortalAccess()).toBe(false);
+      } finally {
+        (globalThis as any).window = originalWindow;
+        vi.unstubAllEnvs();
+      }
+    });
+
     it('strictly rejects any key that is a letter short, long, or has spaces or wrong casing', () => {
       logoutAdmin();
+      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', 'customSecretKey99');
       const mockStorage = new Map<string, string>();
       const originalWindow = (globalThis as any).window;
 
       const testInvalidKeys = [
-        '?key=espanavit202',      // 1 letter short
-        '?key=espanavit20299',    // 1 letter long
-        '?key= espanavit2029',    // leading space
-        '?key=espanavit2029 ',    // trailing space
-        '?key=espanavit 2029',    // internal space
-        '?key=Espanavit2029',     // wrong case
-        '?key=espanavit_2029',    // typo with underscore
-        '?access=espanavit2029',  // wrong param name
-        '?portal=espanavit2029',  // wrong param name
+        '?key=customSecretKey9',    // 1 char short
+        '?key=customSecretKey999',  // 1 char long
+        '?key= customSecretKey99',  // leading space
+        '?key=customSecretKey99 ',  // trailing space
+        '?key=customSecret Key99',  // internal space
+        '?key=CustomSecretKey99',   // wrong case
+        '?access=customSecretKey99',// wrong param name
+        '?portal=customSecretKey99' // wrong param name
       ];
 
       try {
@@ -179,15 +203,17 @@ describe('Security & Input Sanitization Suite', () => {
         }
       } finally {
         (globalThis as any).window = originalWindow;
+        vi.unstubAllEnvs();
       }
     });
 
-    it('grants portal access when ?key=espanavit2029 is provided', () => {
+    it('grants portal access ONLY when explicit deployment VITE_ADMIN_ACCESS_KEY matches cleanly', () => {
       logoutAdmin();
+      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', 'customSecretKey99');
       const mockStorage = new Map<string, string>();
       const originalWindow = (globalThis as any).window;
       (globalThis as any).window = {
-        location: { search: '?key=espanavit2029' },
+        location: { search: '?key=customSecretKey99' },
         sessionStorage: {
           getItem: (k: string) => mockStorage.get(k) || null,
           setItem: (k: string, v: string) => mockStorage.set(k, v),
@@ -198,6 +224,7 @@ describe('Security & Input Sanitization Suite', () => {
         expect(hasAdminPortalAccess()).toBe(true);
       } finally {
         (globalThis as any).window = originalWindow;
+        vi.unstubAllEnvs();
       }
     });
   });

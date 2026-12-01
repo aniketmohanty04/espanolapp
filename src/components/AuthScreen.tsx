@@ -1,22 +1,21 @@
 import React, { useState } from 'react';
-import { Mail, Lock, Eye, EyeOff, User, Sparkles, AlertCircle, CheckCircle2, KeyRound, RotateCcw } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, User, Sparkles, AlertCircle, CheckCircle2, KeyRound } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { sanitizeEmail, sanitizePassword, sanitizeUsername } from '../utils/securitySanitizer';
 
 interface AuthScreenProps {
-  mode: 'login' | 'register' | 'forgot-password';
-  onSwitchMode: (newMode: 'login' | 'register' | 'forgot-password') => void;
+  mode: 'login' | 'register';
+  onSwitchMode: (newMode: 'login' | 'register') => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   mode,
   onSwitchMode
 }) => {
-  const { loginUser, registerUser, resetPasswordAndRestart } = useGame();
+  const { loginUser, registerUser } = useGame();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [name, setName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +51,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         } else {
           setSuccessMsg('¡Bienvenido de vuelta! Cargando tu progreso guardado...');
         }
-      } else if (mode === 'register') {
+      } else {
         const nameRes = sanitizeUsername(name, 50);
         if (!nameRes.isValid) {
           setError(nameRes.error || 'Nombre de usuario no válido.');
@@ -65,20 +64,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           setError(res.error || 'No se pudo crear la cuenta.');
         } else {
           setSuccessMsg('¡Cuenta creada con éxito! Iniciando tu aventura...');
-        }
-      } else {
-        // Forgot password flow
-        if (password !== confirmPassword) {
-          setError('Las contraseñas no coinciden. Por favor, asegúrate de que sean idénticas.');
-          setLoading(false);
-          return;
-        }
-
-        const res = await resetPasswordAndRestart(emailRes.value, passRes.value);
-        if (!res.success) {
-          setError(res.error || 'No se pudo restablecer la contraseña.');
-        } else {
-          setSuccessMsg('¡Contraseña restablecida y valores del juego reiniciados a cero! Comenzando aventura...');
         }
       }
     } catch (err: unknown) {
@@ -112,23 +97,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {/* Card Header & Brand Motif */}
           <div className="text-center mb-6">
             <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-gradient-to-tr from-[#E05615] to-[#F3B33D] flex items-center justify-center text-white shadow-lg shadow-orange-500/30">
-              {mode === 'forgot-password' ? <RotateCcw className="w-6 h-6" /> : <KeyRound className="w-6 h-6" />}
+              <KeyRound className="w-6 h-6" />
             </div>
             
             <p className="text-xs font-black uppercase tracking-widest text-[#E05615] mb-1">¡Aventura Española!</p>
             <h1 className="text-2xl sm:text-3xl font-black font-serif text-[#24140E] tracking-tight">
-              {mode === 'login' 
-                ? 'Sign In' 
-                : mode === 'register' 
-                ? 'Create Account' 
-                : 'Reset Password'}
+              {mode === 'login' ? 'Sign In' : 'Create Account'}
             </h1>
             <p className="text-xs sm:text-sm text-[#7D6B5E] mt-1.5 font-medium leading-relaxed">
-              {mode === 'login' 
-                ? 'Enter your email and password to resume your Spanish adventure right where you left off.' 
-                : mode === 'register'
-                ? 'Create your account to start your journey across the cities of Spain.'
-                : 'Forgot your password? Enter your email and a new password. Your game progress will reset to zero to start fresh.'}
+              {mode === 'login'
+                ? 'Enter your email and password to resume your Spanish adventure right where you left off.'
+                : 'Create your account to start your journey across the cities of Spain.'}
             </p>
           </div>
 
@@ -203,21 +182,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label htmlFor="auth-password" className="block text-xs font-black text-[#524136] uppercase tracking-wider">
-                  {mode === 'forgot-password' ? 'Nueva Contraseña' : 'Contraseña'}
+                  Contraseña
                 </label>
-                {mode === 'login' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setError(null);
-                      setSuccessMsg(null);
-                      onSwitchMode('forgot-password');
-                    }}
-                    className="text-[11px] text-[#B45309] hover:text-[#E05615] font-bold underline transition-colors cursor-pointer"
-                  >
-                    ¿Olvidaste tu contraseña?
-                  </button>
-                )}
               </div>
               <div className="relative">
                 <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8C7A6B]" />
@@ -242,44 +208,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             </div>
 
-            {/* Confirm Password (forgot-password only) */}
-            {mode === 'forgot-password' && (
-              <div>
-                <label htmlFor="auth-confirm-password" className="block text-xs font-black text-[#524136] uppercase tracking-wider mb-1.5">
-                  Confirmar Nueva Contraseña
-                </label>
-                <div className="relative">
-                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8C7A6B]" />
-                  <input
-                    id="auth-confirm-password"
-                    name="confirmPassword"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    autoComplete="new-password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Repite tu nueva contraseña"
-                    className="w-full pl-10 pr-4 py-3 rounded-2xl bg-white border-2 border-[#E0D5C7] text-[#24140E] placeholder-slate-400 focus:border-[#E05615] focus:outline-none transition-colors text-sm font-semibold shadow-xs"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Mode-Specific Notice */}
-            {mode === 'forgot-password' ? (
-              <div className="p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-xs text-[#78350F] flex items-start space-x-2.5">
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div className="font-semibold leading-relaxed">
-                  <strong>Reset to zero:</strong> Resetting your password will reset coins, levels, and streak back to zero to restart your adventure.
-                </div>
-              </div>
-            ) : (
               <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-400/40 text-[11px] text-[#78350F] flex items-center space-x-2">
                 <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
                 <p>
                   Your progress (completed levels, stars, coins, and streak) syncs directly to the cloud.
                 </p>
               </div>
+
+            {mode === 'login' && (
+              <p className="text-center text-xs font-semibold text-[#7D6B5E] bg-[#F5EFE6] border border-[#EADFCF] rounded-xl px-3 py-2">
+                Forgot password? Contact your administrator for assistance.
+              </p>
             )}
 
             {/* Submit Button */}
@@ -292,32 +231,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <span>Checking credentials...</span>
               ) : mode === 'login' ? (
                 <span>Sign In & Load Progress</span>
-              ) : mode === 'register' ? (
-                <span>Create Account & Start</span>
               ) : (
-                <span>Reset Password & Restart</span>
+                <span>Create Account & Start</span>
               )}
             </button>
           </form>
 
           {/* Mode Switcher */}
           <div className="mt-6 pt-5 border-t border-[#EADFCF] text-center text-xs font-semibold text-[#7D6B5E]">
-            {mode === 'forgot-password' ? (
-              <div>
-                <span>¿Recordaste tu contraseña? </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setSuccessMsg(null);
-                    onSwitchMode('login');
-                  }}
-                  className="text-[#E05615] hover:text-[#C2410C] font-black underline transition-colors cursor-pointer ml-1"
-                >
-                  Back to Sign In
-                </button>
-              </div>
-            ) : (
               <div>
                 {mode === 'login' ? '¿Aún no tienes cuenta? ' : '¿Ya tienes una cuenta registrada? '}
                 <button
@@ -332,7 +253,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   {mode === 'login' ? 'Regístrate Aquí' : 'Inicia Sesión'}
                 </button>
               </div>
-            )}
           </div>
 
           {/* Public SEO / Syllabus Navigation Links (no orphan pages) */}

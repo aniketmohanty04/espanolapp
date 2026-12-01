@@ -41,12 +41,13 @@ export const CloudDatabaseModal: React.FC<CloudDatabaseModalProps> = ({ isOpen, 
     if (isOpen) {
       const current = supabaseService.getConfig();
       setConfig(current);
-      setUrlInput(current.url);
-      setKeyInput(current.anonKey);
+      // Never pre-populate sensitive credential strings into DOM inputs
+      setUrlInput(current.source === 'storage' ? current.url : '');
+      setKeyInput('');
       setTestResult(null);
       setSyncResult(null);
 
-      // Auto-test if already configured
+      // Auto-test via server-side RLS-safe diagnostic endpoint if configured
       if (current.isConfigured) {
         setTesting(true);
         supabaseService.testConnection().then(res => {
@@ -69,7 +70,7 @@ export const CloudDatabaseModal: React.FC<CloudDatabaseModalProps> = ({ isOpen, 
   };
 
   const handleTestConnection = async () => {
-    if (!isValidSupabaseUrl(urlInput)) {
+    if (urlInput.trim() && !isValidSupabaseUrl(urlInput)) {
       setTestResult({
         success: false,
         tableReady: false,
@@ -81,7 +82,9 @@ export const CloudDatabaseModal: React.FC<CloudDatabaseModalProps> = ({ isOpen, 
     setTestResult(null);
     setSyncResult(null);
 
-    const res = await supabaseService.testConnection(urlInput, keyInput);
+    const res = urlInput.trim() && keyInput.trim()
+      ? await supabaseService.testConnection(urlInput, keyInput)
+      : await supabaseService.testConnection();
     setTestResult(res);
     setTesting(false);
   };
@@ -105,17 +108,19 @@ export const CloudDatabaseModal: React.FC<CloudDatabaseModalProps> = ({ isOpen, 
       supabaseService.saveConfig(urlInput, keyInput);
       const updated = supabaseService.getConfig();
       setConfig(updated);
+      setKeyInput('');
     }
   };
 
   const handleDisconnect = () => {
     supabaseService.clearConfig();
+    authDatabaseService.logout();
     const updated = supabaseService.getConfig();
     setConfig(updated);
     setUrlInput('');
     setKeyInput('');
     setTestResult(null);
-    setSyncResult('Modo local activado. Los datos se guardan en el almacenamiento local del navegador.');
+    setSyncResult('Caché de configuración local limpiada. La autenticación segura sigue gestionándose en el servidor.');
   };
 
   const handleSyncToCloud = async () => {
@@ -148,10 +153,11 @@ create table if not exists public.player_progress (
 
 create index if not exists player_progress_email_idx on public.player_progress (lower(email));
 alter table public.player_progress enable row level security;
+revoke all on public.player_progress from anon, authenticated;
 
-create policy "Player Self Select Policy" on public.player_progress for select using (auth.uid()::text = id or auth.role() = 'service_role');
-create policy "Player Self Insert Policy" on public.player_progress for insert with check (auth.uid()::text = id or auth.role() = 'service_role');
-create policy "Player Self Update Policy" on public.player_progress for update using (auth.uid()::text = id or auth.role() = 'service_role') with check (auth.uid()::text = id or auth.role() = 'service_role');
+create policy "Backend Service Select Policy" on public.player_progress for select using (auth.role() = 'service_role');
+create policy "Backend Service Insert Policy" on public.player_progress for insert with check (auth.role() = 'service_role');
+create policy "Backend Service Update Policy" on public.player_progress for update using (auth.role() = 'service_role') with check (auth.role() = 'service_role');
 create policy "Disallow Client Delete Policy" on public.player_progress for delete using (auth.role() = 'service_role');`;
 
   const handleCopySql = () => {
@@ -280,7 +286,7 @@ create policy "Disallow Client Delete Policy" on public.player_progress for dele
               <button
                 type="button"
                 onClick={handleTestConnection}
-                disabled={testing || !urlInput.trim() || !keyInput.trim()}
+                disabled={testing}
                 className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200 disabled:opacity-50 text-stone-800 font-bold text-xs rounded-xl border-2 border-[#24140E]/30 flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 {testing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5 text-amber-600" />}

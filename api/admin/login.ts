@@ -3,62 +3,28 @@
 
 // @ts-ignore Node built-in module in Vercel serverless runtime
 import crypto from 'node:crypto';
-import { signAdminToken, applyAdminCors, type AdminTokenPayload } from './requireAdmin.js';
+import { signAdminToken, applyAdminCors, checkActionRateLimitDb, type AdminTokenPayload } from './requireAdmin.js';
 
 declare const process: any;
 declare const Buffer: any;
 
-// In-memory rate limiting map (IP and IP+Email based)
-interface RateLimitRecord {
-  attempts: number;
-  firstAttemptAt: number;
-}
-const rateLimitStore = new Map<string, RateLimitRecord>();
-
 const MAX_ATTEMPTS = 10;
-const MAX_RATE_LIMIT_ENTRIES = 5000;
-const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const WINDOW_SECONDS = 15 * 60; // 15 minutes
 const SESSION_LIFETIME_MS = 2 * 60 * 60 * 1000; // 2 hours
 
-function checkRateLimit(key: string): { allowed: boolean; remaining: number; resetSeconds: number } {
-  const now = Date.now();
-  if (rateLimitStore.size >= MAX_RATE_LIMIT_ENTRIES) {
-    for (const [k, v] of rateLimitStore.entries()) {
-      if (now - v.firstAttemptAt > WINDOW_MS) {
-        rateLimitStore.delete(k);
+async function clearAdminLoginRateLimit(supabaseUrl: string, serviceKey: string, key: string): Promise<void> {
+  if (!supabaseUrl || !serviceKey) return;
+  try {
+    await fetch(
+      `${supabaseUrl}/rest/v1/gemini_rate_limits?user_id=eq.${encodeURIComponent(key)}&api_name=eq.admin_login_pair`,
+      {
+        method: 'DELETE',
+        headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }
       }
-    }
-    if (rateLimitStore.size >= MAX_RATE_LIMIT_ENTRIES) {
-      const oldestKey = rateLimitStore.keys().next().value;
-      if (oldestKey) rateLimitStore.delete(oldestKey);
-    }
+    );
+  } catch {
+    // Non-blocking
   }
-  const record = rateLimitStore.get(key);
-
-  if (!record) {
-    rateLimitStore.set(key, { attempts: 1, firstAttemptAt: now });
-    return { allowed: true, remaining: MAX_ATTEMPTS - 1, resetSeconds: Math.ceil(WINDOW_MS / 1000) };
-  }
-
-  // Check if window expired
-  if (now - record.firstAttemptAt > WINDOW_MS) {
-    rateLimitStore.set(key, { attempts: 1, firstAttemptAt: now });
-    return { allowed: true, remaining: MAX_ATTEMPTS - 1, resetSeconds: Math.ceil(WINDOW_MS / 1000) };
-  }
-
-  // Inside window
-  record.attempts += 1;
-  const resetSeconds = Math.max(1, Math.ceil((WINDOW_MS - (now - record.firstAttemptAt)) / 1000));
-
-  if (record.attempts > MAX_ATTEMPTS) {
-    return { allowed: false, remaining: 0, resetSeconds };
-  }
-
-  return { allowed: true, remaining: MAX_ATTEMPTS - record.attempts, resetSeconds };
-}
-
-function clearRateLimit(key: string): void {
-  rateLimitStore.delete(key);
 }
 
 // Write to Supabase audit_log table if configured
@@ -146,11 +112,43 @@ export default async function handler(req: any, res: any) {
       'unknown';
     const clientIp = rawIp.toString().split(',')[0].trim();
 
-    const ipLimit = checkRateLimit(`ip:${clientIp}`);
-    const emailLimit = checkRateLimit(`ip_email:${clientIp}:${email}`);
+    const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+    const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    if (!supabaseUrl || !serviceKey) {
+      return res.status(503).json({
+        error: 'Service Unavailable',
+        message: 'Database authentication service is not configured.'
+      });
+    }
+
+    const [ipLimit, emailLimit] = await Promise.all([
+      checkActionRateLimitDb({
+        supabaseUrl,
+        serviceKey,
+        bucketKey: `ip:${clientIp}`,
+        apiName: 'admin_login_ip',
+        maxRequests: MAX_ATTEMPTS * 2,
+        windowSeconds: WINDOW_SECONDS
+      }),
+      checkActionRateLimitDb({
+        supabaseUrl,
+        serviceKey,
+        bucketKey: `ip_email:${clientIp}:${email}`,
+        apiName: 'admin_login_pair',
+        maxRequests: MAX_ATTEMPTS,
+        windowSeconds: WINDOW_SECONDS
+      })
+    ]);
+
+    if (!ipLimit.ok || !emailLimit.ok) {
+      return res.status(503).json({
+        error: 'Service Unavailable',
+        message: 'Rate limit verification is temporarily unavailable. Please try again shortly.'
+      });
+    }
 
     if (!ipLimit.allowed || !emailLimit.allowed) {
-      const reset = Math.max(ipLimit.resetSeconds, emailLimit.resetSeconds);
+      const reset = Math.max(ipLimit.resetInSeconds, emailLimit.resetInSeconds);
       res.setHeader('Retry-After', reset.toString());
       await recordAuditLog(email, 'admin_login_rate_limited', { ip: clientIp, resetSeconds: reset });
       return res.status(429).json({
@@ -159,31 +157,34 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-  // Fetch admin credentials from Supabase or server environment
-  const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  // Fetch admin credentials strictly from Supabase (fail closed if DB lookup fails)
   let userRecord: { id: string; email: string; password_hash: string; role: string } | null = null;
 
-  if (supabaseUrl && serviceKey) {
-    try {
-      const response = await fetch(
-        `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(email)}&select=id,email,password_hash,role`,
-        {
-          headers: {
-            'apikey': serviceKey,
-            'Authorization': `Bearer ${serviceKey}`
-          }
-        }
-      );
-      if (response.ok) {
-        const users = await response.json();
-        if (Array.isArray(users) && users.length > 0) {
-          userRecord = users[0];
+  try {
+    const response = await fetch(
+      `${supabaseUrl}/rest/v1/player_progress?email=eq.${encodeURIComponent(email)}&select=id,email,password_hash,role`,
+      {
+        headers: {
+          'apikey': serviceKey,
+          'Authorization': `Bearer ${serviceKey}`
         }
       }
-    } catch (err) {
-      console.warn('Database lookup error in admin login:', err);
+    );
+    if (!response.ok) {
+      return res.status(503).json({
+        error: 'Service Unavailable',
+        message: 'Unable to verify administrator credentials against database.'
+      });
     }
+    const users = await response.json().catch(() => null);
+    if (Array.isArray(users) && users.length > 0) {
+      userRecord = users[0];
+    }
+  } catch {
+    return res.status(503).json({
+      error: 'Service Unavailable',
+      message: 'Database error while verifying administrator credentials.'
+    });
   }
 
   // Administrative email from server env (or default 'admin@aventura.es'); secret strictly from server env
@@ -219,8 +220,9 @@ function verifyStoredPassword(password: string, storedHash: string): boolean {
   return safeConstantTimeEqual(hash, storedHash);
 }
 
-  if (userRecord && userRecord.role === 'admin') {
-    if (verifyStoredPassword(password, userRecord.password_hash)) {
+  if (userRecord) {
+    // If a DB record exists for this email, it MUST hold role === 'admin' (no fallthrough to env secret!)
+    if (userRecord.role === 'admin' && verifyStoredPassword(password, userRecord.password_hash)) {
       isAuthenticated = true;
       authenticatedUserId = userRecord.id;
       authenticatedRole = 'admin';
@@ -259,7 +261,7 @@ function verifyStoredPassword(password: string, storedHash: string): boolean {
   }
 
   // SUCCESS: Reset rate limit for this IP+email
-  clearRateLimit(`ip_email:${clientIp}:${email}`);
+  await clearAdminLoginRateLimit(supabaseUrl, serviceKey, `ip_email:${clientIp}:${email}`);
 
   // Regenerate Session ID to prevent Session Fixation
   const sessionId = crypto.randomUUID();

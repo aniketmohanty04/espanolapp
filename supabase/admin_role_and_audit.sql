@@ -75,34 +75,25 @@ create policy "Allow service role audit read" on public.audit_log
 -- Revoke client permissions
 revoke update, delete on public.audit_log from anon, authenticated;
 
--- 6. Strict Player Progress RLS Policies (Player isolation)
+-- 6. Strict Player Progress RLS Policies (Service Role / Backend API only)
+revoke all on public.player_progress from public, anon, authenticated;
+grant all on public.player_progress to service_role;
+
 drop policy if exists "Users own progress select" on public.player_progress;
 create policy "Users own progress select" on public.player_progress
   for select
-  using (
-    auth.uid()::text = id 
-    or auth.role() = 'service_role'
-  );
+  using (auth.role() = 'service_role');
 
 drop policy if exists "Users own progress update" on public.player_progress;
 create policy "Users own progress update" on public.player_progress
   for update
-  using (
-    auth.uid()::text = id 
-    or auth.role() = 'service_role'
-  )
-  with check (
-    auth.uid()::text = id 
-    or auth.role() = 'service_role'
-  );
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
 
 drop policy if exists "Users own progress insert" on public.player_progress;
 create policy "Users own progress insert" on public.player_progress
   for insert
-  with check (
-    auth.uid()::text = id 
-    or auth.role() = 'service_role'
-  );
+  with check (auth.role() = 'service_role');
 
 -- ====================================================================
 -- HOW TO CREATE THE FIRST ADMIN (RUN MANUALLY IN SUPABASE SQL EDITOR)
