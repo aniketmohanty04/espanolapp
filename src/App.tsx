@@ -31,6 +31,20 @@ import { loadCloudCurriculum } from './services/adminCurriculumService';
 import { getCityById, getLevelById, getNextCity, ALL_CITIES } from './data/citiesData';
 import { Level } from './types';
 
+// Deduplicate initial URL ?key= verification across React StrictMode double-mounts
+let pendingUrlPortalKey: string | null = null;
+let pendingUrlPortalPromise: Promise<boolean> | null = null;
+
+function verifyUrlPortalKeyOnce(rawKey: string): Promise<boolean> {
+  if (!pendingUrlPortalPromise || (rawKey && pendingUrlPortalKey !== rawKey)) {
+    pendingUrlPortalKey = rawKey;
+    pendingUrlPortalPromise = loginAdminWithKeyServer(rawKey)
+      .then((res) => Boolean(res.success && res.portalUnlocked))
+      .catch(() => false);
+  }
+  return pendingUrlPortalPromise;
+}
+
 const GameMain: React.FC = () => {
   const { 
     progress, 
@@ -218,10 +232,10 @@ const GameMain: React.FC = () => {
         return;
       }
       setAdminServerVerified(false);
-      if (urlKey !== null && urlKey.trim().length > 0) {
-        const portalRes = await loginAdminWithKeyServer(urlKey);
+      if ((urlKey !== null && urlKey.trim().length > 0) || pendingUrlPortalPromise) {
+        const unlocked = await verifyUrlPortalKeyOnce((urlKey || pendingUrlPortalKey || '').trim());
         if (!mounted) return;
-        setAdminPortalUnlocked(Boolean(portalRes.success && portalRes.portalUnlocked));
+        setAdminPortalUnlocked(unlocked);
         return;
       }
       const portalOk = await verifyAdminPortalServer();
@@ -349,6 +363,8 @@ const GameMain: React.FC = () => {
       <AdminScreen
         initialScreen={adminInitial}
         onPortalLocked={() => {
+          pendingUrlPortalKey = null;
+          pendingUrlPortalPromise = null;
           setAdminServerVerified(false);
           setAdminPortalUnlocked(false);
         }}
