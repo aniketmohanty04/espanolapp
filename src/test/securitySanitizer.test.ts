@@ -123,74 +123,24 @@ describe('Security & Input Sanitization Suite', () => {
     });
   });
 
-  describe('5. Admin Route Cloaking Gate', () => {
-    it('denies portal access if unauthenticated and no secret access key is present', () => {
+  describe('5. Admin Access Control & URL Query Key Rejection', () => {
+    it('denies portal access when unauthenticated', () => {
       logoutAdmin();
       expect(hasAdminPortalAccess()).toBe(false);
     });
 
-    it('rejects generic or outdated keys like ?key=admin', () => {
+    it('never grants access from URL query parameters (?key=...) even when an env key exists', () => {
       logoutAdmin();
-      const mockStorage = new Map<string, string>();
-      const originalWindow = (globalThis as any).window;
-      (globalThis as any).window = {
-        location: { search: '?key=admin' },
-        sessionStorage: {
-          getItem: (k: string) => mockStorage.get(k) || null,
-          setItem: (k: string, v: string) => mockStorage.set(k, v),
-          removeItem: (k: string) => mockStorage.delete(k)
-        }
-      };
-      try {
-        expect(hasAdminPortalAccess()).toBe(false);
-      } finally {
-        (globalThis as any).window = originalWindow;
-      }
-    });
-
-    it('rejects legacy hardcoded portal keys when VITE_ADMIN_ACCESS_KEY is unset and ignores forged sessionStorage', () => {
-      logoutAdmin();
-      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', '');
+      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', 'customSecretKey99');
       const mockStorage = new Map<string, string>([
         ['aventura_admin_portal_access_v1', 'granted'],
         ['aventura_admin_session_token_v1', JSON.stringify({ token: 'forged', expiresAt: Date.now() + 999999 })]
       ]);
       const originalWindow = (globalThis as any).window;
-      (globalThis as any).window = {
-        location: { search: '?key=espanavit2029' },
-        sessionStorage: {
-          getItem: (k: string) => mockStorage.get(k) || null,
-          setItem: (k: string, v: string) => mockStorage.set(k, v),
-          removeItem: (k: string) => mockStorage.delete(k)
-        }
-      };
-      try {
-        expect(hasAdminPortalAccess()).toBe(false);
-      } finally {
-        (globalThis as any).window = originalWindow;
-        vi.unstubAllEnvs();
-      }
-    });
-
-    it('strictly rejects any key that is a letter short, long, or has spaces or wrong casing', () => {
-      logoutAdmin();
-      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', 'customSecretKey99');
-      const mockStorage = new Map<string, string>();
-      const originalWindow = (globalThis as any).window;
-
-      const testInvalidKeys = [
-        '?key=customSecretKey9',    // 1 char short
-        '?key=customSecretKey999',  // 1 char long
-        '?key= customSecretKey99',  // leading space
-        '?key=customSecretKey99 ',  // trailing space
-        '?key=customSecret Key99',  // internal space
-        '?key=CustomSecretKey99',   // wrong case
-        '?access=customSecretKey99',// wrong param name
-        '?portal=customSecretKey99' // wrong param name
-      ];
+      const testUrls = ['?key=admin', '?key=espanavit2029', '?key=customSecretKey99'];
 
       try {
-        for (const search of testInvalidKeys) {
+        for (const search of testUrls) {
           (globalThis as any).window = {
             location: { search },
             sessionStorage: {
@@ -207,24 +157,22 @@ describe('Security & Input Sanitization Suite', () => {
       }
     });
 
-    it('grants portal access ONLY when explicit deployment VITE_ADMIN_ACCESS_KEY matches cleanly', () => {
+    it('grants access strictly when an active admin session is verified', async () => {
       logoutAdmin();
-      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', 'customSecretKey99');
-      const mockStorage = new Map<string, string>();
-      const originalWindow = (globalThis as any).window;
-      (globalThis as any).window = {
-        location: { search: '?key=customSecretKey99' },
-        sessionStorage: {
-          getItem: (k: string) => mockStorage.get(k) || null,
-          setItem: (k: string, v: string) => mockStorage.set(k, v),
-          removeItem: (k: string) => mockStorage.delete(k)
-        }
-      };
+      expect(hasAdminPortalAccess()).toBe(false);
+      vi.stubGlobal('fetch', vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, user: { email: 'admin@aventura.es', role: 'admin' } })
+      }) as any));
       try {
+        const { loginAdminWithKeyServer } = await import('../services/adminAuthService');
+        const loginRes = await loginAdminWithKeyServer('validServerKey2026!');
+        expect(loginRes.success).toBe(true);
         expect(hasAdminPortalAccess()).toBe(true);
       } finally {
-        (globalThis as any).window = originalWindow;
-        vi.unstubAllEnvs();
+        logoutAdmin();
+        vi.unstubAllGlobals();
       }
     });
   });

@@ -172,6 +172,20 @@ supabase functions deploy assess-pronunciation
 
 ---
 
+### Server-Side Admin Portal Setup (`/admin/login`)
+
+1. Configure **server-only** environment variables in Vercel (never prefix with `VITE_` and never place access keys in `?key=` URL parameters):
+   ```env
+   ADMIN_ACCESS_KEY=your_strong_admin_access_key
+   ADMIN_JWT_SECRET=your_long_random_hmac_secret
+   PLAYER_SESSION_SECRET=your_long_random_player_secret
+   SUPABASE_URL=https://your-project.supabase.co
+   SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+   ```
+2. Navigate directly to **`/admin/login`** and enter `ADMIN_ACCESS_KEY` into the login form. The browser submits the key over HTTPS JSON `POST /api/admin/login`, where the server validates it in constant time against `process.env.ADMIN_ACCESS_KEY`, enforces PostgreSQL rate limiting (`check_action_rate_limit`), and issues a signed `HttpOnly` `aventura_admin_token` session cookie.
+
+---
+
 ### Installation & Run
 ```bash
 # Clone or navigate to the repository

@@ -3,8 +3,10 @@ import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { GameProvider } from '../context/GameContext';
 import { AuthScreen } from '../components/AuthScreen';
+import { AdminScreen } from '../components/AdminScreen';
 import playerHandler, { hashPasswordServer, verifyPasswordServer, signPlayerSessionToken } from '../../api/player';
 import adminLoginHandler from '../../api/admin/login';
+import adminSessionHandler from '../../api/admin/session';
 import superAdminHandler from '../../api/admin/superadmin';
 import assignmentsHandler from '../../api/admin/assignments';
 import caminoChatHandler from '../../api/camino-chat';
@@ -12,6 +14,7 @@ import spanishTtsHandler from '../../api/spanish-tts';
 import { requireAdmin, applyAdminCors, signAdminToken } from '../../api/admin/requireAdmin';
 import {
   verifyAdminSessionServer,
+  loginAdminWithKeyServer,
   isAdminAuthenticated,
   hasAdminPortalAccess,
   logoutAdmin
@@ -68,6 +71,7 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       ADMIN_JWT_SECRET: adminSecret,
       PLAYER_SESSION_SECRET: playerSecret,
       ADMIN_EMAIL: 'rootadmin@aventura.es',
+      ADMIN_ACCESS_KEY: 'ServerOnlyAdminKey2026!',
       ADMIN_SECRET_KEY: 'RootAdminSecret2026!',
       SUPER_ADMIN_USERNAME: 'master_sa',
       SUPER_ADMIN_PASSWORD: 'MasterSuperSecretPassword!',
@@ -552,17 +556,9 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     };
     try {
       expect(isAdminAuthenticated()).toBe(false);
-      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', '');
+      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', 'legacyClientKeyIgnored');
       expect(hasAdminPortalAccess()).toBe(false);
       expect(await verifyAdminSessionServer()).toBe(false);
-
-      // Valid configured portal key stays valid even if verifyAdminSessionServer returns 401 before login
-      vi.stubEnv('VITE_ADMIN_ACCESS_KEY', 'validPortalSecret2026');
-      (globalThis as any).window.location = { search: '?key=validPortalSecret2026' };
-      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 }) as any));
-      expect(hasAdminPortalAccess()).toBe(true);
-      expect(await verifyAdminSessionServer()).toBe(false);
-      expect(hasAdminPortalAccess()).toBe(true);
     } finally {
       (globalThis as any).window = origWindow;
       vi.unstubAllEnvs();
@@ -955,5 +951,123 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     } finally {
       (globalThis as any).localStorage = origLS;
     }
+  });
+
+  it('10. Key-only Admin Authentication: AdminScreen key form, server-side ADMIN_ACCESS_KEY validation, URL query rejection, rate limit, and session enforcement', async () => {
+    const html = renderToString(<AdminScreen initialScreen="admin-login" onBackToGame={() => {}} />);
+    expect(html).toContain('Admin Access Key');
+    expect(html).toContain('type="password"');
+    expect(html).not.toContain('Admin Email');
+    expect(html).not.toContain('ServerOnlyAdminKey2026!');
+
+    // Reject URL query string ?key=...
+    const queryKeyRes = createMockRes();
+    await adminLoginHandler({
+      method: 'POST',
+      url: '/api/admin/login?key=ServerOnlyAdminKey2026!',
+      query: { key: 'ServerOnlyAdminKey2026!' },
+      headers: { 'content-type': 'application/json' },
+      body: { accessKey: 'ServerOnlyAdminKey2026!' }
+    }, queryKeyRes);
+    expect(queryKeyRes.statusCode).toBe(400);
+
+    // Rate-limit tracking & audit mocks
+    let keyAttempts = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.includes('/rest/v1/rpc/check_action_rate_limit')) {
+        keyAttempts += 1;
+        return {
+          ok: true,
+          json: async () => [{
+            allowed: keyAttempts <= 10,
+            current_count: keyAttempts,
+            remaining_calls: Math.max(0, 10 - keyAttempts),
+            reset_in_seconds: 900
+          }]
+        } as any;
+      }
+      if (u.includes('/rest/v1/gemini_rate_limits') && init?.method === 'DELETE') {
+        keyAttempts = 0;
+        return { ok: true } as any;
+      }
+      if (u.includes('/rest/v1/audit_log') && init?.method === 'POST') {
+        return { ok: true } as any;
+      }
+      return { ok: true, json: async () => [] } as any;
+    }));
+
+    // Wrong key returns 401 without setting cookie, and 11th attempt locks out with 429
+    for (let i = 1; i <= 10; i++) {
+      const wrongRes = createMockRes();
+      await adminLoginHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.77' },
+        body: { accessKey: `wrong-key-${i}` }
+      }, wrongRes);
+      expect(wrongRes.statusCode).toBe(401);
+      expect(wrongRes.headers['set-cookie']).toBeUndefined();
+    }
+    const lockedRes = createMockRes();
+    await adminLoginHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.77' },
+      body: { accessKey: 'ServerOnlyAdminKey2026!' }
+    }, lockedRes);
+    expect(lockedRes.statusCode).toBe(429);
+
+    // Fails closed (503) when ADMIN_ACCESS_KEY is unset on server
+    keyAttempts = 0;
+    delete process.env.ADMIN_ACCESS_KEY;
+    const unconfiguredRes = createMockRes();
+    await adminLoginHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { accessKey: 'ServerOnlyAdminKey2026!' }
+    }, unconfiguredRes);
+    expect(unconfiguredRes.statusCode).toBe(503);
+
+    // Valid ADMIN_ACCESS_KEY returns 200, sets HttpOnly cookie, and authorizes /api/admin/session & requireAdmin
+    process.env.ADMIN_ACCESS_KEY = 'ServerOnlyAdminKey2026!';
+    const validRes = createMockRes();
+    await adminLoginHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.88' },
+      body: { accessKey: 'ServerOnlyAdminKey2026!' }
+    }, validRes);
+    expect(validRes.statusCode).toBe(200);
+    expect(validRes.jsonBody.success).toBe(true);
+    const cookieHeader = String(validRes.headers['set-cookie']);
+    expect(cookieHeader).toContain('aventura_admin_token=');
+    expect(cookieHeader).toContain('HttpOnly');
+
+    const adminCookie = cookieHeader.split(';')[0];
+    const sessionRes = createMockRes();
+    await adminSessionHandler({
+      method: 'GET',
+      headers: { cookie: adminCookie }
+    }, sessionRes);
+    expect(sessionRes.statusCode).toBe(200);
+    expect(sessionRes.jsonBody.authenticated).toBe(true);
+    expect(sessionRes.jsonBody.role).toBe('admin');
+
+    // Client login helper submits key in JSON POST body (never query string)
+    let postedBody = '';
+    let postedUrl = '';
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      postedUrl = String(url);
+      postedBody = String(init?.body || '');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, user: { email: 'rootadmin@aventura.es', role: 'admin' } })
+      } as any;
+    }));
+    const clientRes = await loginAdminWithKeyServer('ServerOnlyAdminKey2026!');
+    expect(clientRes.success).toBe(true);
+    expect(postedUrl).toBe('/api/admin/login');
+    expect(postedUrl).not.toContain('key=');
+    expect(JSON.parse(postedBody)).toEqual({ accessKey: 'ServerOnlyAdminKey2026!' });
+    expect(isAdminAuthenticated()).toBe(true);
   });
 });

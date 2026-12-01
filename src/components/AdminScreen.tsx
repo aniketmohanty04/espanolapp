@@ -7,10 +7,8 @@ import {
   DifficultyTier 
 } from '../types';
 import { 
-  isAdminAuthenticated, 
   getActiveAdminSession,
-  authenticateAdmin, 
-  loginAdminServer,
+  loginAdminWithKeyServer,
   verifyAdminSessionServer,
   clearAdminSession,
   logoutAdmin, 
@@ -96,8 +94,7 @@ interface AdminScreenProps {
 export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialScreen }) => {
   // Auth state — always verify with server before unlocking dashboard UI
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
-  const [emailInput, setEmailInput] = useState<string>('');
-  const [passwordInput, setPasswordInput] = useState<string>('');
+  const [accessKeyInput, setAccessKeyInput] = useState<string>('');
   const [authError, setAuthError] = useState<string | null>(() => {
     if (typeof window !== 'undefined' && window.sessionStorage?.getItem('aventura_admin_revoked') === '1') {
       return 'Access revoked: Your admin access has been revoked.';
@@ -123,29 +120,29 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
             ? 'Access revoked: Your admin access has been revoked.'
             : 'Invalid credentials or insufficient privileges.'
         );
-        if (typeof window !== 'undefined' && window.location.pathname !== '/admin/login') {
-          window.history.replaceState(null, '', `/admin/login${window.location.search || ''}`);
+        if (typeof window !== 'undefined' && (window.location.pathname !== '/admin/login' || window.location.search.includes('key='))) {
+          window.history.replaceState(null, '', '/admin/login');
         }
       } else if (!valid && typeof window !== 'undefined' && window.sessionStorage?.getItem('aventura_admin_revoked') === '1') {
         setAuthError('Access revoked: Your admin access has been revoked.');
-      } else if (valid && typeof window !== 'undefined' && window.location.pathname !== '/admin/dashboard') {
+      } else if (valid && typeof window !== 'undefined' && (window.location.pathname !== '/admin/dashboard' || window.location.search.includes('key='))) {
         window.history.replaceState(null, '', '/admin/dashboard');
       }
     });
     return () => { isMounted = false; };
   }, [initialScreen]);
 
-  // Keep route pathname in sync with authentication state
+  // Keep route pathname in sync with authentication state (never expose keys in URL query strings)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (isAuthenticated) {
       try { window.sessionStorage?.removeItem('aventura_admin_revoked'); } catch {}
-      if (window.location.pathname !== '/admin/dashboard') {
+      if (window.location.pathname !== '/admin/dashboard' || window.location.search.includes('key=')) {
         window.history.replaceState(null, '', '/admin/dashboard');
       }
     } else {
-      if (window.location.pathname !== '/admin/login') {
-        window.history.replaceState(null, '', `/admin/login${window.location.search || ''}`);
+      if (window.location.pathname !== '/admin/login' || window.location.search.includes('key=')) {
+        window.history.replaceState(null, '', '/admin/login');
       }
     }
   }, [isAuthenticated]);
@@ -590,24 +587,25 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     return selectedCity.levels.find(l => l.id === selectedLevelId) || selectedCity.levels[0] || null;
   }, [selectedCity, selectedLevelId]);
 
-  // Handle Login
+  // Handle Key-Only Admin Login (validated strictly server-side against ADMIN_ACCESS_KEY)
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmittingAuth(true);
     setAuthError(null);
 
-    const result = await loginAdminServer(emailInput, passwordInput);
+    const submittedKey = accessKeyInput;
+    setAccessKeyInput('');
+    const result = await loginAdminWithKeyServer(submittedKey);
     setIsSubmittingAuth(false);
 
     if (result.success) {
       setIsAuthenticated(true);
-      setPasswordInput('');
       if (typeof window !== 'undefined') {
         window.history.replaceState(null, '', '/admin/dashboard');
       }
       refreshCurriculum();
     } else {
-      setAuthError(result.error || 'Invalid credentials or insufficient privileges.');
+      setAuthError(result.error || 'Invalid admin access key.');
       if (result.remainingSeconds) {
         setLockoutSeconds(result.remainingSeconds);
       }
@@ -625,9 +623,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
     }
     clearAdminSession();
     setIsAuthenticated(false);
-    setPasswordInput('');
+    setAccessKeyInput('');
     if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', `/admin/login${window.location.search || ''}`);
+      window.history.replaceState(null, '', '/admin/login');
     }
   };
 
@@ -850,31 +848,19 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-[#4A3B32] mb-1">
-                Admin Email
+              <label htmlFor="admin-access-key" className="block text-xs font-bold text-[#4A3B32] mb-1">
+                Admin Access Key
               </label>
               <input
-                type="email"
-                required
-                value={emailInput}
-                onChange={(e) => setEmailInput(e.target.value)}
-                disabled={lockoutSeconds > 0 || isSubmittingAuth}
-                placeholder="Enter your admin email"
-                className="w-full px-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#4A3B32] mb-1">
-                Admin Secret Password
-              </label>
-              <input
+                id="admin-access-key"
+                name="accessKey"
                 type="password"
                 required
-                value={passwordInput}
-                onChange={(e) => setPasswordInput(e.target.value)}
+                autoComplete="current-password"
+                value={accessKeyInput}
+                onChange={(e) => setAccessKeyInput(e.target.value)}
                 disabled={lockoutSeconds > 0 || isSubmittingAuth}
-                placeholder="••••••••••••"
+                placeholder="Enter server-configured admin access key"
                 className="w-full px-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
               />
             </div>
@@ -889,8 +875,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
                 {lockoutSeconds > 0 
                   ? `Locked (${lockoutSeconds}s)` 
                   : isSubmittingAuth 
-                  ? 'Verifying...' 
-                  : 'Sign In to Admin Panel'}
+                  ? 'Verifying Key...' 
+                  : 'Unlock Admin Panel'}
               </span>
             </button>
           </form>
@@ -905,7 +891,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, initialS
             </button>
 
             <span className="text-[10px] text-[#A89A8E]">
-              SHA-256 + Salt • RLS Hardened
+              Server Key Verification • RLS Hardened
             </span>
           </div>
         </div>
