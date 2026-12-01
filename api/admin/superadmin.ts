@@ -155,6 +155,71 @@ export default async function handler(req: any, res: any) {
     const url: string = req.url || '';
     const action: string = String(req.query?.action || '').toLowerCase();
 
+    // ── GET /api/admin/superadmin?action=check-path&path=... ─────────────────
+    // Verifies whether a path matches the server-side SUPER_ADMIN_PATH without
+    // exposing the secret path in client JS bundles, HTML files, or robots.txt.
+    if (req.method === 'GET' && action === 'check-path') {
+      const rawCandidate = typeof req.query?.path === 'string'
+        ? req.query.path
+        : (() => {
+            try {
+              return new URL(url, 'http://localhost').searchParams.get('path') || '';
+            } catch {
+              return '';
+            }
+          })();
+      const normalizedCandidate = '/' + String(rawCandidate || '').trim().replace(/^\/+|\/+$/g, '');
+      if (!rawCandidate || normalizedCandidate === '/' || normalizedCandidate === '/superadmin' || normalizedCandidate.length > 128) {
+        return res.status(404).json({ authorized: false });
+      }
+
+      const rawIp =
+        req.headers?.['x-vercel-forwarded-for'] ||
+        req.headers?.['x-real-ip'] ||
+        req.headers?.['x-forwarded-for'] ||
+        req.socket?.remoteAddress ||
+        'unknown';
+      const clientIp = rawIp.toString().split(',')[0].trim();
+
+      const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+      const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+      const pathRl = await checkActionRateLimitDb({
+        supabaseUrl,
+        serviceKey,
+        bucketKey: `sa_path:${clientIp}`,
+        apiName: 'superadmin_path_check',
+        maxRequests: 30,
+        windowSeconds: RL_WIN_SEC
+      });
+      if (!pathRl.ok) {
+        return res.status(503).json({ authorized: false });
+      }
+      if (!pathRl.allowed) {
+        res.setHeader('Retry-After', String(pathRl.resetInSeconds));
+        return res.status(429).json({ authorized: false });
+      }
+
+      const configuredPathRaw = (process.env.SUPER_ADMIN_PATH || '').trim();
+      if (!configuredPathRaw) {
+        return res.status(404).json({ authorized: false });
+      }
+      const expectedPath = '/' + configuredPathRaw.replace(/^\/+|\/+$/g, '');
+      if (expectedPath === '/' || expectedPath === '/superadmin') {
+        return res.status(404).json({ authorized: false });
+      }
+
+      const candDigest = crypto.createHash('sha256').update(normalizedCandidate).digest('hex');
+      const expDigest = crypto.createHash('sha256').update(expectedPath).digest('hex');
+      const candBuf = Buffer.from(candDigest);
+      const expBuf = Buffer.from(expDigest);
+      const matches = candBuf.length === expBuf.length && crypto.timingSafeEqual(candBuf, expBuf);
+
+      if (!matches) {
+        return res.status(404).json({ authorized: false });
+      }
+      return res.status(200).json({ authorized: true });
+    }
+
     // ── POST /api/admin/superadmin?action=login ──────────────────────────────
     if (req.method === 'POST' && (action === 'login' || url.includes('/login'))) {
       const ct = String(req.headers?.['content-type'] || '').toLowerCase();

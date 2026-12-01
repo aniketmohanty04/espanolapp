@@ -5,6 +5,5 @@ User-agent: *
 Allow: /
 Disallow: /admin/
 Disallow: /api/
-Disallow: /xT9mK2pQ7rA4vN8w
 
 Sitemap: https://espanolapp.vercel.app/sitemap.xml

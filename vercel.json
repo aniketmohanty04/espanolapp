@@ -1,6 +1,12 @@
 {
   "cleanUrls": true,
   "trailingSlash": false,
+  "rewrites": [
+    {
+      "source": "/((?!api/|assets/|game-art/|learn$|learn/|map$|map/|verbs$|verbs/|vocabulary$|vocabulary/|quiz$|quiz/|settings$|settings/|admin$|admin/|about$|about/|faq$|faq/|guide$|guide/|syllabus$|syllabus/|.*\\.).+)",
+      "destination": "/index.html"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

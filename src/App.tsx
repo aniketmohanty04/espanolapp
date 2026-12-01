@@ -19,8 +19,21 @@ import { JourneyHub } from './components/JourneyHub';
 import { OutOfLivesModal } from './components/OutOfLivesModal';
 import { FloatingChatbot } from './components/FloatingChatbot';
 import { AdminScreen } from './components/AdminScreen';
-import { SuperAdminScreen } from './components/SuperAdminScreen';
 import { NotFoundScreen } from './components/NotFoundScreen';
+
+const SuperAdminScreen = React.lazy(() =>
+  import('./components/SuperAdminScreen').then((m) => ({ default: m.SuperAdminScreen }))
+);
+
+const KNOWN_STANDARD_PATHS = new Set([
+  '/',
+  '/learn',
+  '/map',
+  '/verbs',
+  '/vocabulary',
+  '/quiz',
+  '/settings'
+]);
 import {
   isAdminAuthenticated,
   verifyAdminSessionServer,
@@ -276,23 +289,52 @@ const GameMain: React.FC = () => {
   const activeLevel = (activeCityId && activeLevelId) ? getLevelById(activeCityId, activeLevelId) : null;
   const activeBossCity = activeBossCityId ? getCityById(activeBossCityId) : null;
 
-  /* ========================================================
-     SCREEN: ADMIN PORTAL (SECURE CONTENT & CURRICULUM MANAGEMENT)
-     Protected by cryptographic authentication, RLS, and Route Cloaking
-     Dedicated Routes: /admin/login and /admin/dashboard
-     ======================================================== */
-  /* ========================================================
-     SCREEN: SECRET SUPER-ADMIN DASHBOARD
-     Access ONLY via the secret path below — no link anywhere in the app.
-     Any other URL (including /superadmin alone) → hard 404.
-     ======================================================== */
-  const SECRET_SUPERADMIN_PATH = '/xT9mK2pQ7rA4vN8w';  // change this to rotate access
-  const normalizedPathname = typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') || '/' : '/';
+  // Secret Super-Admin path check (verified strictly server-side via SUPER_ADMIN_PATH; zero path string in client JS)
+  const normalizedPathname =
+    typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') || '/' : '/';
+  const isCandidateSuperAdminPath =
+    typeof window !== 'undefined' &&
+    !KNOWN_STANDARD_PATHS.has(normalizedPathname) &&
+    !normalizedPathname.startsWith('/admin') &&
+    normalizedPathname !== '/superadmin';
 
-  if (normalizedPathname === SECRET_SUPERADMIN_PATH) {
+  const [superAdminPathVerified, setSuperAdminPathVerified] = useState<boolean | null>(() =>
+    isCandidateSuperAdminPath ? null : false
+  );
+
+  useEffect(() => {
+    if (!isCandidateSuperAdminPath) {
+      setSuperAdminPathVerified(false);
+      return;
+    }
+    let mounted = true;
+    fetch(`/api/admin/superadmin?action=check-path&path=${encodeURIComponent(normalizedPathname)}`, {
+      method: 'GET',
+      credentials: 'include'
+    })
+      .then(async (res) => {
+        if (!res.ok) return false;
+        const data = await res.json().catch(() => null);
+        return data?.authorized === true;
+      })
+      .catch(() => false)
+      .then((authorized) => {
+        if (mounted) {
+          setSuperAdminPathVerified(Boolean(authorized));
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [isCandidateSuperAdminPath, normalizedPathname]);
+
+  /* ========================================================
+     SCREEN: ADMIN PORTAL & SECRET SUPER-ADMIN CONSOLE
+     ======================================================== */
+  if (normalizedPathname === '/superadmin') {
     return (
-      <SuperAdminScreen
-        onExit={() => {
+      <NotFoundScreen
+        onBackToHome={() => {
           if (typeof window !== 'undefined') window.history.pushState(null, '', '/');
           setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
         }}
@@ -300,8 +342,23 @@ const GameMain: React.FC = () => {
     );
   }
 
-  // /superadmin and any other probing path → hard 404 (no hint a secret page exists)
-  if (normalizedPathname === '/superadmin') {
+  if (isCandidateSuperAdminPath) {
+    if (superAdminPathVerified === null) {
+      return null;
+    }
+    if (superAdminPathVerified) {
+      return (
+        <React.Suspense fallback={null}>
+          <SuperAdminScreen
+            onExit={() => {
+              if (typeof window !== 'undefined') window.history.pushState(null, '', '/');
+              setSuperAdminPathVerified(false);
+              setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
+            }}
+          />
+        </React.Suspense>
+      );
+    }
     return (
       <NotFoundScreen
         onBackToHome={() => {

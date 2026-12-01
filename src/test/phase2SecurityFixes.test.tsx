@@ -938,6 +938,58 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     expect(rosterRes.statusCode).toBe(200);
     expect(savedRows['roster_admin::a@edu.es']).toBeDefined();
     expect(savedRows['admin_teachership_rosters']).toBeUndefined();
+
+    // Server-side SUPER_ADMIN_PATH check never leaks path in client JS and rejects probes
+    process.env.SUPER_ADMIN_PATH = '/custom-master-console-99';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/rest/v1/rpc/check_action_rate_limit')) {
+        return { ok: true, json: async () => [{ allowed: true, current_count: 1, remaining_calls: 29, reset_in_seconds: 900 }] } as any;
+      }
+      return { ok: true, json: async () => [] } as any;
+    }));
+    const probeSuperAdminRes = createMockRes();
+    await superAdminHandler({
+      method: 'GET',
+      url: '/api/admin/superadmin?action=check-path&path=/superadmin',
+      query: { action: 'check-path', path: '/superadmin' },
+      headers: { 'x-real-ip': '203.0.113.55' }
+    }, probeSuperAdminRes);
+    expect(probeSuperAdminRes.statusCode).toBe(404);
+    expect(probeSuperAdminRes.jsonBody.authorized).toBe(false);
+
+    const probeWrongPathRes = createMockRes();
+    await superAdminHandler({
+      method: 'GET',
+      url: '/api/admin/superadmin?action=check-path&path=/wrong-admin-probe',
+      query: { action: 'check-path', path: '/wrong-admin-probe' },
+      headers: { 'x-real-ip': '203.0.113.55' }
+    }, probeWrongPathRes);
+    expect(probeWrongPathRes.statusCode).toBe(404);
+    expect(probeWrongPathRes.jsonBody.authorized).toBe(false);
+
+    // Fails closed (404) when SUPER_ADMIN_PATH is unset on server
+    const prevSaPath = process.env.SUPER_ADMIN_PATH;
+    delete process.env.SUPER_ADMIN_PATH;
+    const unsetPathRes = createMockRes();
+    await superAdminHandler({
+      method: 'GET',
+      url: '/api/admin/superadmin?action=check-path&path=/custom-master-console-99',
+      query: { action: 'check-path', path: '/custom-master-console-99' },
+      headers: { 'x-real-ip': '203.0.113.55' }
+    }, unsetPathRes);
+    expect(unsetPathRes.statusCode).toBe(404);
+    expect(unsetPathRes.jsonBody.authorized).toBe(false);
+    process.env.SUPER_ADMIN_PATH = prevSaPath;
+
+    const validPathRes = createMockRes();
+    await superAdminHandler({
+      method: 'GET',
+      url: '/api/admin/superadmin?action=check-path&path=/custom-master-console-99',
+      query: { action: 'check-path', path: '/custom-master-console-99' },
+      headers: { 'x-real-ip': '203.0.113.55' }
+    }, validPathRes);
+    expect(validPathRes.statusCode).toBe(200);
+    expect(validPathRes.jsonBody.authorized).toBe(true);
   });
 
   it('9. Medium/Low: RLS-safe diagnostics avoid anon table queries, disconnect never stores local password hashes, and CSP removes script unsafe-inline', async () => {

@@ -10,6 +10,7 @@ import adminLogoutHandler from './api/admin/logout.ts';
 import playerHandler from './api/player.ts';
 import assignmentsHandler from './api/admin/assignments.ts';
 import curriculumHandler from './api/admin/curriculum.ts';
+import superAdminHandler from './api/admin/superadmin.ts';
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -20,6 +21,10 @@ export default defineConfig(({ mode }) => {
   if (env.ADMIN_ACCESS_KEY) process.env.ADMIN_ACCESS_KEY = env.ADMIN_ACCESS_KEY;
   if (env.ADMIN_SECRET_KEY) process.env.ADMIN_SECRET_KEY = env.ADMIN_SECRET_KEY;
   if (env.ADMIN_JWT_SECRET) process.env.ADMIN_JWT_SECRET = env.ADMIN_JWT_SECRET;
+  if (env.SUPER_ADMIN_PATH) process.env.SUPER_ADMIN_PATH = env.SUPER_ADMIN_PATH;
+  if (env.SUPER_ADMIN_USERNAME) process.env.SUPER_ADMIN_USERNAME = env.SUPER_ADMIN_USERNAME;
+  if (env.SUPER_ADMIN_PASSWORD) process.env.SUPER_ADMIN_PASSWORD = env.SUPER_ADMIN_PASSWORD;
+  if (env.SUPER_ADMIN_JWT_SECRET) process.env.SUPER_ADMIN_JWT_SECRET = env.SUPER_ADMIN_JWT_SECRET;
   if (env.PLAYER_SESSION_SECRET) process.env.PLAYER_SESSION_SECRET = env.PLAYER_SESSION_SECRET;
   if (env.SUPABASE_URL) process.env.SUPABASE_URL = env.SUPABASE_URL;
   if (env.VITE_SUPABASE_URL && !process.env.SUPABASE_URL) process.env.SUPABASE_URL = env.VITE_SUPABASE_URL;
@@ -40,7 +45,6 @@ export default defineConfig(({ mode }) => {
           admin: resolve(__dirname, 'admin/index.html'),
           adminLogin: resolve(__dirname, 'admin/login/index.html'),
           adminDashboard: resolve(__dirname, 'admin/dashboard/index.html'),
-          superadmin: resolve(__dirname, 'xT9mK2pQ7rA4vN8w/index.html'),
           notFound: resolve(__dirname, '404.html')
         }
       }
@@ -131,6 +135,17 @@ export default defineConfig(({ mode }) => {
           server.middlewares.use('/api/admin/curriculum', async (req, res) => {
             try {
               await curriculumHandler(req, res);
+            } catch (err: unknown) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json');
+              const message = err instanceof Error ? err.message : String(err);
+              res.end(JSON.stringify({ success: false, error: message }));
+            }
+          });
+
+          server.middlewares.use('/api/admin/superadmin', async (req, res) => {
+            try {
+              await superAdminHandler(req, res);
             } catch (err: unknown) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json');
