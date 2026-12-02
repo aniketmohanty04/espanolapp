@@ -209,6 +209,42 @@ export default async function handler(req: any, res: any) {
           });
         }
 
+        // Also clean any stale entry for this instructor in legacy curriculum_by_admin
+        try {
+          const legacyRes = await fetch(
+            `${url}/rest/v1/curriculum_content?id=eq.curriculum_by_admin&select=data`,
+            { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
+          );
+          if (legacyRes.ok) {
+            const rows = await legacyRes.json().catch(() => []);
+            const legacyMap =
+              Array.isArray(rows) && rows[0]?.data && typeof rows[0].data === 'object' && !Array.isArray(rows[0].data)
+                ? { ...rows[0].data }
+                : null;
+            if (legacyMap && adminKey in legacyMap) {
+              delete legacyMap[adminKey];
+              await fetch(`${url}/rest/v1/curriculum_content`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'apikey': serviceKey,
+                  'Authorization': `Bearer ${serviceKey}`,
+                  'Prefer': 'resolution=merge-duplicates,return=minimal'
+                },
+                body: JSON.stringify({
+                  id: 'curriculum_by_admin',
+                  curriculum_version: 1,
+                  data: legacyMap,
+                  modified_by: adminKey,
+                  updated_at: new Date().toISOString()
+                })
+              });
+            }
+          }
+        } catch {
+          // non-blocking cleanup
+        }
+
         await recordAuditLog(admin.userId, 'curriculum_reset', { email: adminKey });
         return res.status(200).json({ success: true, reset: true });
       }

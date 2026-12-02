@@ -16,7 +16,7 @@ import {
   AssignmentSubmission,
   QuestionResult,
   getLocalAssignments,
-  loadCloudAssignments,
+  loadStudentAssignmentsBundle,
   getStudentSubmissions,
   saveStudentSubmission,
   submitAssignmentToCloud
@@ -52,7 +52,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
   const userKey = effectiveEmail || 'guest';
   const studentDisplayName = progress?.profile?.displayName || effectiveEmail || 'Guest Student';
 
-  const [assignments, setAssignments] = useState<AssignmentItem[]>(() => getLocalAssignments());
+  const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
   const [submissions, setSubmissions] = useState<Record<string, AssignmentSubmission>>(() =>
     getStudentSubmissions(userKey)
   );
@@ -62,17 +62,32 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
 
   useEffect(() => {
     setSubmissions(getStudentSubmissions(userKey));
+    setActiveAssignmentId(null);
   }, [userKey]);
 
   useEffect(() => {
+    let mounted = true;
     const syncAll = () => {
       setNowMs(Date.now());
-      void loadCloudAssignments(effectiveEmail || undefined).then(setAssignments);
+      void loadStudentAssignmentsBundle(effectiveEmail || undefined).then((bundle) => {
+        if (!mounted) return;
+        setAssignments(bundle.assignments);
+        setSubmissions(bundle.submissions);
+        setActiveAssignmentId((prev) =>
+          prev && bundle.assignments.some((a) => a.id === prev) ? prev : null
+        );
+      });
     };
 
     syncAll();
 
-    const onUpdated = () => setAssignments(getLocalAssignments());
+    const onUpdated = () => {
+      const latest = getLocalAssignments();
+      setAssignments(latest);
+      setActiveAssignmentId((prev) =>
+        prev && latest.some((a) => a.id === prev) ? prev : null
+      );
+    };
     const onVisibleOrFocus = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       syncAll();
@@ -86,6 +101,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
     window.addEventListener('focus', onVisibleOrFocus);
     document.addEventListener('visibilitychange', onVisibleOrFocus);
     return () => {
+      mounted = false;
       window.clearInterval(timer);
       window.removeEventListener('aventura-assignments-updated', onUpdated);
       window.removeEventListener('focus', onVisibleOrFocus);

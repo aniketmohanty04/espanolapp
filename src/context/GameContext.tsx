@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { PlayerProgress, PlayerCharacter, PlayerProfile, GameScreen, Question } from '../types';
 import { storageService, INITIAL_PROGRESS, DEFAULT_PROFILE } from '../services/storageService';
 import { authDatabaseService } from '../services/authDatabaseService';
+import { clearLocalAssignmentsCache } from '../services/assignmentsService';
 import { supabaseService } from '../services/supabaseClient';
 import { soundService } from '../services/soundService';
 import { getCityById, getNextCity, reconcileProgression } from '../data/citiesData';
@@ -500,6 +501,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     authDatabaseService.logout();
     setCurrentUserEmail(null);
     storageService.purgeLocalProgress();
+    clearLocalAssignmentsCache();
     const guestProgress: PlayerProgress = {
       ...INITIAL_PROGRESS,
       profile: {

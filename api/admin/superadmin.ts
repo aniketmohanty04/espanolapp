@@ -392,33 +392,48 @@ export default async function handler(req: any, res: any) {
         }
       }
 
-      const legacyAssignments: any[] =
-        Array.isArray(assignmentsRow) && Array.isArray(assignmentsRow[0]?.data) ? assignmentsRow[0].data : [];
       const assignmentMap = new Map<string, any>();
-      for (const a of legacyAssignments) {
-        if (a?.id) assignmentMap.set(a.id, a);
-      }
+      const adminsWithDedicatedAsgRows = new Set<string>();
       if (Array.isArray(isolatedAsgRows)) {
         for (const r of isolatedAsgRows) {
+          const owner = String(r?.id || '').replace(/^asg_admin::/, '').trim().toLowerCase();
+          if (owner) adminsWithDedicatedAsgRows.add(owner);
           const items = Array.isArray(r?.data) ? r.data : [];
           for (const a of items) {
-            if (a?.id) assignmentMap.set(a.id, a);
+            if (a?.id) {
+              assignmentMap.set(a.id, {
+                ...a,
+                createdBy: owner || String(a?.createdBy || '').trim().toLowerCase()
+              });
+            }
           }
         }
       }
+      const legacyAssignments: any[] =
+        Array.isArray(assignmentsRow) && Array.isArray(assignmentsRow[0]?.data) ? assignmentsRow[0].data : [];
+      for (const a of legacyAssignments) {
+        if (!a?.id) continue;
+        const creator = String(a?.createdBy || '').trim().toLowerCase();
+        if (creator && adminsWithDedicatedAsgRows.has(creator)) continue;
+        if (!assignmentMap.has(a.id)) assignmentMap.set(a.id, a);
+      }
       const allAssignments: any[] = Array.from(assignmentMap.values());
+      const activeAssignmentIds = new Set(allAssignments.map((a: any) => String(a?.id || '')).filter(Boolean));
 
-      const allSubmissions: Record<string, Record<string, any>> = {
-        ...(Array.isArray(submissionsRow) && submissionsRow[0]?.data && typeof submissionsRow[0].data === 'object'
-          ? submissionsRow[0].data
-          : {})
-      };
+      const allSubmissions: Record<string, Record<string, any>> = {};
+      if (Array.isArray(submissionsRow) && submissionsRow[0]?.data && typeof submissionsRow[0].data === 'object') {
+        for (const [asgId, subsByStudent] of Object.entries(submissionsRow[0].data)) {
+          if (!activeAssignmentIds.has(asgId) || !subsByStudent || typeof subsByStudent !== 'object') continue;
+          allSubmissions[asgId] = { ...(subsByStudent as Record<string, any>) };
+        }
+      }
       if (Array.isArray(isolatedSubRows)) {
         for (const r of isolatedSubRows) {
           const parts = String(r?.id || '').split('::');
           if (parts.length >= 3 && r?.data && typeof r.data === 'object') {
             const asgId = parts[1];
-            const studentEmail = parts.slice(2).join('::');
+            if (!activeAssignmentIds.has(asgId)) continue;
+            const studentEmail = parts.slice(2).join('::').trim().toLowerCase();
             if (!allSubmissions[asgId]) allSubmissions[asgId] = {};
             allSubmissions[asgId][studentEmail] = r.data;
           }
@@ -426,19 +441,22 @@ export default async function handler(req: any, res: any) {
       }
 
       const curriculumByAdmin: Record<string, any[]> = {};
-      if (Array.isArray(curriculumRow) && curriculumRow[0]?.data && typeof curriculumRow[0].data === 'object') {
-        for (const [k, v] of Object.entries(curriculumRow[0].data)) {
-          const emailKey = k.trim().toLowerCase();
-          if (emailKey && Array.isArray(v)) {
-            curriculumByAdmin[emailKey] = v;
-          }
-        }
-      }
+      const adminsWithDedicatedCurrRows = new Set<string>();
       if (Array.isArray(isolatedCurrRows)) {
         for (const r of isolatedCurrRows) {
           const emailKey = String(r?.id || '').replace(/^curr_admin::/, '').trim().toLowerCase();
+          if (emailKey) adminsWithDedicatedCurrRows.add(emailKey);
           if (emailKey && Array.isArray(r?.data)) {
             curriculumByAdmin[emailKey] = r.data;
+          }
+        }
+      }
+      if (Array.isArray(curriculumRow) && curriculumRow[0]?.data && typeof curriculumRow[0].data === 'object') {
+        for (const [k, v] of Object.entries(curriculumRow[0].data)) {
+          const emailKey = k.trim().toLowerCase();
+          if (!emailKey || adminsWithDedicatedCurrRows.has(emailKey)) continue;
+          if (Array.isArray(v)) {
+            curriculumByAdmin[emailKey] = v;
           }
         }
       }
@@ -480,9 +498,9 @@ export default async function handler(req: any, res: any) {
       });
 
       // Players not in any roster
-      const allRosteredEmails = new Set(Object.values(rosters).flat());
+      const allRosteredEmails = new Set(Object.values(rosters).flat().map((s: any) => String(s || '').trim().toLowerCase()));
       const unrosteredStudents = allPlayers
-        .filter((p: any) => p.role !== 'admin' && !allRosteredEmails.has(p.email))
+        .filter((p: any) => p.role !== 'admin' && !allRosteredEmails.has(String(p?.email || '').trim().toLowerCase()))
         .map((p: any) => ({ email: p.email, displayName: p.display_name, createdAt: p.created_at }));
 
       return res.status(200).json({

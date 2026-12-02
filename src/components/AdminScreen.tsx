@@ -43,6 +43,8 @@ import {
   AssignmentQuestion,
   AssignmentSubmission,
   AssignmentType,
+  clearLocalAssignmentsCache,
+  deleteAssignmentFromCloud,
   getLocalAssignments,
   saveLocalAssignments,
   sanitizeAssignment,
@@ -161,6 +163,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   const [isNewAssignment, setIsNewAssignment] = useState<boolean>(false);
   const [assignmentErrors, setAssignmentErrors] = useState<string[]>([]);
   const [isSyncingAssignments, setIsSyncingAssignments] = useState<boolean>(false);
+  const assignmentMutationEpochRef = useRef<number>(0);
   const [adminSubmissions, setAdminSubmissions] = useState<Record<string, Record<string, AssignmentSubmission>>>({});
   const [adminRoster, setAdminRoster] = useState<string[]>([]);
   const [rosterEmailInput, setRosterEmailInput] = useState<string>('');
@@ -189,8 +192,11 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   useEffect(() => {
     if (!isAuthenticated) return;
+    const initialEpoch = assignmentMutationEpochRef.current;
     loadAdminOwnAssignments().then((cloud) => {
-      setAssignmentsList(cloud);
+      if (assignmentMutationEpochRef.current === initialEpoch) {
+        setAssignmentsList(cloud);
+      }
     });
     loadAdminOwnCurriculum().then((ownCities) => {
       if (ownCities) {
@@ -217,6 +223,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       if (isSyncingAdmin) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       isSyncingAdmin = true;
+      const pollEpoch = assignmentMutationEpochRef.current;
       try {
         const stillValid = await verifyAdminSessionServer();
         if (!stillValid) {
@@ -228,7 +235,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
           loadRegisteredStudents().then(setRegisteredStudents),
           loadAdminRoster(getAdminEmail() || 'admin').then(setAdminRoster),
           loadAdminOwnAssignments().then((cloud) => {
-            setAssignmentsList(cloud);
+            if (assignmentMutationEpochRef.current === pollEpoch) {
+              setAssignmentsList(cloud);
+            }
           }),
         ]);
       } finally {
@@ -482,12 +491,15 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       }))
     });
 
-    const nextList = isNewAssignment
-      ? [cleaned, ...assignmentsList]
-      : assignmentsList.map(a => (a.id === cleaned.id ? cleaned : a));
-
-    saveLocalAssignments(nextList);
-    setAssignmentsList(nextList);
+    assignmentMutationEpochRef.current += 1;
+    let nextList: AssignmentItem[] = [];
+    setAssignmentsList(prev => {
+      nextList = isNewAssignment
+        ? [cleaned, ...prev]
+        : prev.map(a => (a.id === cleaned.id ? cleaned : a));
+      saveLocalAssignments(nextList);
+      return nextList;
+    });
     setEditingAssignment(null);
     setAssignmentErrors([]);
 
@@ -502,16 +514,33 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   };
 
   const handleDeleteAssignment = async (id: string) => {
-    const nextList = assignmentsList.filter(a => a.id !== id);
-    saveLocalAssignments(nextList);
-    setAssignmentsList(nextList);
+    assignmentMutationEpochRef.current += 1;
+    setAssignmentsList(prev => {
+      const nextList = prev.filter(a => a.id !== id);
+      saveLocalAssignments(nextList);
+      return nextList;
+    });
+    setAdminSubmissions(prev => {
+      if (!(id in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+    if (viewingAssignmentSubmissions?.id === id) {
+      setViewingAssignmentSubmissions(null);
+    }
+
     setIsSyncingAssignments(true);
-    const syncRes = await syncAssignmentsToCloud(nextList);
+    const delRes = await deleteAssignmentFromCloud(id);
     setIsSyncingAssignments(false);
-    if (syncRes.success) {
+    if (delRes.success) {
+      if (Array.isArray(delRes.assignments)) {
+        saveLocalAssignments(delRes.assignments);
+        setAssignmentsList(delRes.assignments);
+      }
       setNotification({ message: 'Assignment deleted and synced to cloud.', type: 'info' });
     } else {
-      setNotification({ message: `Deleted locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' });
+      setNotification({ message: `Deleted locally, cloud sync failed: ${delRes.error || 'Unknown error'}`, type: 'error' });
     }
   };
 
@@ -631,6 +660,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       // ignore
     }
     clearAdminSession();
+    clearLocalAssignmentsCache();
+    setAssignmentsList([]);
+    setAdminSubmissions({});
     setIsAuthenticated(false);
     setTeacherEmailInput('');
     setTeacherPasswordInput('');

@@ -1483,4 +1483,185 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     expect(areJsonValuesEqual(pgJsonbReorderedQ, factoryQ)).toBe(true);
     expect(areJsonValuesEqual({ ...pgJsonbReorderedQ, prompt: 'Adios' }, factoryQ)).toBe(false);
   });
+
+  it('12. Assignment Deletion Sync: DELETE/PUT /api/admin/assignments cleans legacy active_assignments, orphaned submissions, Master Operations, and student views', async () => {
+    const adminToken = signAdminToken({
+      sessionId: 's-sync',
+      userId: 'teacher-shalini-1',
+      email: 'shalini.supriya@vit.ac.in',
+      role: 'admin',
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
+    const saToken = signAdminToken({
+      sessionId: 'sa-1',
+      userId: 'sa-1',
+      email: 'master_sa',
+      role: 'superadmin' as any,
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
+    const saCookie = `aventura_superadmin_token=${encodeURIComponent(saToken)}`;
+
+    const studentToken = signPlayerSessionToken({
+      kind: 'player-session',
+      userId: 'stu-1',
+      email: 'student.vit@vit.ac.in',
+      displayName: 'VIT Student',
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
+
+    const dbStore: Record<string, any> = {
+      'roster_admin::shalini.supriya@vit.ac.in': ['student.vit@vit.ac.in'],
+      'asg_admin::shalini.supriya@vit.ac.in': [
+        {
+          id: 'asg-del-1',
+          title: 'Deleted Quiz',
+          type: 'mcq',
+          startDate: '2026-01-01T00:00:00.000Z',
+          deadline: '2027-01-01T00:00:00.000Z',
+          questions: [{ id: 'q1', prompt: 'Hola', type: 'mcq', options: ['a', 'b'], correctAnswer: 'a' }],
+          createdBy: 'shalini.supriya@vit.ac.in'
+        }
+      ],
+      active_assignments: [
+        {
+          id: 'asg-del-1',
+          title: 'Deleted Quiz',
+          type: 'mcq',
+          startDate: '2026-01-01T00:00:00.000Z',
+          deadline: '2027-01-01T00:00:00.000Z',
+          questions: [{ id: 'q1', prompt: 'Hola', type: 'mcq', options: ['a', 'b'], correctAnswer: 'a' }],
+          createdBy: 'shalini.supriya@vit.ac.in'
+        }
+      ],
+      'asg_sub::asg-del-1::student.vit@vit.ac.in': {
+        assignmentId: 'asg-del-1',
+        studentEmail: 'student.vit@vit.ac.in',
+        answers: { q1: 'a' },
+        questionResults: { q1: { answer: 'a', isCorrect: true, expectedAnswer: 'a' } }
+      },
+      assignment_submissions: {
+        'asg-del-1': {
+          'student.vit@vit.ac.in': { assignmentId: 'asg-del-1', answers: { q1: 'a' } }
+        }
+      }
+    };
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.includes('/rest/v1/player_progress') && u.includes('role=eq.admin')) {
+        if (u.includes('select=role')) {
+          return { ok: true, json: async () => [{ role: 'admin' }] } as any;
+        }
+        return {
+          ok: true,
+          json: async () => [{ id: 'teacher-shalini-1', email: 'shalini.supriya@vit.ac.in', display_name: 'Shalini Supriya', role: 'admin' }]
+        } as any;
+      }
+      if (u.includes('/rest/v1/player_progress') && u.includes('select=role')) {
+        return { ok: true, json: async () => [{ role: 'admin' }] } as any;
+      }
+      if (u.includes('/rest/v1/player_progress')) {
+        return {
+          ok: true,
+          json: async () => [{ id: 'stu-1', email: 'student.vit@vit.ac.in', display_name: 'VIT Student', role: 'user' }]
+        } as any;
+      }
+      if (u.includes('/rest/v1/audit_log')) {
+        return { ok: true } as any;
+      }
+      if (u.includes('/rest/v1/curriculum_content')) {
+        if (init?.method === 'POST') {
+          const payload = JSON.parse(String(init.body));
+          dbStore[payload.id] = payload.data;
+          return { ok: true } as any;
+        }
+        if (init?.method === 'DELETE') {
+          if (u.includes('asg_sub%3A%3Aasg-del-1%3A%3A*')) {
+            for (const k of Object.keys(dbStore)) {
+              if (k.startsWith('asg_sub::asg-del-1::')) delete dbStore[k];
+            }
+          }
+          return { ok: true } as any;
+        }
+        if (u.includes('id=like.asg_admin::*') || u.includes('id=like.asg_admin%3A%3A*')) {
+          return {
+            ok: true,
+            json: async () => Object.entries(dbStore)
+              .filter(([k]) => k.startsWith('asg_admin::'))
+              .map(([id, data]) => ({ id, data, updated_at: '2026-12-01T18:00:00Z' }))
+          } as any;
+        }
+        if (u.includes('id=like.roster_admin::*') || u.includes('id=like.roster_admin%3A%3A*')) {
+          return {
+            ok: true,
+            json: async () => Object.entries(dbStore)
+              .filter(([k]) => k.startsWith('roster_admin::'))
+              .map(([id, data]) => ({ id, data }))
+          } as any;
+        }
+        if (u.includes('id=like.asg_sub::*') || u.includes('id=like.asg_sub%3A%3A*')) {
+          return {
+            ok: true,
+            json: async () => Object.entries(dbStore)
+              .filter(([k]) => k.startsWith('asg_sub::'))
+              .map(([id, data]) => ({ id, data }))
+          } as any;
+        }
+        if (u.includes('id=like.curr_admin::*') || u.includes('id=like.curr_admin%3A%3A*')) {
+          return { ok: true, json: async () => [] } as any;
+        }
+        const eqMatch = u.match(/id=eq\.([^&]+)/);
+        if (eqMatch) {
+          const key = decodeURIComponent(eqMatch[1]);
+          return {
+            ok: true,
+            json: async () => (key in dbStore ? [{ id: key, data: dbStore[key], updated_at: '2026-12-01T18:00:00Z' }] : [])
+          } as any;
+        }
+      }
+      return { ok: true, json: async () => [] } as any;
+    }));
+
+    // Admin deletes the assignment via DELETE /api/admin/assignments?id=asg-del-1
+    const delRes = createMockRes();
+    await assignmentsHandler({
+      method: 'DELETE',
+      url: '/api/admin/assignments?id=asg-del-1',
+      query: { id: 'asg-del-1' },
+      headers: { cookie: `aventura_admin_token=${encodeURIComponent(adminToken)}` }
+    }, delRes);
+    expect(delRes.statusCode).toBe(200);
+    expect(delRes.jsonBody.assignments).toEqual([]);
+    expect(dbStore['asg_admin::shalini.supriya@vit.ac.in']).toEqual([]);
+    expect(dbStore['active_assignments']).toEqual([]);
+    expect(dbStore['asg_sub::asg-del-1::student.vit@vit.ac.in']).toBeUndefined();
+    expect(dbStore['assignment_submissions']['asg-del-1']).toBeUndefined();
+
+    // SuperAdmin dashboard reflects 0 assignments and 0 submissions immediately
+    const saDashRes = createMockRes();
+    await superAdminHandler({
+      method: 'GET',
+      url: '/api/admin/superadmin?action=dashboard',
+      query: { action: 'dashboard' },
+      headers: { cookie: saCookie }
+    }, saDashRes);
+    expect(saDashRes.statusCode).toBe(200);
+    expect(saDashRes.jsonBody.admins[0].assignments).toEqual([]);
+    expect(saDashRes.jsonBody.admins[0].submissions).toEqual({});
+
+    // Student GET /api/admin/assignments reflects 0 assignments and 0 submissions
+    const stuAsgRes = createMockRes();
+    await assignmentsHandler({
+      method: 'GET',
+      url: '/api/admin/assignments?studentEmail=student.vit@vit.ac.in',
+      query: { studentEmail: 'student.vit@vit.ac.in' },
+      headers: { cookie: `aventura_player_token=${encodeURIComponent(studentToken)}` }
+    }, stuAsgRes);
+    expect(stuAsgRes.statusCode).toBe(200);
+    expect(stuAsgRes.jsonBody.assignments).toEqual([]);
+    expect(stuAsgRes.jsonBody.submissions).toEqual({});
+  });
 });

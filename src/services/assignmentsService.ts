@@ -80,6 +80,17 @@ export function saveLocalAssignments(items: AssignmentItem[]): void {
   notifyAssignmentsUpdated();
 }
 
+export function clearLocalAssignmentsCache(): void {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem(STORAGE_ASSIGNMENTS_KEY);
+    } catch {
+      // ignore
+    }
+  }
+  notifyAssignmentsUpdated();
+}
+
 export function sanitizeAssignment(raw: AssignmentItem): AssignmentItem {
   return {
     id: sanitizeText(raw.id, 80) || `asg-${Date.now()}`,
@@ -122,23 +133,54 @@ export async function syncAssignmentsToCloud(
   }
 }
 
-export async function loadCloudAssignments(studentEmail?: string): Promise<AssignmentItem[]> {
+export async function deleteAssignmentFromCloud(
+  assignmentId: string
+): Promise<{ success: boolean; assignments?: AssignmentItem[]; error?: string }> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
-    return getLocalAssignments();
+    return { success: false, error: 'Fetch unavailable' };
   }
+  try {
+    const res = await fetch(`/api/admin/assignments?id=${encodeURIComponent(assignmentId)}`, {
+      method: 'DELETE',
+      credentials: 'include'
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success) {
+      return {
+        success: true,
+        assignments: Array.isArray(data.assignments) ? data.assignments : undefined
+      };
+    }
+    return { success: false, error: data.message || data.error || `HTTP ${res.status}` };
+  } catch {
+    return { success: false, error: 'Network error deleting assignment' };
+  }
+}
+
+export async function loadStudentAssignmentsBundle(
+  studentEmail?: string
+): Promise<{ assignments: AssignmentItem[]; submissions: Record<string, AssignmentSubmission> }> {
   const cleanEmail = (studentEmail || '').trim().toLowerCase();
+  const userKey = cleanEmail || 'guest';
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return { assignments: getLocalAssignments(), submissions: getStudentSubmissions(userKey) };
+  }
   if (!cleanEmail || cleanEmail === 'guest') {
     saveLocalAssignments([]);
-    return [];
+    return { assignments: [], submissions: {} };
   }
   try {
     const res = await fetch(
       `/api/admin/assignments?studentEmail=${encodeURIComponent(cleanEmail)}`,
       { method: 'GET', credentials: 'include', cache: 'no-store' }
     );
-    if (!res.ok) return getLocalAssignments();
+    if (!res.ok) {
+      return { assignments: getLocalAssignments(), submissions: getStudentSubmissions(userKey) };
+    }
     const ct = res.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) return getLocalAssignments();
+    if (!ct.includes('application/json')) {
+      return { assignments: getLocalAssignments(), submissions: getStudentSubmissions(userKey) };
+    }
 
     const text = await res.text();
     const data = JSON.parse(text, (k, v) =>
@@ -147,12 +189,39 @@ export async function loadCloudAssignments(studentEmail?: string): Promise<Assig
     if (data?.success && Array.isArray(data.assignments)) {
       lastCloudUpdatedAt = data.updatedAt || String(Date.now());
       saveLocalAssignments(data.assignments);
-      return data.assignments;
+
+      const activeIds = new Set(data.assignments.map((a: any) => String(a?.id || '')));
+      const localSubs = getStudentSubmissions(cleanEmail);
+      const mergedSubs: Record<string, AssignmentSubmission> = {};
+      for (const [id, sub] of Object.entries(localSubs)) {
+        if (activeIds.has(id)) mergedSubs[id] = sub;
+      }
+      if (data.submissions && typeof data.submissions === 'object' && !Array.isArray(data.submissions)) {
+        for (const [id, sub] of Object.entries(data.submissions)) {
+          if (activeIds.has(id) && sub && typeof sub === 'object') {
+            mergedSubs[id] = sub as AssignmentSubmission;
+          }
+        }
+      }
+      try {
+        window.localStorage?.setItem(
+          `${STORAGE_SUBMISSIONS_KEY}_${cleanEmail}`,
+          JSON.stringify(mergedSubs)
+        );
+      } catch {
+        // ignore quota errors
+      }
+      return { assignments: data.assignments, submissions: mergedSubs };
     }
   } catch {
-    // fallback to local cache
+    // fallback cleanly
   }
-  return getLocalAssignments();
+  return { assignments: getLocalAssignments(), submissions: getStudentSubmissions(userKey) };
+}
+
+export async function loadCloudAssignments(studentEmail?: string): Promise<AssignmentItem[]> {
+  const bundle = await loadStudentAssignmentsBundle(studentEmail);
+  return bundle.assignments;
 }
 
 export async function loadAdminOwnAssignments(): Promise<AssignmentItem[]> {

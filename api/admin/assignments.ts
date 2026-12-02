@@ -199,6 +199,130 @@ async function loadSingleAdminAssignments(url: string, serviceKey: string, admin
   return { assignments: [], updatedAt: null };
 }
 
+/**
+ * Removes an instructor's deleted assignments from legacy shared `active_assignments`
+ * and deletes orphaned submission rows (`asg_sub::<id>::*` and legacy `assignment_submissions`).
+ */
+async function cleanupRemovedAssignmentsAndSubmissions(
+  url: string,
+  serviceKey: string,
+  adminKey: string,
+  removedIds: string[]
+): Promise<void> {
+  const removedSet = new Set(removedIds.map(id => String(id || '').trim()).filter(Boolean));
+
+  const tasks: Promise<any>[] = [];
+
+  for (const id of removedSet) {
+    tasks.push(
+      fetch(
+        `${url}/rest/v1/curriculum_content?id=like.${encodeURIComponent(`asg_sub::${id}::*`)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'apikey': serviceKey,
+            'Authorization': `Bearer ${serviceKey}`,
+            'Prefer': 'return=minimal'
+          }
+        }
+      ).catch(() => {})
+    );
+  }
+
+  // Strip deleted/stale items owned by this admin from legacy shared active_assignments
+  tasks.push(
+    (async () => {
+      try {
+        const legacyRes = await fetch(
+          `${url}/rest/v1/curriculum_content?id=eq.active_assignments&select=data`,
+          { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
+        );
+        if (!legacyRes.ok) return;
+        const rows = await legacyRes.json().catch(() => []);
+        const current = Array.isArray(rows) && Array.isArray(rows[0]?.data) ? rows[0].data : null;
+        if (!current) return;
+        const filtered = current.filter((a: any) => {
+          const aid = String(a?.id || '').trim();
+          const creator = String(a?.createdBy || '').trim().toLowerCase();
+          if (removedSet.has(aid)) return false;
+          if (creator === adminKey) return false;
+          return true;
+        });
+        if (filtered.length !== current.length) {
+          await fetch(`${url}/rest/v1/curriculum_content`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'apikey': serviceKey,
+              'Authorization': `Bearer ${serviceKey}`,
+              'Prefer': 'resolution=merge-duplicates,return=minimal'
+            },
+            body: JSON.stringify({
+              id: 'active_assignments',
+              curriculum_version: 1,
+              data: filtered,
+              modified_by: adminKey,
+              updated_at: new Date().toISOString()
+            })
+          });
+        }
+      } catch {
+        // non-blocking cleanup
+      }
+    })()
+  );
+
+  // Strip deleted assignment IDs from legacy assignment_submissions row
+  if (removedSet.size > 0) {
+    tasks.push(
+      (async () => {
+        try {
+          const legacySubRes = await fetch(
+            `${url}/rest/v1/curriculum_content?id=eq.assignment_submissions&select=data`,
+            { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
+          );
+          if (!legacySubRes.ok) return;
+          const rows = await legacySubRes.json().catch(() => []);
+          const current =
+            Array.isArray(rows) && rows[0]?.data && typeof rows[0].data === 'object' && !Array.isArray(rows[0].data)
+              ? { ...rows[0].data }
+              : null;
+          if (!current) return;
+          let changed = false;
+          for (const id of removedSet) {
+            if (id in current) {
+              delete current[id];
+              changed = true;
+            }
+          }
+          if (changed) {
+            await fetch(`${url}/rest/v1/curriculum_content`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'apikey': serviceKey,
+                'Authorization': `Bearer ${serviceKey}`,
+                'Prefer': 'resolution=merge-duplicates,return=minimal'
+              },
+              body: JSON.stringify({
+                id: 'assignment_submissions',
+                curriculum_version: 1,
+                data: current,
+                modified_by: adminKey,
+                updated_at: new Date().toISOString()
+              })
+            });
+          }
+        } catch {
+          // non-blocking cleanup
+        }
+      })()
+    );
+  }
+
+  await Promise.all(tasks);
+}
+
 async function getOtherAdminsStudentOwners(
   url: string,
   serviceKey: string,
@@ -276,7 +400,7 @@ async function findUnregisteredEmails(url: string, serviceKey: string, emails: s
 
 export default async function handler(req: any, res: any) {
   try {
-    applyAdminCors(req, res, 'GET, POST, PUT, OPTIONS');
+    applyAdminCors(req, res, 'GET, POST, PUT, DELETE, OPTIONS');
 
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
@@ -446,10 +570,53 @@ export default async function handler(req: any, res: any) {
           const creator = String(a?.createdBy || '').trim().toLowerCase();
           return creator && allowedAdmins.has(creator);
         });
+        const visibleIds = new Set(visibleAssignments.map((a: any) => String(a?.id || '')));
+
+        // Also return this student's own cloud submissions for visible assignments
+        const studentSubmissions: Record<string, any> = {};
+        try {
+          const [rowSubsRes, legacySubsRes] = await Promise.all([
+            fetch(
+              `${url}/rest/v1/curriculum_content?id=like.${encodeURIComponent(`asg_sub::*::${session.email}`)}&select=id,data`,
+              { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
+            ),
+            fetch(
+              `${url}/rest/v1/curriculum_content?id=eq.assignment_submissions&select=data`,
+              { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
+            )
+          ]);
+
+          const legacyRows = legacySubsRes.ok ? await legacySubsRes.json().catch(() => []) : [];
+          const legacyAll =
+            Array.isArray(legacyRows) && legacyRows[0]?.data && typeof legacyRows[0].data === 'object'
+              ? legacyRows[0].data
+              : {};
+          for (const [asgId, subsByStudent] of Object.entries(legacyAll)) {
+            if (!visibleIds.has(asgId) || !subsByStudent || typeof subsByStudent !== 'object') continue;
+            const stSub = (subsByStudent as Record<string, any>)[session.email];
+            if (stSub && typeof stSub === 'object') {
+              studentSubmissions[asgId] = stSub;
+            }
+          }
+
+          const subRows = rowSubsRes.ok ? await rowSubsRes.json().catch(() => []) : [];
+          if (Array.isArray(subRows)) {
+            for (const r of subRows) {
+              const sData = r?.data;
+              const asgId = String(sData?.assignmentId || '');
+              if (asgId && visibleIds.has(asgId) && sData && typeof sData === 'object') {
+                studentSubmissions[asgId] = sData;
+              }
+            }
+          }
+        } catch {
+          // fallback cleanly
+        }
 
         return res.status(200).json({
           success: true,
           assignments: visibleAssignments,
+          submissions: studentSubmissions,
           updatedAt: merged.updatedAt
         });
       } catch (err) {
@@ -458,8 +625,61 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    // 2. WRITE: Student submission OR Admin write
-    if (req.method === 'PUT' || req.method === 'POST') {
+    // 2. WRITE / DELETE: Student submission OR Admin write/delete
+    if (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE') {
+      if (req.method === 'DELETE') {
+        const admin = await requireAdmin(req, res);
+        if (!admin) return;
+        if (!url || !serviceKey) {
+          return res.status(503).json({
+            error: 'Service Unavailable',
+            message: 'Cloud assignments sync requires SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables.'
+          });
+        }
+        const targetId = String(req.query?.id || '').trim().slice(0, 80);
+        if (!targetId) {
+          return res.status(400).json({ error: 'Assignment ID is required.' });
+        }
+        const adminKey = String(admin.email || '').trim().toLowerCase();
+        const currentMine = await loadSingleAdminAssignments(url, serviceKey, adminKey);
+        const remaining = currentMine.assignments.filter((a: any) => String(a?.id || '') !== targetId);
+        const rowId = makeAdminAssignmentsRowId(adminKey);
+        const updatedAt = new Date().toISOString();
+
+        const upsertRes = await fetch(`${url}/rest/v1/curriculum_content`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': serviceKey,
+            'Authorization': `Bearer ${serviceKey}`,
+            'Prefer': 'resolution=merge-duplicates,return=minimal'
+          },
+          body: JSON.stringify({
+            id: rowId,
+            curriculum_version: 1,
+            data: remaining.map((a: any) => ({ ...a, createdBy: adminKey })),
+            modified_by: adminKey,
+            updated_at: updatedAt
+          })
+        });
+        if (!upsertRes.ok) {
+          return res.status(502).json({ error: 'Database Error', message: 'Failed to delete assignment from cloud database.' });
+        }
+
+        await cleanupRemovedAssignmentsAndSubmissions(url, serviceKey, adminKey, [targetId]);
+        await recordAuditLog(admin.userId, 'assignment_deleted', {
+          email: admin.email,
+          deletedId: targetId,
+          remainingCount: remaining.length
+        });
+
+        return res.status(200).json({
+          success: true,
+          assignments: remaining,
+          updatedAt
+        });
+      }
+
       const ct = String(req.headers?.['content-type'] || '').toLowerCase();
       if (ct && !ct.startsWith('application/json')) {
         return res.status(415).json({ error: 'Unsupported Media Type. Expected application/json.' });
@@ -754,6 +974,13 @@ export default async function handler(req: any, res: any) {
         title: item.title.trim().slice(0, 200),
         createdBy: adminKey
       }));
+      const newIds = new Set(taggedMine.map((a: any) => a.id));
+
+      // Identify removed assignments before overwriting isolated row so submissions & legacy copies get cleaned
+      const previousMine = await loadSingleAdminAssignments(url, serviceKey, adminKey);
+      const removedIds = previousMine.assignments
+        .map((a: any) => String(a?.id || '').trim())
+        .filter((id: string) => id && !newIds.has(id));
 
       // Save ONLY to THIS instructor's isolated row (asg_admin::<adminKey>), preventing cross-instructor overwrites
       const rowId = makeAdminAssignmentsRowId(adminKey);
@@ -784,9 +1011,12 @@ export default async function handler(req: any, res: any) {
         });
       }
 
+      await cleanupRemovedAssignmentsAndSubmissions(url, serviceKey, adminKey, removedIds);
+
       await recordAuditLog(admin.userId, 'assignments_updated', {
         email: admin.email,
-        count: body.assignments.length
+        count: body.assignments.length,
+        removedCount: removedIds.length
       });
 
       return res.status(200).json({
@@ -796,7 +1026,7 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    res.setHeader('Allow', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Allow', 'GET, POST, PUT, DELETE, OPTIONS');
     return res.status(405).json({ error: 'Method Not Allowed' });
   } catch (err) {
     console.error('Unhandled assignments API error:', err);
