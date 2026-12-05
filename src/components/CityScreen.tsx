@@ -237,7 +237,11 @@ export const CityScreen: React.FC<CityScreenProps> = ({
   const bossRecord = progress.completedBosses[city.id];
   const isBossPassed = Boolean(bossRecord?.passed);
   const completedLevels = city.levels.filter(l => Boolean(progress.completedLevels[l.id]));
-  const allLevelsDone = completedLevels.length === 10;
+  const totalLevelsInCity = Math.max(1, city.levels.length);
+  const allLevelsDone = city.levels.length > 0 && completedLevels.length >= city.levels.length;
+  const activePreviewLevel = selectedLevelForPreview
+    ? city.levels.find(l => l.id === selectedLevelForPreview.id) || null
+    : null;
 
   // Group levels into the 5 tiers (2 levels per tier)
   const tiersOrder: DifficultyTier[] = ['easy', 'medium', 'tough', 'hard', 'hot'];
@@ -434,14 +438,14 @@ export const CityScreen: React.FC<CityScreenProps> = ({
               Progress in {city.name}
             </span>
             <div className="text-3xl font-black text-[#B45309]">
-              {completedLevels.length} / 10
+              {completedLevels.length} / {city.levels.length}
             </div>
             <span className="text-xs text-[#7A6B60]">Levels Completed</span>
 
             <div className="w-full bg-[#EADFCF] h-2.5 rounded-full mt-3 overflow-hidden border border-[#E0D5C7]">
               <div 
                 className="h-full bg-gradient-to-r from-[#E05615] to-[#F3B33D] transition-all duration-500 rounded-full"
-                style={{ width: `${(completedLevels.length / 10) * 100}%` }}
+                style={{ width: `${(completedLevels.length / totalLevelsInCity) * 100}%` }}
               />
             </div>
 
@@ -735,7 +739,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
               {isBossPassed 
                 ? `Passed (${bossRecord?.scorePercent}%). Next city unlocked.` 
                 : !allLevelsDone
-                ? `Complete all 10 levels in ${city.name} to unlock.`
+                ? `Complete all ${city.levels.length} levels in ${city.name} to unlock.`
                 : 'Minimum 80% score required to unlock the next city.'}
             </p>
           </div>
@@ -743,13 +747,13 @@ export const CityScreen: React.FC<CityScreenProps> = ({
       </div>
 
       {/* Level Details Modal (Screen 7 Preview) */}
-      {selectedLevelForPreview && (
+      {activePreviewLevel && (
         <LevelDetailsModal
-          level={selectedLevelForPreview}
+          level={activePreviewLevel}
           cityName={city.name}
           onClose={() => setSelectedLevelForPreview(null)}
           onStartLevel={() => {
-            const lvlId = selectedLevelForPreview.id;
+            const lvlId = activePreviewLevel.id;
             setSelectedLevelForPreview(null);
             onOpenLevel(lvlId);
           }}

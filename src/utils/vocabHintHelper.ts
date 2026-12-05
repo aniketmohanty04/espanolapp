@@ -1147,9 +1147,29 @@ export function getQuestionVocabHints(question: Question): VocabularyHint[] {
     : String(question.correctAnswer)
   ).toLowerCase().trim();
 
-  const fullSentence = `${question.prompt} ${question.dialogue?.prompt || ''}`.trim();
+  // Only include dialogue.prompt when the question is actually a dialogue question
+  const fullSentence = question.type === 'dialogue'
+    ? `${question.prompt} ${question.dialogue?.prompt || ''}`.trim()
+    : String(question.prompt || '').trim();
 
-  // 1. If explicit vocabulary hints are authored on the question, sanitize and resolve them
+  // Teacher-created or teacher-modified questions strictly respect teacher-assigned keywords.
+  // If none were assigned by the teacher, return [] so UI displays "No keywords assigned by the teacher."
+  if (question.vocabHintsSource === 'teacher') {
+    const authored = Array.isArray(question.vocabularyHints) ? question.vocabularyHints : [];
+    const validTeacherHints = authored
+      .map(h => {
+        const w = String(h?.word || '').trim();
+        const rawTr = String(h?.translation || '').trim();
+        const resolvedTr = rawTr
+          ? (rawTr.includes('/') ? rawTr.split('/')[0].trim() : rawTr)
+          : cleanHintTranslation(w, resolveContextualMeaning(w, fullSentence), fullSentence);
+        return { word: w, translation: resolvedTr };
+      })
+      .filter(h => h.word.length > 0 && h.translation.length > 0 && h.word.toLowerCase() !== answerStr);
+    return validTeacherHints.slice(0, 6);
+  }
+
+  // 1. If explicit vocabulary hints are authored on a default question, sanitize and resolve them
   if (question.vocabularyHints && question.vocabularyHints.length > 0) {
     const valid = question.vocabularyHints
       .filter(h => {

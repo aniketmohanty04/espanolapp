@@ -80,6 +80,7 @@ export interface Question {
   englishExplanation?: string; // Detailed English explanation and grammar rules
   hints: string[];
   vocabularyHints?: VocabularyHint[]; // 2–4 keyword hints for paid "Pista de vocabulario"
+  vocabHintsSource?: 'teacher' | 'auto'; // 'teacher' respects only teacher-assigned keywords (empty -> none assigned)
   syllabusRef: string; // e.g. "M1.Alphabet", "M2.SerVsEstar"
   difficulty: DifficultyTier;
   sentencePieces?: string[]; // For word-order questions

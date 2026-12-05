@@ -61,7 +61,16 @@ export function sanitizeText(input: string): string {
  * Sanitizes and trims a Question object before persisting.
  */
 export function sanitizeQuestion(q: Question): Question {
-  return {
+  const cleanVocabHints = Array.isArray(q.vocabularyHints)
+    ? q.vocabularyHints
+        .map(h => ({
+          word: sanitizeText(String(h?.word || '')).trim(),
+          translation: sanitizeText(String(h?.translation || '')).trim()
+        }))
+        .filter(h => h.word.length > 0)
+    : undefined;
+
+  const cleaned: Question = {
     ...q,
     id: sanitizeText(q.id).trim(),
     prompt: sanitizeText(q.prompt).trim(),
@@ -73,8 +82,20 @@ export function sanitizeQuestion(q: Question): Question {
       : sanitizeText(q.correctAnswer).trim(),
     explanation: sanitizeText(q.explanation).trim(),
     englishExplanation: q.englishExplanation ? sanitizeText(q.englishExplanation).trim() : undefined,
-    hints: q.hints ? q.hints.map(h => sanitizeText(h).trim()) : []
+    hints: q.hints ? q.hints.map(h => sanitizeText(h).trim()) : [],
+    vocabularyHints: cleanVocabHints,
+    vocabHintsSource: q.vocabHintsSource === 'teacher' ? 'teacher' : q.vocabHintsSource === 'auto' ? 'auto' : undefined
   };
+
+  // Drop stale modal-specific fields if question type changed (e.g., dialogue -> multiple-choice)
+  if (cleaned.type !== 'dialogue') {
+    cleaned.dialogue = undefined;
+  }
+  if (cleaned.type !== 'word-order') {
+    cleaned.sentencePieces = undefined;
+  }
+
+  return cleaned;
 }
 
 /**
@@ -200,10 +221,13 @@ let activeCustomCities: City[] | null = null;
  * Checks whether custom curriculum overrides are currently active.
  */
 export function isCustomCurriculumActive(): boolean {
+  if (activeCustomCities !== null) {
+    return true;
+  }
   if (typeof window !== 'undefined' && window.localStorage) {
     return Boolean(window.localStorage.getItem(STORAGE_CURRICULUM_KEY));
   }
-  return activeCustomCities !== null;
+  return false;
 }
 
 /**
@@ -273,10 +297,44 @@ function syncWithGameCities(newCities: City[]): void {
   ALL_CITIES.splice(0, ALL_CITIES.length, ...newCities);
 }
 
+const CURRICULUM_SYNC_CHANNEL = 'aventura_curriculum_sync';
+
+export function broadcastCurriculumSyncSignal(kind: 'curriculum' | 'assignments' = 'curriculum'): void {
+  if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
+    try {
+      const bc = new BroadcastChannel(CURRICULUM_SYNC_CHANNEL);
+      bc.postMessage({ kind, ts: Date.now() });
+      bc.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function notifyCurriculumUpdated(): void {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new CustomEvent('aventura-curriculum-updated'));
   }
+}
+
+/**
+ * Clears cached custom curriculum state on account logout/switch without deleting server records.
+ */
+export function resetLocalCurriculumCache(): void {
+  lastLoadedCloudUpdatedAt = null;
+  lastLoadedStudentEmail = null;
+  lastCloudFetchAt = 0;
+  activeCustomCities = null;
+  const defaults = getFactoryDefaultCities();
+  syncWithGameCities(defaults);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem(STORAGE_CURRICULUM_KEY);
+    } catch {
+      // ignore
+    }
+  }
+  notifyCurriculumUpdated();
 }
 
 export async function syncCurriculumToCloud(cities: City[]): Promise<{ success: boolean; error?: string }> {
@@ -291,6 +349,7 @@ export async function syncCurriculumToCloud(cities: City[]): Promise<{ success: 
       body: JSON.stringify({ cities })
     });
     if (res.ok) {
+      broadcastCurriculumSyncSignal('curriculum');
       return { success: true };
     }
     const data = await res.json().catch(() => ({}));
@@ -372,8 +431,12 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
       }
       notifyCurriculumUpdated();
       return true;
-    } else if (data?.success && data.cities === null && isCustomCurriculumActive()) {
-      // Cloud curriculum was reset to factory defaults by admin
+    } else if (
+      data?.success &&
+      data.cities === null &&
+      (isCustomCurriculumActive() || !areJsonValuesEqual(ALL_CITIES, getFactoryDefaultCities()))
+    ) {
+      // Cloud curriculum was reset to factory defaults by admin (or unrostered user)
       lastLoadedCloudUpdatedAt = null;
       activeCustomCities = null;
       syncWithGameCities(getFactoryDefaultCities());
@@ -394,7 +457,11 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
 /**
  * Persists the modified curriculum and immediately updates ALL_CITIES + live cloud.
  */
-export function saveCustomCurriculum(cities: City[], modifiedBy = 'admin@aventura.es'): void {
+export function saveCustomCurriculum(
+  cities: City[],
+  modifiedBy = 'admin@aventura.es',
+  options?: { skipAutoSync?: boolean }
+): void {
   activeCustomCities = JSON.parse(JSON.stringify(cities));
   syncWithGameCities(activeCustomCities!);
 
@@ -414,13 +481,18 @@ export function saveCustomCurriculum(cities: City[], modifiedBy = 'admin@aventur
   }
 
   notifyCurriculumUpdated();
-  void syncCurriculumToCloud(activeCustomCities!);
+  broadcastCurriculumSyncSignal('curriculum');
+  if (!options?.skipAutoSync) {
+    void syncCurriculumToCloud(activeCustomCities!);
+  }
 }
 
 /**
  * 100% REVERSIBILITY: Resets the entire curriculum back to factory defaults (local + cloud).
  */
-export function resetCurriculumToDefault(): void {
+export function resetCurriculumToDefault(options?: { skipAutoSync?: boolean }): void {
+  lastLoadedCloudUpdatedAt = null;
+  lastCloudFetchAt = 0;
   activeCustomCities = null;
   const factoryCities = getFactoryDefaultCities();
   syncWithGameCities(factoryCities);
@@ -434,8 +506,27 @@ export function resetCurriculumToDefault(): void {
   }
 
   notifyCurriculumUpdated();
-  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+  broadcastCurriculumSyncSignal('curriculum');
+  if (!options?.skipAutoSync && typeof window !== 'undefined' && typeof fetch === 'function') {
     void fetch('/api/admin/curriculum', { method: 'DELETE', credentials: 'include' }).catch(() => {});
+  }
+}
+
+export async function resetCurriculumToDefaultCloud(): Promise<{ success: boolean; error?: string }> {
+  resetCurriculumToDefault({ skipAutoSync: true });
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return { success: false, error: 'Browser fetch unavailable' };
+  }
+  try {
+    const res = await fetch('/api/admin/curriculum', { method: 'DELETE', credentials: 'include' });
+    if (res.ok) {
+      broadcastCurriculumSyncSignal('curriculum');
+      return { success: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    return { success: false, error: data.message || data.error || `HTTP ${res.status}` };
+  } catch {
+    return { success: false, error: 'Network error resetting cloud curriculum' };
   }
 }
 
@@ -482,10 +573,44 @@ export function importCurriculumJson(jsonString: string): { success: boolean; er
   }
 }
 
+function prepareQuestionForAdminSave(cleanQuestion: Question, existing?: Question): Question {
+  const next: Question = { ...cleanQuestion };
+  if (!existing) {
+    next.vocabHintsSource = 'teacher';
+    next.vocabularyHints = Array.isArray(cleanQuestion.vocabularyHints) ? cleanQuestion.vocabularyHints : [];
+    return next;
+  }
+
+  const contentChanged =
+    existing.type !== next.type ||
+    existing.prompt !== next.prompt ||
+    (existing.dialogue?.prompt || '') !== (next.dialogue?.prompt || '') ||
+    !areJsonValuesEqual(existing.options || [], next.options || []) ||
+    !areJsonValuesEqual(existing.correctAnswer, next.correctAnswer);
+
+  const callerProvidedNewTeacherKeywords =
+    next.vocabHintsSource === 'teacher' &&
+    (!contentChanged || !areJsonValuesEqual(existing.vocabularyHints || [], next.vocabularyHints || []));
+
+  if (contentChanged && !callerProvidedNewTeacherKeywords) {
+    next.vocabularyHints = [];
+    next.vocabHintsSource = 'teacher';
+  } else if (next.vocabHintsSource === 'teacher' && !Array.isArray(next.vocabularyHints)) {
+    next.vocabularyHints = [];
+  }
+
+  return next;
+}
+
 /**
  * Updates an existing question or adds it if not present.
  */
-export function saveQuestion(cityId: string, levelId: string, question: Question): ValidationResult {
+export function saveQuestion(
+  cityId: string,
+  levelId: string,
+  question: Question,
+  options?: { skipAutoSync?: boolean }
+): ValidationResult {
   const cleanQuestion = sanitizeQuestion(question);
   const validation = validateQuestion(cleanQuestion);
   if (!validation.valid) {
@@ -502,24 +627,32 @@ export function saveQuestion(cityId: string, levelId: string, question: Question
   const level = city.levels.find(l => l.id === levelId);
   if (level) {
     const existingIndex = level.questions.findIndex(q => q.id === cleanQuestion.id);
+    const prepared = prepareQuestionForAdminSave(
+      cleanQuestion,
+      existingIndex >= 0 ? level.questions[existingIndex] : undefined
+    );
     if (existingIndex >= 0) {
-      level.questions[existingIndex] = cleanQuestion;
+      level.questions[existingIndex] = prepared;
     } else {
-      level.questions.push(cleanQuestion);
+      level.questions.push(prepared);
     }
-    saveCustomCurriculum(cities);
+    saveCustomCurriculum(cities, 'admin@aventura.es', options);
     return { valid: true, errors: [] };
   }
 
   // Check if it belongs to a boss mission
   if (city.bossMission && (levelId === 'boss' || levelId === city.bossMission.id)) {
     const existingIndex = city.bossMission.questions.findIndex(q => q.id === cleanQuestion.id);
+    const prepared = prepareQuestionForAdminSave(
+      cleanQuestion,
+      existingIndex >= 0 ? city.bossMission.questions[existingIndex] : undefined
+    );
     if (existingIndex >= 0) {
-      city.bossMission.questions[existingIndex] = cleanQuestion;
+      city.bossMission.questions[existingIndex] = prepared;
     } else {
-      city.bossMission.questions.push(cleanQuestion);
+      city.bossMission.questions.push(prepared);
     }
-    saveCustomCurriculum(cities);
+    saveCustomCurriculum(cities, 'admin@aventura.es', options);
     return { valid: true, errors: [] };
   }
 
@@ -529,7 +662,12 @@ export function saveQuestion(cityId: string, levelId: string, question: Question
 /**
  * Deletes a question by ID from a level or boss mission.
  */
-export function deleteQuestion(cityId: string, levelId: string, questionId: string): boolean {
+export function deleteQuestion(
+  cityId: string,
+  levelId: string,
+  questionId: string,
+  options?: { skipAutoSync?: boolean }
+): boolean {
   const cities = JSON.parse(JSON.stringify(getActiveCurriculum())) as City[];
   const city = cities.find(c => c.id === cityId);
   if (!city) return false;
@@ -539,7 +677,7 @@ export function deleteQuestion(cityId: string, levelId: string, questionId: stri
     const initialLen = level.questions.length;
     level.questions = level.questions.filter(q => q.id !== questionId);
     if (level.questions.length !== initialLen) {
-      saveCustomCurriculum(cities);
+      saveCustomCurriculum(cities, 'admin@aventura.es', options);
       return true;
     }
   }
@@ -548,7 +686,7 @@ export function deleteQuestion(cityId: string, levelId: string, questionId: stri
     const initialLen = city.bossMission.questions.length;
     city.bossMission.questions = city.bossMission.questions.filter(q => q.id !== questionId);
     if (city.bossMission.questions.length !== initialLen) {
-      saveCustomCurriculum(cities);
+      saveCustomCurriculum(cities, 'admin@aventura.es', options);
       return true;
     }
   }
@@ -559,7 +697,11 @@ export function deleteQuestion(cityId: string, levelId: string, questionId: stri
 /**
  * Saves (adds or updates) a Level within a City.
  */
-export function saveLevel(cityId: string, level: Level): ValidationResult {
+export function saveLevel(
+  cityId: string,
+  level: Level,
+  options?: { skipAutoSync?: boolean }
+): ValidationResult {
   const cleanLevel = sanitizeLevel(level);
   const validation = validateLevel(cleanLevel);
   if (!validation.valid) {
@@ -588,14 +730,18 @@ export function saveLevel(cityId: string, level: Level): ValidationResult {
   // Ensure levels are sorted by levelNumber
   city.levels.sort((a, b) => a.levelNumber - b.levelNumber);
 
-  saveCustomCurriculum(cities);
+  saveCustomCurriculum(cities, 'admin@aventura.es', options);
   return { valid: true, errors: [] };
 }
 
 /**
  * Deletes a Level by ID from a City.
  */
-export function deleteLevel(cityId: string, levelId: string): boolean {
+export function deleteLevel(
+  cityId: string,
+  levelId: string,
+  options?: { skipAutoSync?: boolean }
+): boolean {
   const cities = JSON.parse(JSON.stringify(getActiveCurriculum())) as City[];
   const city = cities.find(c => c.id === cityId);
   if (!city) return false;
@@ -604,7 +750,7 @@ export function deleteLevel(cityId: string, levelId: string): boolean {
   city.levels = city.levels.filter(l => l.id !== levelId);
 
   if (city.levels.length !== initialLen) {
-    saveCustomCurriculum(cities);
+    saveCustomCurriculum(cities, 'admin@aventura.es', options);
     return true;
   }
 

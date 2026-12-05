@@ -18,7 +18,6 @@ import {
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
 import { subscribeSubAdminChanges } from '../services/adminControlChannel';
 import { speakSpanish as speakSpanishNative } from '../services/spanishSpeechService';
-import { authDatabaseService } from '../services/authDatabaseService';
 import { SpanishPronunciationModal } from './SpanishPronunciationModal';
 import { 
   getActiveCurriculum, 
@@ -27,7 +26,9 @@ import {
   deleteQuestion, 
   saveLevel, 
   deleteLevel, 
-  resetCurriculumToDefault, 
+  resetCurriculumToDefault,
+  resetCurriculumToDefaultCloud,
+  resetLocalCurriculumCache,
   exportCurriculumJson, 
   importCurriculumJson,
   sanitizeText,
@@ -61,7 +62,6 @@ import {
 import { 
   Shield, 
   Lock, 
-  Key, 
   Mail,
   LogOut, 
   ArrowLeft, 
@@ -171,12 +171,6 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   const [viewingAssignmentSubmissions, setViewingAssignmentSubmissions] = useState<AssignmentItem | null>(null);
   const [registeredStudents, setRegisteredStudents] = useState<RegisteredStudent[]>([]);
   const [showRosterDropdown, setShowRosterDropdown] = useState<boolean>(false);
-  const [studentResetModalOpen, setStudentResetModalOpen] = useState<boolean>(false);
-  const [resetStudentEmail, setResetStudentEmail] = useState<string>('');
-  const [resetVerifiedName, setResetVerifiedName] = useState<string>('');
-  const [resetNewPassword, setResetNewPassword] = useState<string>('');
-  const [resetIdentityConfirmed, setResetIdentityConfirmed] = useState<boolean>(false);
-  const [isResettingStudentPassword, setIsResettingStudentPassword] = useState<boolean>(false);
 
   const studentPrefixIndex = useMemo(
     () => buildStudentPrefixIndex(registeredStudents),
@@ -224,6 +218,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       isSyncingAdmin = true;
       const pollEpoch = assignmentMutationEpochRef.current;
+      const pollCurrEpoch = curriculumMutationEpochRef.current;
       try {
         const stillValid = await verifyAdminSessionServer();
         if (!stillValid) {
@@ -239,6 +234,16 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
               setAssignmentsList(cloud);
             }
           }),
+          loadAdminOwnCurriculum().then((ownCities) => {
+            if (
+              ownCities &&
+              curriculumMutationEpochRef.current === pollCurrEpoch &&
+              !hasOpenEditModalRef.current
+            ) {
+              setCities(ownCities);
+              setHasCustomEdits(isCustomCurriculumActive());
+            }
+          })
         ]);
       } finally {
         isSyncingAdmin = false;
@@ -261,12 +266,25 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       verifyAdminSessionServer
     );
 
+    let syncChannel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        syncChannel = new BroadcastChannel('aventura_curriculum_sync');
+        syncChannel.onmessage = () => {
+          void syncAdminData();
+        };
+      } catch {
+        // ignore
+      }
+    }
+
     const timer = window.setInterval(syncAdminData, 30_000);
     window.addEventListener('focus', syncAdminData);
     document.addEventListener('visibilitychange', syncAdminData);
 
     return () => {
       unsubscribeAdminControl();
+      if (syncChannel) syncChannel.close();
       window.clearInterval(timer);
       window.removeEventListener('focus', syncAdminData);
       document.removeEventListener('visibilitychange', syncAdminData);
@@ -362,46 +380,6 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     const res = await saveAdminRoster(getAdminEmail() || 'admin', nextRoster);
     setIsSavingRoster(false);
     setAdminRoster(res.students);
-  };
-
-  const openStudentResetModal = (prefillEmail?: string) => {
-    const cleanEmail = (prefillEmail || '').trim().toLowerCase();
-    setResetStudentEmail(cleanEmail);
-    setResetVerifiedName('');
-    setResetNewPassword('');
-    setResetIdentityConfirmed(false);
-    setStudentResetModalOpen(true);
-  };
-
-  const handleAdminResetStudentPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resetIdentityConfirmed) {
-      setNotification({ message: 'Please confirm that you verified the student’s college identity.', type: 'error' });
-      return;
-    }
-    setIsResettingStudentPassword(true);
-    const res = await authDatabaseService.adminResetStudentPassword({
-      studentEmail: resetStudentEmail,
-      verifiedStudentName: resetVerifiedName,
-      newPassword: resetNewPassword,
-      identityVerified: resetIdentityConfirmed
-    });
-    setIsResettingStudentPassword(false);
-    if (res.success) {
-      setStudentResetModalOpen(false);
-      setResetNewPassword('');
-      setResetVerifiedName('');
-      setResetIdentityConfirmed(false);
-      setNotification({
-        message: `Password reset completed for student ${res.studentEmail || resetStudentEmail}. Progress was preserved.`,
-        type: 'success'
-      });
-    } else {
-      setNotification({
-        message: res.error || 'Failed to reset student password.',
-        type: 'error'
-      });
-    }
   };
 
   const handleRefreshSubmissions = async () => {
@@ -565,6 +543,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   // Modals & form state
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [isNewQuestion, setIsNewQuestion] = useState<boolean>(false);
+  const [keywordsTouchedByTeacher, setKeywordsTouchedByTeacher] = useState<boolean>(false);
   const [questionFormErrors, setQuestionFormErrors] = useState<string[]>([]);
 
   const [editingLevel, setEditingLevel] = useState<Level | null>(null);
@@ -581,6 +560,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   const [testerResult, setTesterResult] = useState<{ correct: boolean; message: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const curriculumMutationEpochRef = useRef<number>(0);
+  const hasOpenEditModalRef = useRef<boolean>(false);
+  hasOpenEditModalRef.current = Boolean(editingQuestion || editingLevel || editingAssignment || confirmResetOpen);
 
   // Lockout countdown timer
   useEffect(() => {
@@ -618,8 +600,46 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   const selectedLevel = useMemo(() => {
     if (!selectedCity) return null;
+    if (selectedLevelId === 'boss' && selectedCity.bossMission) {
+      return {
+        id: 'boss',
+        cityId: selectedCity.id,
+        levelNumber: 99,
+        title: `👑 ${selectedCity.bossMission.title}`,
+        subtitle: `${selectedCity.bossMission.characterName} • ${selectedCity.bossMission.characterRole}`,
+        tier: 'hot' as DifficultyTier,
+        syllabusTopic: 'Boss Mission',
+        description: selectedCity.bossMission.scenario,
+        questions: selectedCity.bossMission.questions || [],
+        xpReward: selectedCity.bossMission.xpReward,
+        coinReward: selectedCity.bossMission.coinReward
+      } as Level;
+    }
     return selectedCity.levels.find(l => l.id === selectedLevelId) || selectedCity.levels[0] || null;
   }, [selectedCity, selectedLevelId]);
+
+  /**
+   * Keeps question keywords synchronized when a teacher edits core question fields:
+   * unless the teacher explicitly added/edited keywords in the modal, inherited factory
+   * keywords are cleared so stale hints never stay attached to changed questions.
+   */
+  const updateEditingQuestionCore = (updater: (prev: Question) => Question) => {
+    setEditingQuestion(prev => {
+      if (!prev) return prev;
+      const next = updater(prev);
+      if (!keywordsTouchedByTeacher) {
+        return {
+          ...next,
+          vocabHintsSource: 'teacher',
+          vocabularyHints: []
+        };
+      }
+      return {
+        ...next,
+        vocabHintsSource: 'teacher'
+      };
+    });
+  };
 
   // Teacher Email & Password Authentication (establishes HttpOnly session after URL ?key= portal gate)
   const handleTeacherLoginSubmit = async (e: React.FormEvent) => {
@@ -661,6 +681,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     }
     clearAdminSession();
     clearLocalAssignmentsCache();
+    resetLocalCurriculumCache();
+    setCities([...getActiveCurriculum()]);
+    setHasCustomEdits(false);
     setAssignmentsList([]);
     setAdminSubmissions({});
     setIsAuthenticated(false);
@@ -681,14 +704,18 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   });
 
   // Handle Revert to Factory Defaults
-  const handleResetToDefaults = () => {
-    resetCurriculumToDefault();
-    refreshCurriculum();
+  const handleResetToDefaults = async () => {
+    curriculumMutationEpochRef.current += 1;
     setConfirmResetOpen(false);
-    setNotification({
-      message: '✓ Currículo restablecido a los valores oficiales de fábrica.',
-      type: 'success'
-    });
+    setIsPublishingLive(true);
+    const cloudRes = await resetCurriculumToDefaultCloud();
+    setIsPublishingLive(false);
+    refreshCurriculum();
+    setNotification(
+      cloudRes.success
+        ? { message: '✓ Currículo restablecido a los valores oficiales de fábrica y sincronizado.', type: 'success' }
+        : { message: `Reset locally, cloud sync failed: ${cloudRes.error || 'Unknown error'}`, type: 'error' }
+    );
   };
 
   // Handle Publish Live to Cloud
@@ -743,15 +770,20 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const content = event.target?.result as string;
       const res = importCurriculumJson(content);
       if (res.success) {
+        curriculumMutationEpochRef.current += 1;
         refreshCurriculum();
-        setNotification({
-          message: '✓ Currículo importado y validado correctamente.',
-          type: 'success'
-        });
+        setIsPublishingLive(true);
+        const cloudRes = await syncCurriculumToCloud(getActiveCurriculum());
+        setIsPublishingLive(false);
+        setNotification(
+          cloudRes.success
+            ? { message: '✓ Currículo importado y publicado en vivo.', type: 'success' }
+            : { message: `Imported locally, cloud sync failed: ${cloudRes.error || 'Unknown error'}`, type: 'error' }
+        );
       } else {
         setNotification({
           message: res.error || 'Error al importar currículo.',
@@ -788,44 +820,92 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   }, [selectedLevel, searchQuery]);
 
   // Save Question Action
-  const handleSaveQuestionSubmit = (e: React.FormEvent) => {
+  const handleSaveQuestionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingQuestion || !selectedCity || !selectedLevel) return;
 
-    const validation = validateQuestion(editingQuestion);
+    const hasValidDialogueChoices = Boolean(
+      editingQuestion.type === 'dialogue' &&
+      editingQuestion.dialogue &&
+      Array.isArray(editingQuestion.dialogue.choices) &&
+      editingQuestion.dialogue.choices.some(
+        c => c.isCorrect && c.text === editingQuestion.correctAnswer
+      )
+    );
+
+    const preparedQuestion: Question = {
+      ...editingQuestion,
+      dialogue:
+        hasValidDialogueChoices && editingQuestion.dialogue
+          ? {
+              ...editingQuestion.dialogue,
+              prompt: editingQuestion.prompt,
+              englishPrompt: editingQuestion.englishPrompt || editingQuestion.dialogue.englishPrompt
+            }
+          : undefined,
+      sentencePieces: editingQuestion.type === 'word-order' ? editingQuestion.sentencePieces : undefined,
+      vocabHintsSource: 'teacher',
+      vocabularyHints: (editingQuestion.vocabularyHints || [])
+        .map(h => ({ word: h.word.trim(), translation: h.translation.trim() }))
+        .filter(h => h.word.length > 0 && h.translation.length > 0)
+    };
+
+    const validation = validateQuestion(preparedQuestion);
     if (!validation.valid) {
       setQuestionFormErrors(validation.errors);
       return;
     }
 
-    const saveRes = saveQuestion(selectedCity.id, selectedLevel.id, editingQuestion);
+    curriculumMutationEpochRef.current += 1;
+    const saveRes = saveQuestion(selectedCity.id, selectedLevel.id, preparedQuestion, { skipAutoSync: true });
     if (saveRes.valid) {
       refreshCurriculum();
       setEditingQuestion(null);
+      setKeywordsTouchedByTeacher(false);
       setQuestionFormErrors([]);
-      setNotification({
-        message: isNewQuestion ? '✓ Nueva pregunta añadida correctamente.' : '✓ Pregunta actualizada con éxito.',
-        type: 'success'
-      });
+      setIsPublishingLive(true);
+      const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
+      setIsPublishingLive(false);
+      if (syncRes.success) {
+        setNotification({
+          message: isNewQuestion
+            ? '✓ Nueva pregunta añadida y publicada en vivo.'
+            : '✓ Pregunta actualizada y sincronizada en vivo.',
+          type: 'success'
+        });
+      } else {
+        setNotification({
+          message: `Saved locally, but cloud sync failed: ${syncRes.error || 'Unknown error'}`,
+          type: 'error'
+        });
+      }
     } else {
       setQuestionFormErrors(saveRes.errors);
     }
   };
 
   // Delete Question Action
-  const handleDeleteQuestion = (questionId: string) => {
+  const handleDeleteQuestion = async (questionId: string) => {
     if (!selectedCity || !selectedLevel) return;
     if (window.confirm('¿Estás seguro de eliminar esta pregunta?')) {
-      const ok = deleteQuestion(selectedCity.id, selectedLevel.id, questionId);
+      curriculumMutationEpochRef.current += 1;
+      const ok = deleteQuestion(selectedCity.id, selectedLevel.id, questionId, { skipAutoSync: true });
       if (ok) {
         refreshCurriculum();
-        setNotification({ message: '✓ Pregunta eliminada.', type: 'info' });
+        setIsPublishingLive(true);
+        const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
+        setIsPublishingLive(false);
+        setNotification(
+          syncRes.success
+            ? { message: '✓ Pregunta eliminada y sincronizada en vivo.', type: 'info' }
+            : { message: `Deleted locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
+        );
       }
     }
   };
 
   // Save Level Action
-  const handleSaveLevelSubmit = (e: React.FormEvent) => {
+  const handleSaveLevelSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingLevel || !selectedCity) return;
 
@@ -835,35 +915,48 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       return;
     }
 
-    const saveRes = saveLevel(selectedCity.id, editingLevel);
+    curriculumMutationEpochRef.current += 1;
+    const saveRes = saveLevel(selectedCity.id, editingLevel, { skipAutoSync: true });
     if (saveRes.valid) {
       refreshCurriculum();
       setSelectedLevelId(editingLevel.id);
       setEditingLevel(null);
       setLevelFormErrors([]);
-      setNotification({
-        message: isNewLevel ? '✓ Nuevo nivel creado con éxito.' : '✓ Nivel actualizado correctamente.',
-        type: 'success'
-      });
+      setIsPublishingLive(true);
+      const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
+      setIsPublishingLive(false);
+      setNotification(
+        syncRes.success
+          ? { message: isNewLevel ? '✓ Nuevo nivel creado y publicado en vivo.' : '✓ Nivel actualizado y publicado en vivo.', type: 'success' }
+          : { message: `Level saved locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
+      );
     } else {
       setLevelFormErrors(saveRes.errors);
     }
   };
 
   // Delete Level Action
-  const handleDeleteLevel = (levelId: string) => {
+  const handleDeleteLevel = async (levelId: string) => {
     if (!selectedCity) return;
     if (selectedCity.levels.length <= 1) {
       alert('Una ciudad debe tener al menos un nivel.');
       return;
     }
     if (window.confirm('¿Estás seguro de eliminar este nivel y todas sus preguntas?')) {
-      const ok = deleteLevel(selectedCity.id, levelId);
+      curriculumMutationEpochRef.current += 1;
+      const ok = deleteLevel(selectedCity.id, levelId, { skipAutoSync: true });
       if (ok) {
         refreshCurriculum();
         const firstRemaining = selectedCity.levels.find(l => l.id !== levelId);
         if (firstRemaining) setSelectedLevelId(firstRemaining.id);
-        setNotification({ message: '✓ Nivel eliminado.', type: 'info' });
+        setIsPublishingLive(true);
+        const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
+        setIsPublishingLive(false);
+        setNotification(
+          syncRes.success
+            ? { message: '✓ Nivel eliminado y sincronizado en vivo.', type: 'info' }
+            : { message: `Deleted locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
+        );
       }
     }
   };
@@ -1201,6 +1294,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                 <button
                   onClick={() => {
                     setIsNewQuestion(true);
+                    setKeywordsTouchedByTeacher(false);
                     setEditingQuestion({
                       id: `${selectedCity.id}-${selectedLevelId}-q${Date.now().toString().slice(-4)}`,
                       type: 'multiple-choice',
@@ -1212,6 +1306,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                       explanation: '',
                       englishExplanation: '',
                       hints: [''],
+                      vocabularyHints: [],
+                      vocabHintsSource: 'teacher',
                       syllabusRef: selectedLevel?.syllabusTopic || 'M1.General',
                       difficulty: selectedLevel?.tier || 'easy'
                     });
@@ -1351,7 +1447,13 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                         <button
                           onClick={() => {
                             setIsNewQuestion(false);
-                            setEditingQuestion(JSON.parse(JSON.stringify(q)));
+                            const cloned: Question = JSON.parse(JSON.stringify(q));
+                            setKeywordsTouchedByTeacher(
+                              cloned.vocabHintsSource === 'teacher' &&
+                              Array.isArray(cloned.vocabularyHints) &&
+                              cloned.vocabularyHints.length > 0
+                            );
+                            setEditingQuestion(cloned);
                             setQuestionFormErrors([]);
                           }}
                           className="p-1.5 rounded-lg border border-[#D5C7B5] bg-white hover:bg-amber-50 text-amber-700 transition cursor-pointer"
@@ -1417,6 +1519,14 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                         <div className="text-[11px] text-[#7A6B60]">
                           <strong>Regla de Gramática: </strong>
                           <span>{q.englishExplanation}</span>
+                        </div>
+                      )}
+                      {q.vocabHintsSource === 'teacher' && (
+                        <div className="text-[11px] text-[#6B584D] pt-1">
+                          <strong>🔑 Keywords: </strong>
+                          {Array.isArray(q.vocabularyHints) && q.vocabularyHints.length > 0
+                            ? q.vocabularyHints.map(h => `${h.word} = ${h.translation}`).join(' · ')
+                            : 'No keywords assigned by the teacher'}
                         </div>
                       )}
                     </div>
@@ -1867,14 +1977,6 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                     Add your students&apos; email IDs to track who submitted and who did not.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openStudentResetModal()}
-                  className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Key className="w-3.5 h-3.5 text-[#E05615]" />
-                  <span>Reset Student Password</span>
-                </button>
               </div>
               <form onSubmit={handleAddRosterEmails} className="relative flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
@@ -1940,14 +2042,6 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FAF7F2] border border-[#E0D5C7] text-[11px] font-semibold text-[#24140E]"
                     >
                       <span>{email}</span>
-                      <button
-                        type="button"
-                        onClick={() => openStudentResetModal(email)}
-                        className="text-[#8C7A6B] hover:text-[#E05615] cursor-pointer"
-                        title="Reset password for this student"
-                      >
-                        <Key className="w-3 h-3" />
-                      </button>
                       <button
                         type="button"
                         onClick={() => handleRemoveRosterEmail(email)}
@@ -2532,7 +2626,19 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                   <label className="block text-xs font-bold text-[#4A3B32] mb-1">Question Type</label>
                   <select
                     value={editingQuestion.type}
-                    onChange={(e) => setEditingQuestion({ ...editingQuestion, type: e.target.value as QuestionType })}
+                    onChange={(e) => {
+                      const nextType = e.target.value as QuestionType;
+                      updateEditingQuestionCore((prev) => ({
+                        ...prev,
+                        type: nextType,
+                        dialogue: nextType === 'dialogue' ? prev.dialogue : undefined,
+                        sentencePieces: nextType === 'word-order' ? prev.sentencePieces : undefined,
+                        options:
+                          nextType === 'multiple-choice' && (!prev.options || prev.options.length < 2)
+                            ? ['', '', '', '']
+                            : prev.options
+                      }));
+                    }}
                     className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-xs font-bold"
                   >
                     <option value="multiple-choice">Multiple Choice (multiple-choice)</option>
@@ -2554,7 +2660,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                   rows={2}
                   required
                   value={editingQuestion.prompt}
-                  onChange={(e) => setEditingQuestion({ ...editingQuestion, prompt: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateEditingQuestionCore(prev => ({ ...prev, prompt: val }));
+                  }}
                   placeholder="¿Cómo se saluda por la mañana en España?"
                   className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs font-medium focus:ring-1 focus:ring-[#E05615]"
                 />
@@ -2585,7 +2694,7 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                       onClick={() => {
                         const cur = editingQuestion.options || [];
                         if (cur.length < 6) {
-                          setEditingQuestion({ ...editingQuestion, options: [...cur, ''] });
+                          updateEditingQuestionCore(prev => ({ ...prev, options: [...(prev.options || []), ''] }));
                         }
                       }}
                       className="text-[11px] text-[#E05615] font-bold hover:underline"
@@ -2605,7 +2714,7 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                           type="radio"
                           name="correct_answer_radio"
                           checked={Boolean(opt.trim() && isCorrect)}
-                          onChange={() => setEditingQuestion({ ...editingQuestion, correctAnswer: opt })}
+                          onChange={() => updateEditingQuestionCore(prev => ({ ...prev, correctAnswer: opt }))}
                           className="w-4 h-4 text-[#E05615] cursor-pointer"
                           title="Marcar como respuesta correcta"
                         />
@@ -2614,14 +2723,17 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                           required
                           value={opt}
                           onChange={(e) => {
-                            const updated = [...(editingQuestion.options || [])];
-                            const oldVal = updated[idx];
-                            updated[idx] = e.target.value;
-                            const nextQ = { ...editingQuestion, options: updated };
-                            if (editingQuestion.correctAnswer === oldVal) {
-                              nextQ.correctAnswer = updated[idx];
-                            }
-                            setEditingQuestion(nextQ);
+                            const val = e.target.value;
+                            updateEditingQuestionCore(prev => {
+                              const updated = [...(prev.options || [])];
+                              const oldVal = updated[idx];
+                              updated[idx] = val;
+                              return {
+                                ...prev,
+                                options: updated,
+                                correctAnswer: prev.correctAnswer === oldVal ? val : prev.correctAnswer
+                              };
+                            });
                           }}
                           placeholder={`Opción ${idx + 1}`}
                           className="flex-1 px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-white text-xs"
@@ -2630,8 +2742,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                           <button
                             type="button"
                             onClick={() => {
-                              const updated = (editingQuestion.options || []).filter((_, i) => i !== idx);
-                              setEditingQuestion({ ...editingQuestion, options: updated });
+                              updateEditingQuestionCore(prev => ({
+                                ...prev,
+                                options: (prev.options || []).filter((_, i) => i !== idx)
+                              }));
                             }}
                             className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
                           >
@@ -2654,7 +2768,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                     type="text"
                     required
                     value={Array.isArray(editingQuestion.correctAnswer) ? editingQuestion.correctAnswer.join(', ') : editingQuestion.correctAnswer}
-                    onChange={(e) => setEditingQuestion({ ...editingQuestion, correctAnswer: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      updateEditingQuestionCore(prev => ({ ...prev, correctAnswer: val }));
+                    }}
                     placeholder="Exact expected answer"
                     className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs font-bold text-emerald-950"
                   />
@@ -2686,6 +2803,115 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                   placeholder="Buenos días is plural and uses 'buenos' matching 'días'..."
                   className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs"
                 />
+              </div>
+
+              {/* Optional Teacher-Assigned Vocabulary Keywords */}
+              <div className="space-y-2 bg-[#FAF7F2] p-3.5 rounded-2xl border border-[#E0D5C7]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-bold text-[#4A3B32]">
+                      Vocabulary Keywords (Palabras clave)
+                    </label>
+                    <span className="text-[11px] text-[#7A6B60]">
+                      Optional. Leave empty to show &ldquo;No keywords assigned by the teacher&rdquo; to students.
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {(editingQuestion.vocabularyHints || []).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setKeywordsTouchedByTeacher(true);
+                          setEditingQuestion({
+                            ...editingQuestion,
+                            vocabHintsSource: 'teacher',
+                            vocabularyHints: []
+                          });
+                        }}
+                        className="text-[11px] text-rose-600 font-bold hover:underline cursor-pointer"
+                      >
+                        Clear All
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKeywordsTouchedByTeacher(true);
+                        const cur = editingQuestion.vocabularyHints || [];
+                        if (cur.length < 6) {
+                          setEditingQuestion({
+                            ...editingQuestion,
+                            vocabHintsSource: 'teacher',
+                            vocabularyHints: [...cur, { word: '', translation: '' }]
+                          });
+                        }
+                      }}
+                      className="text-[11px] text-[#E05615] font-bold hover:underline cursor-pointer"
+                    >
+                      + Add Keyword
+                    </button>
+                  </div>
+                </div>
+
+                {(!editingQuestion.vocabularyHints || editingQuestion.vocabularyHints.length === 0) ? (
+                  <p className="text-[11px] italic text-[#7A6B60] bg-white px-3 py-2 rounded-xl border border-dashed border-[#D5C7B5]">
+                    No keywords assigned by the teacher.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {editingQuestion.vocabularyHints.map((hint, hIdx) => (
+                      <div key={hIdx} className="grid grid-cols-1 sm:grid-cols-11 gap-2 items-center">
+                        <input
+                          type="text"
+                          value={hint.word}
+                          onChange={(e) => {
+                            setKeywordsTouchedByTeacher(true);
+                            const nextHints = [...(editingQuestion.vocabularyHints || [])];
+                            nextHints[hIdx] = { ...nextHints[hIdx], word: e.target.value };
+                            setEditingQuestion({
+                              ...editingQuestion,
+                              vocabHintsSource: 'teacher',
+                              vocabularyHints: nextHints
+                            });
+                          }}
+                          placeholder="Spanish word (e.g. bien)"
+                          className="sm:col-span-5 px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-white text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={hint.translation}
+                          onChange={(e) => {
+                            setKeywordsTouchedByTeacher(true);
+                            const nextHints = [...(editingQuestion.vocabularyHints || [])];
+                            nextHints[hIdx] = { ...nextHints[hIdx], translation: e.target.value };
+                            setEditingQuestion({
+                              ...editingQuestion,
+                              vocabHintsSource: 'teacher',
+                              vocabularyHints: nextHints
+                            });
+                          }}
+                          placeholder="English meaning (e.g. well)"
+                          className="sm:col-span-5 px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-white text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setKeywordsTouchedByTeacher(true);
+                            setEditingQuestion({
+                              ...editingQuestion,
+                              vocabHintsSource: 'teacher',
+                              vocabularyHints: (editingQuestion.vocabularyHints || []).filter((_, i) => i !== hIdx)
+                            });
+                          }}
+                          className="sm:col-span-1 p-1 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer justify-self-end"
+                          title="Remove keyword"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-end space-x-2 pt-3 border-t border-[#EFE5D8]">
@@ -2886,99 +3112,6 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                 Yes, Reset All
               </button>
             </div>
-          </div>
-        </div>
-      )}
-      {studentResetModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-[#E0D5C7] shadow-2xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-[#EFE5D8]">
-              <h3 className="font-serif font-black text-lg text-[#24140E] flex items-center gap-2">
-                <Key className="w-5 h-5 text-[#E05615]" />
-                <span>Reset Student Password</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setStudentResetModalOpen(false)}
-                className="p-1 rounded-full text-[#7A6B60] hover:bg-[#FAF7F2] cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <p className="text-xs text-[#6B584D] leading-relaxed">
-              Verify the student&apos;s identity in person or via official college records before resetting their password.
-              This action applies strictly to student accounts and preserves their course progress.
-            </p>
-            <form onSubmit={handleAdminResetStudentPassword} className="space-y-3">
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[#524136] mb-1">
-                  Student ID / Email
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={resetStudentEmail}
-                  onChange={(e) => setResetStudentEmail(e.target.value)}
-                  placeholder="student@college.edu"
-                  className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[#524136] mb-1">
-                  Verified Student Registered Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={resetVerifiedName}
-                  onChange={(e) => setResetVerifiedName(e.target.value)}
-                  placeholder="Exact student display name for verification"
-                  className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[#524136] mb-1">
-                  New Temporary Password (min 6 chars)
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  maxLength={128}
-                  value={resetNewPassword}
-                  onChange={(e) => setResetNewPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs"
-                />
-              </div>
-              <label className="flex items-start gap-2 text-xs text-[#24140E] bg-[#FAF7F2] p-2.5 rounded-xl border border-[#E0D5C7] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={resetIdentityConfirmed}
-                  onChange={(e) => setResetIdentityConfirmed(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  I confirm I have verified this student&apos;s identity and they hold a student account.
-                </span>
-              </label>
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EFE5D8]">
-                <button
-                  type="button"
-                  onClick={() => setStudentResetModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs font-bold text-[#6B584D] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isResettingStudentPassword}
-                  className="px-5 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
-                >
-                  {isResettingStudentPassword ? 'Resetting...' : 'Reset Student Password'}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

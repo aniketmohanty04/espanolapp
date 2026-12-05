@@ -56,6 +56,7 @@ interface DashboardData {
   totalAdmins: number;
   totalPlayers: number;
   unrosteredStudents: { email: string; displayName: string; createdAt: string }[];
+  allStudents?: { email: string; displayName: string; createdAt: string }[];
   admins: AdminSummary[];
   raw: {
     rosters: Record<string, string[]>;
@@ -155,6 +156,33 @@ async function saRemoveAdmin(email: string): Promise<{ success: boolean; error?:
   }
 }
 
+async function saResetStudentPassword(params: {
+  studentEmail: string;
+  verifiedStudentName: string;
+  newPassword: string;
+  identityVerified: boolean;
+}): Promise<{ success: boolean; studentEmail?: string; displayName?: string; error?: string }> {
+  try {
+    const res = await fetch(`${BASE}?action=reset-student-password`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success) {
+      return {
+        success: true,
+        studentEmail: data.studentEmail,
+        displayName: data.displayName
+      };
+    }
+    return { success: false, error: data.message || data.error || `Failed (${res.status})` };
+  } catch {
+    return { success: false, error: 'Network error resetting student password.' };
+  }
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 interface SuperAdminScreenProps {
@@ -187,6 +215,26 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
   const [addAdminError, setAddAdminError] = useState('');
   const [adminActionMessage, setAdminActionMessage] = useState('');
   const [revokingAdmin, setRevokingAdmin] = useState(false);
+
+  // Master-Admin-only Student Password Reset modal state
+  const [showResetStudentModal, setShowResetStudentModal] = useState(false);
+  const [resetStudentEmail, setResetStudentEmail] = useState('');
+  const [resetVerifiedName, setResetVerifiedName] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [showResetStudentPassword, setShowResetStudentPassword] = useState(false);
+  const [resetIdentityConfirmed, setResetIdentityConfirmed] = useState(false);
+  const [resetStudentSaving, setResetStudentSaving] = useState(false);
+  const [resetStudentError, setResetStudentError] = useState('');
+
+  const openResetStudentModal = (prefillEmail?: string) => {
+    setResetStudentEmail((prefillEmail || '').trim().toLowerCase());
+    setResetVerifiedName('');
+    setResetNewPassword('');
+    setShowResetStudentPassword(false);
+    setResetIdentityConfirmed(false);
+    setResetStudentError('');
+    setShowResetStudentModal(true);
+  };
 
   useEffect(() => {
     saSession().then((ok) => setPhase(ok ? 'dashboard' : 'login'));
@@ -535,21 +583,31 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                   Monitor instructor rosters, custom assignments, student submissions, and curriculum overrides.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setAddAdminError('');
-                  setNewAdminEmail('');
-                  setNewAdminName('');
-                  setNewAdminPassword('');
-                  setShowNewAdminPassword(false);
-                  setShowAddAdminModal(true);
-                }}
-                className="px-4 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Add Sub-Admin</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openResetStudentModal()}
+                  className="px-4 py-2 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#FAF7F2] text-[#24140E] text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                >
+                  <Key className="w-3.5 h-3.5 text-[#E05615]" />
+                  <span>Reset Student Password</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddAdminError('');
+                    setNewAdminEmail('');
+                    setNewAdminName('');
+                    setNewAdminPassword('');
+                    setShowNewAdminPassword(false);
+                    setShowAddAdminModal(true);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Add Sub-Admin</span>
+                </button>
+              </div>
             </div>
 
             {adminActionMessage && (
@@ -748,9 +806,14 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                               {s.email}
                             </td>
                             <td className="py-3 px-5 text-right">
-                              <span className="inline-block px-2 py-0.5 rounded-md bg-[#FAF7F2] border border-[#E0D5C7] text-[11px] font-medium text-[#7A6B60]">
-                                Factory Defaults Only
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() => openResetStudentModal(s.email)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-amber-50 border border-[#E0D5C7] hover:border-amber-300 text-[11px] font-semibold text-[#24140E] cursor-pointer transition"
+                              >
+                                <Key className="w-3 h-3 text-[#E05615]" />
+                                <span>Reset Password</span>
+                              </button>
                             </td>
                           </tr>
                         ))}
@@ -976,9 +1039,20 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                             <td className="py-2.5 px-5 text-[#7A6B60] tabular-nums w-12">{idx + 1}</td>
                             <td className="py-2.5 px-4 font-mono text-[#24140E]">{email}</td>
                             <td className="py-2.5 px-5 text-right">
-                              <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
-                                Enrolled
-                              </span>
+                              <div className="inline-flex items-center gap-2">
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                                  Enrolled
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => openResetStudentModal(email)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-amber-50 border border-[#E0D5C7] hover:border-amber-300 text-[11px] font-semibold text-[#24140E] cursor-pointer transition"
+                                  title="Reset password for this student (Master Admin only)"
+                                >
+                                  <Key className="w-3 h-3 text-[#E05615]" />
+                                  <span>Reset Password</span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -1167,6 +1241,169 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                   className="px-4 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-semibold shadow-xs transition cursor-pointer disabled:opacity-50"
                 >
                   {addAdminSaving ? 'Saving...' : 'Save Sub-Admin'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Reset Student Password Modal (Master Admin Only) */}
+      {showResetStudentModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowResetStudentModal(false)}
+        >
+          <div
+            className="max-w-md w-full bg-white rounded-2xl border border-[#E0D5C7] shadow-xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#E05615]/10 border border-[#E05615]/20 text-[#E05615] flex items-center justify-center">
+                  <Key className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-serif font-bold text-base text-[#24140E]">
+                    Reset Student Password
+                  </h3>
+                  <p className="text-[11px] text-[#7A6B60]">
+                    Master Admin only. Targets student accounts while preserving progress.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowResetStudentModal(false)}
+                className="p-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#7A6B60] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {resetStudentError && (
+              <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{resetStudentError}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setResetStudentError('');
+                if (!resetIdentityConfirmed) {
+                  setResetStudentError('Please confirm that you verified the student’s identity.');
+                  return;
+                }
+                setResetStudentSaving(true);
+                const res = await saResetStudentPassword({
+                  studentEmail: resetStudentEmail,
+                  verifiedStudentName: resetVerifiedName,
+                  newPassword: resetNewPassword,
+                  identityVerified: true
+                });
+                setResetStudentSaving(false);
+                if (res.success) {
+                  setShowResetStudentModal(false);
+                  setAdminActionMessage(
+                    `Password reset completed for student ${res.studentEmail || resetStudentEmail}. Progress was preserved.`
+                  );
+                } else {
+                  setResetStudentError(res.error || 'Failed to reset student password.');
+                }
+              }}
+              className="space-y-3.5"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B32] mb-1">
+                  Student Email ID *
+                </label>
+                <input
+                  type="email"
+                  list="sa-students-datalist"
+                  required
+                  value={resetStudentEmail}
+                  onChange={(e) => setResetStudentEmail(e.target.value)}
+                  placeholder="student@college.edu"
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm text-[#24140E] focus:outline-none focus:ring-2 focus:ring-[#E05615]/40"
+                />
+                {Array.isArray(data?.allStudents) && data.allStudents.length > 0 && (
+                  <datalist id="sa-students-datalist">
+                    {data.allStudents.map((s) => (
+                      <option key={s.email} value={s.email}>
+                        {s.displayName}
+                      </option>
+                    ))}
+                  </datalist>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B32] mb-1">
+                  Verified Student Registered Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={resetVerifiedName}
+                  onChange={(e) => setResetVerifiedName(e.target.value)}
+                  placeholder="Exact student display name"
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm text-[#24140E] focus:outline-none focus:ring-2 focus:ring-[#E05615]/40"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B32] mb-1">
+                  New Temporary Password * (min 6 characters)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showResetStudentPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    maxLength={128}
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    className="w-full pl-3.5 pr-10 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm text-[#24140E] focus:outline-none focus:ring-2 focus:ring-[#E05615]/40"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowResetStudentPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7A6B60] hover:text-[#24140E] cursor-pointer"
+                    aria-label={showResetStudentPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showResetStudentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2 text-xs text-[#24140E] bg-[#FAF7F2] p-2.5 rounded-xl border border-[#E0D5C7] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={resetIdentityConfirmed}
+                  onChange={(e) => setResetIdentityConfirmed(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  I confirm I have verified this student&apos;s identity and they hold a student account.
+                </span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowResetStudentModal(false)}
+                  className="px-4 py-2 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#4A3B32] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={resetStudentSaving}
+                  className="px-4 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-semibold shadow-xs transition cursor-pointer disabled:opacity-50"
+                >
+                  {resetStudentSaving ? 'Resetting...' : 'Reset Student Password'}
                 </button>
               </div>
             </form>

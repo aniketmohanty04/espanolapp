@@ -17,90 +17,20 @@
 
 // @ts-ignore Node built-in
 import crypto from 'node:crypto';
-import { applyAdminCors, checkActionRateLimitDb } from './requireAdmin.js';
-import { buildCanonicalStarterProgress } from '../player.js';
+import {
+  applyAdminCors,
+  checkActionRateLimitDb,
+  type SuperAdminPayload,
+  SUPERADMIN_COOKIE_NAME as COOKIE_NAME,
+  signSuperAdminToken,
+  requireSuperAdmin
+} from './requireAdmin.js';
+import { buildCanonicalStarterProgress, executeStudentPasswordReset, getSupabaseServerEnv } from '../player.js';
 
 declare const process: any;
 declare const Buffer: any;
 
-// ─── Super-Admin Token ────────────────────────────────────────────────────────
-
-interface SuperAdminPayload {
-  sessionId: string;
-  email: string;
-  role: 'superadmin';
-  issuedAt: number;
-  expiresAt: number;
-}
-
 const SA_SESSION_MS = 4 * 60 * 60 * 1000; // 4 hours
-const COOKIE_NAME = 'aventura_superadmin_token';
-
-function getSuperAdminJwtSecret(): string {
-  const s =
-    process.env?.SUPER_ADMIN_JWT_SECRET ||
-    process.env?.ADMIN_JWT_SECRET;
-  if (s && typeof s === 'string' && s.trim().length >= 16) return s.trim();
-  throw new Error('SUPER_ADMIN_JWT_SECRET is not configured.');
-}
-
-function signSuperAdminToken(payload: SuperAdminPayload): string {
-  const secret = getSuperAdminJwtSecret();
-  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
-  return `${header}.${body}.${sig}`;
-}
-
-function verifySuperAdminToken(token: string): SuperAdminPayload | null {
-  if (!token || typeof token !== 'string') return null;
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  const [header, body, sig] = parts;
-  try {
-    const secret = getSuperAdminJwtSecret();
-    const expected = crypto.createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
-    const sigBuf = Buffer.from(sig);
-    const expBuf = Buffer.from(expected);
-    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
-    const hdr = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'));
-    if (!hdr || hdr.alg !== 'HS256') return null;
-    const pl: SuperAdminPayload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    if (!pl || pl.role !== 'superadmin') return null;
-    if (Date.now() > pl.expiresAt) return null;
-    return pl;
-  } catch {
-    return null;
-  }
-}
-
-function extractSuperAdminToken(req: any): string | null {
-  const cookieHeader = req.headers?.cookie || req.headers?.Cookie;
-  if (cookieHeader && typeof cookieHeader === 'string') {
-    for (const c of cookieHeader.split(';').map((s: string) => s.trim())) {
-      if (c.startsWith(`${COOKIE_NAME}=`)) {
-        return decodeURIComponent(c.substring(COOKIE_NAME.length + 1));
-      }
-    }
-  }
-  const auth = req.headers?.authorization || req.headers?.Authorization;
-  if (auth && typeof auth === 'string' && auth.startsWith('Bearer ')) return auth.substring(7).trim();
-  return null;
-}
-
-function requireSuperAdmin(req: any, res: any): SuperAdminPayload | null {
-  const token = extractSuperAdminToken(req);
-  if (!token) {
-    res.status(401).json({ error: 'Unauthorized', message: 'No super-admin session. Access denied.' });
-    return null;
-  }
-  const pl = verifySuperAdminToken(token);
-  if (!pl) {
-    res.status(403).json({ error: 'Forbidden', message: 'Invalid or expired super-admin token.' });
-    return null;
-  }
-  return pl;
-}
 
 // ─── Supabase helper ─────────────────────────────────────────────────────────
 
@@ -499,15 +429,24 @@ export default async function handler(req: any, res: any) {
 
       // Players not in any roster
       const allRosteredEmails = new Set(Object.values(rosters).flat().map((s: any) => String(s || '').trim().toLowerCase()));
-      const unrosteredStudents = allPlayers
-        .filter((p: any) => p.role !== 'admin' && !allRosteredEmails.has(String(p?.email || '').trim().toLowerCase()))
+      const studentPlayers = allPlayers.filter(
+        (p: any) => p.role !== 'admin' && p.role !== 'superadmin' && p.email
+      );
+      const unrosteredStudents = studentPlayers
+        .filter((p: any) => !allRosteredEmails.has(String(p?.email || '').trim().toLowerCase()))
         .map((p: any) => ({ email: p.email, displayName: p.display_name, createdAt: p.created_at }));
+      const allStudents = studentPlayers.map((p: any) => ({
+        email: String(p.email).trim().toLowerCase(),
+        displayName: p.display_name || String(p.email).split('@')[0],
+        createdAt: p.created_at
+      }));
 
       return res.status(200).json({
         generatedAt: new Date().toISOString(),
         totalAdmins: admins.length,
-        totalPlayers: allPlayers.filter((p: any) => p.role !== 'admin').length,
+        totalPlayers: studentPlayers.length,
         unrosteredStudents,
+        allStudents,
         admins: adminSummaries,
         // Raw data for drilldown (super-admin only)
         raw: {
@@ -749,6 +688,35 @@ export default async function handler(req: any, res: any) {
       }
 
       return res.status(200).json({ success: true });
+    }
+
+    // ── POST /api/admin/superadmin?action=reset-student-password ────────────
+    if (req.method === 'POST' && action === 'reset-student-password') {
+      const pl = requireSuperAdmin(req, res);
+      if (!pl) return;
+
+      const ct = String(req.headers?.['content-type'] || '').toLowerCase();
+      if (!ct.startsWith('application/json')) {
+        return res.status(415).json({ success: false, error: 'Content-Type must be application/json' });
+      }
+
+      let body = req.body;
+      if (typeof body === 'string') {
+        try { body = JSON.parse(body); } catch { return res.status(400).json({ success: false, error: 'Invalid JSON' }); }
+      }
+      if (!body || typeof body !== 'object') {
+        return res.status(400).json({ success: false, error: 'Invalid request body' });
+      }
+
+      const { url: supabaseUrl, serviceKey } = getSupabaseServerEnv();
+      return await executeStudentPasswordReset({
+        url: supabaseUrl,
+        serviceKey,
+        actorId: `superadmin:${pl.email}`,
+        actorEmail: pl.email,
+        body,
+        res
+      });
     }
 
     return res.status(404).json({ error: 'Not Found' });

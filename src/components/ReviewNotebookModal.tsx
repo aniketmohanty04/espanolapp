@@ -240,6 +240,9 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
           ) : (
             displayedList.map(item => {
               const city = getCityById(item.cityId);
+              const liveQuestion = getQuestionById(item.questionId);
+              const promptText = liveQuestion?.prompt || item.prompt;
+              const explanationText = liveQuestion?.explanation || item.explanation;
               return (
                 <div
                   key={item.questionId}
@@ -266,20 +269,26 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
                       )}
                     </div>
                     <p className="text-sm font-black text-[#24140E] font-serif leading-relaxed">
-                      {item.prompt}
+                      {promptText}
                     </p>
                     <p className="text-xs text-[#6B584D] line-clamp-2 font-medium">
-                      {item.explanation}
+                      {explanationText}
                     </p>
                   </div>
 
-                  <button
-                    onClick={() => handleStartPractice(item.questionId)}
-                    className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#E05615] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] text-white font-black text-xs shrink-0 transition-transform hover:scale-105 active:scale-95 flex items-center justify-center space-x-1.5 self-start sm:self-center shadow-sm"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>{item.mastered ? 'Repasar de nuevo' : 'Practicar y dominar'}</span>
-                  </button>
+                  {liveQuestion ? (
+                    <button
+                      onClick={() => handleStartPractice(item.questionId)}
+                      className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#E05615] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] text-white font-black text-xs shrink-0 transition-transform hover:scale-105 active:scale-95 flex items-center justify-center space-x-1.5 self-start sm:self-center shadow-sm cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{item.mastered ? 'Repasar de nuevo' : 'Practicar y dominar'}</span>
+                    </button>
+                  ) : (
+                    <span className="px-3 py-1.5 rounded-full bg-stone-100 border border-stone-200 text-stone-500 text-xs font-bold self-start sm:self-center shrink-0">
+                      Actualizada / Eliminada
+                    </span>
+                  )}
                 </div>
               );
             })

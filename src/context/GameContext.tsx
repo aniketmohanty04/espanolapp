@@ -3,6 +3,7 @@ import { PlayerProgress, PlayerCharacter, PlayerProfile, GameScreen, Question } 
 import { storageService, INITIAL_PROGRESS, DEFAULT_PROFILE } from '../services/storageService';
 import { authDatabaseService } from '../services/authDatabaseService';
 import { clearLocalAssignmentsCache } from '../services/assignmentsService';
+import { resetLocalCurriculumCache } from '../services/adminCurriculumService';
 import { supabaseService } from '../services/supabaseClient';
 import { soundService } from '../services/soundService';
 import { getCityById, getNextCity, reconcileProgression } from '../data/citiesData';
@@ -502,6 +503,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCurrentUserEmail(null);
     storageService.purgeLocalProgress();
     clearLocalAssignmentsCache();
+    resetLocalCurriculumCache();
     const guestProgress: PlayerProgress = {
       ...INITIAL_PROGRESS,
       profile: {
@@ -740,7 +742,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const isBossPassed = Boolean(prev.completedBosses[cityId]?.passed);
       if (cityObj && isBossPassed) {
         const cityCompletedCount = cityObj.levels.filter(l => Boolean(completedLevels[l.id])).length;
-        if (cityCompletedCount >= 10) {
+        if (cityObj.levels.length > 0 && cityCompletedCount >= cityObj.levels.length) {
           const nextCity = getNextCity(cityId);
           if (nextCity && !unlockedCityIds.includes(nextCity.id)) {
             unlockedCityIds.push(nextCity.id);
@@ -786,12 +788,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let newXp = prev.stats.xp;
 
       if (passed) {
-        // Enforce that all 10 levels of this city are completed before unlocking next city
+        // Enforce that all levels of this city are completed before unlocking next city
         const cityObj = getCityById(cityId);
         const cityCompletedCount = cityObj ? cityObj.levels.filter(l => Boolean(prev.completedLevels[l.id])).length : 0;
+        const requiredLevelsCount = cityObj && cityObj.levels.length > 0 ? cityObj.levels.length : 10;
         const previouslyPassed = Boolean(prev.completedBosses[cityId]?.passed);
 
-        if (cityCompletedCount >= 10 || previouslyPassed) {
+        if (cityCompletedCount >= requiredLevelsCount || previouslyPassed) {
           // Unlock next city if exists
           const nextCity = getNextCity(cityId);
           if (nextCity && !unlockedCityIds.includes(nextCity.id)) {

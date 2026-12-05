@@ -92,18 +92,39 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       syncAll();
     };
+    let syncChannel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        syncChannel = new BroadcastChannel('aventura_curriculum_sync');
+        syncChannel.onmessage = (evt) => {
+          if (evt?.data?.kind === 'assignments') {
+            syncAll();
+          }
+        };
+      } catch {
+        // ignore
+      }
+    }
+    const onStorageSync = (e: StorageEvent) => {
+      if (e.key === 'aventura_assignments_v1') {
+        syncAll();
+      }
+    };
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       syncAll();
     }, 30_000);
 
     window.addEventListener('aventura-assignments-updated', onUpdated);
+    window.addEventListener('storage', onStorageSync);
     window.addEventListener('focus', onVisibleOrFocus);
     document.addEventListener('visibilitychange', onVisibleOrFocus);
     return () => {
       mounted = false;
+      if (syncChannel) syncChannel.close();
       window.clearInterval(timer);
       window.removeEventListener('aventura-assignments-updated', onUpdated);
+      window.removeEventListener('storage', onStorageSync);
       window.removeEventListener('focus', onVisibleOrFocus);
       document.removeEventListener('visibilitychange', onVisibleOrFocus);
     };

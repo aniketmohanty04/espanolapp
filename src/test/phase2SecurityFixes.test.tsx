@@ -4,8 +4,17 @@ import { renderToString } from 'react-dom/server';
 import { GameProvider } from '../context/GameContext';
 import { AuthScreen } from '../components/AuthScreen';
 import { AdminScreen } from '../components/AdminScreen';
+import { LevelModal } from '../components/LevelModal';
+import { getCityById, getQuestionById } from '../data/citiesData';
 import { reconcileProgression } from '../data/citiesData';
-import { areJsonValuesEqual } from '../services/adminCurriculumService';
+import {
+  areJsonValuesEqual,
+  saveQuestion,
+  resetCurriculumToDefault,
+  resetLocalCurriculumCache,
+  isCustomCurriculumActive
+} from '../services/adminCurriculumService';
+import { getQuestionVocabHints } from '../utils/vocabHintHelper';
 import playerHandler, { hashPasswordServer, verifyPasswordServer, signPlayerSessionToken } from '../../api/player';
 import adminLoginHandler from '../../api/admin/login';
 import adminSessionHandler from '../../api/admin/session';
@@ -19,6 +28,7 @@ import {
   requireAdmin,
   applyAdminCors,
   signAdminToken,
+  signSuperAdminToken,
   signAdminPortalToken,
   ADMIN_PORTAL_COOKIE_NAME
 } from '../../api/admin/requireAdmin';
@@ -225,7 +235,7 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     }, unauthorizedStudentCall);
     expect(unauthorizedStudentCall.statusCode).toBe(401);
 
-    // Prepare verified admin cookie
+    // Prepare regular Teacher / Sub-Admin cookie and Master Admin (superadmin) cookie
     const adminToken = signAdminToken({
       sessionId: 'sess-adm-1',
       userId: 'adm_teacher',
@@ -236,7 +246,32 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     });
     const adminCookie = `aventura_admin_token=${encodeURIComponent(adminToken)}`;
 
-    // (d) Authorized admin attempting to reset an admin/superadmin/root admin account is strictly blocked (403)
+    const superAdminToken = signSuperAdminToken({
+      sessionId: 'sess-sa-1',
+      email: 'root-master',
+      role: 'superadmin',
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
+    const superAdminCookie = `aventura_superadmin_token=${encodeURIComponent(superAdminToken)}`;
+
+    // (c2) Regular Teacher / Sub-Admin cookie attempting admin_reset_student_password MUST be rejected (403)
+    const teacherResetAttempt = createMockRes();
+    await playerHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: {
+        action: 'admin_reset_student_password',
+        studentEmail: 'carlos@college.edu',
+        verifiedStudentName: 'Carlos',
+        newPassword: 'teacherCannotReset123',
+        identityVerified: true
+      }
+    }, teacherResetAttempt);
+    expect(teacherResetAttempt.statusCode).toBe(403);
+    expect(dbRows['carlos@college.edu'].password_hash).toBe(studentHash);
+
+    // (d) Master Admin attempting to reset an admin/superadmin/root admin account is strictly blocked (403)
     for (const target of [
       { studentEmail: 'teacher@college.edu', verifiedStudentName: 'Teacher' },
       { studentEmail: 'sa@college.edu', verifiedStudentName: 'SuperAdmin' },
@@ -245,7 +280,7 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       const targetRes = createMockRes();
       await playerHandler({
         method: 'POST',
-        headers: { 'content-type': 'application/json', cookie: adminCookie },
+        headers: { 'content-type': 'application/json', cookie: superAdminCookie },
         body: {
           action: 'admin_reset_student_password',
           ...target,
@@ -262,7 +297,7 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     const wrongIdentityRes = createMockRes();
     await playerHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      headers: { 'content-type': 'application/json', cookie: superAdminCookie },
       body: {
         action: 'admin_reset_student_password',
         studentEmail: 'carlos@college.edu',
@@ -273,11 +308,11 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     }, wrongIdentityRes);
     expect(wrongIdentityRes.statusCode).toBe(403);
 
-    // (f) Authorized admin + verified student identity succeeds (200), uses scrypt, preserves XP, rotates password
+    // (f) Master Admin via /api/player + verified student identity succeeds (200), uses scrypt, preserves XP, rotates password
     const okResetRes = createMockRes();
     await playerHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      headers: { 'content-type': 'application/json', cookie: superAdminCookie },
       body: {
         action: 'admin_reset_student_password',
         studentEmail: 'carlos@college.edu',
@@ -291,9 +326,28 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     expect(dbRows['carlos@college.edu'].password_hash.startsWith('scrypt$')).toBe(true);
     expect(dbRows['carlos@college.edu'].progress.stats.xp).toBe(880);
 
+    // (g) Master Admin via /api/admin/superadmin?action=reset-student-password also rotates password cleanly
+    const saEndpointResetRes = createMockRes();
+    await superAdminHandler({
+      method: 'POST',
+      url: '/api/admin/superadmin?action=reset-student-password',
+      query: { action: 'reset-student-password' },
+      headers: { 'content-type': 'application/json', cookie: superAdminCookie },
+      body: {
+        studentEmail: 'carlos@college.edu',
+        verifiedStudentName: 'Carlos',
+        newPassword: 'MasterResetSecondPass2026!',
+        identityVerified: true
+      }
+    }, saEndpointResetRes);
+    expect(saEndpointResetRes.statusCode).toBe(200);
+    expect(saEndpointResetRes.jsonBody.success).toBe(true);
+
     const oldCheck = await verifyPasswordServer('oldStudentPass123', dbRows['carlos@college.edu'].password_hash);
-    const newCheck = await verifyPasswordServer('VerifiedNewPass2026!', dbRows['carlos@college.edu'].password_hash);
+    const prevCheck = await verifyPasswordServer('VerifiedNewPass2026!', dbRows['carlos@college.edu'].password_hash);
+    const newCheck = await verifyPasswordServer('MasterResetSecondPass2026!', dbRows['carlos@college.edu'].password_hash);
     expect(oldCheck.valid).toBe(false);
+    expect(prevCheck.valid).toBe(false);
     expect(newCheck.valid).toBe(true);
   });
 
@@ -1311,6 +1365,7 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     }, currSaveRes);
     expect(currSaveRes.statusCode).toBe(200);
 
+    // Teacher attempting student password reset is blocked (403); Master Admin succeeds (200) and logs audit
     const resetByTeacherRes = createMockRes();
     await playerHandler({
       method: 'POST',
@@ -1323,7 +1378,30 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
         newPassword: 'TempResetPassword2026!'
       }
     }, resetByTeacherRes);
-    expect(resetByTeacherRes.statusCode).toBe(200);
+    expect(resetByTeacherRes.statusCode).toBe(403);
+
+    const masterResetCookie = `aventura_superadmin_token=${encodeURIComponent(
+      signSuperAdminToken({
+        sessionId: 'sess-master-audit',
+        email: 'master-admin',
+        role: 'superadmin',
+        issuedAt: Date.now(),
+        expiresAt: Date.now() + 60_000
+      })
+    )}`;
+    const resetByMasterRes = createMockRes();
+    await playerHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: masterResetCookie },
+      body: {
+        action: 'admin_reset_student_password',
+        studentEmail: 'target.student@college.edu',
+        verifiedStudentName: 'Target Student',
+        identityVerified: true,
+        newPassword: 'TempResetPassword2026!'
+      }
+    }, resetByMasterRes);
+    expect(resetByMasterRes.statusCode).toBe(200);
 
     const logoutRes = createMockRes();
     await adminLogoutHandler({
@@ -1334,7 +1412,7 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     expect(JSON.stringify(logoutRes.headers['set-cookie'])).toContain('aventura_admin_token=');
     expect(JSON.stringify(logoutRes.headers['set-cookie'])).toContain(`${ADMIN_PORTAL_COOKIE_NAME}=`);
 
-    // Assert audit logs recorded every step and the acting teacher identity (teacher-garcia-01 / prof.garcia@college.edu)
+    // Assert audit logs recorded teacher actions and Master Admin password reset identity
     expect(auditLogs.some(l => l.action === 'admin_portal_key_success')).toBe(true);
     const loginAudit = auditLogs.find(l => l.action === 'admin_login_success');
     expect(loginAudit?.actor_id).toBe('teacher-garcia-01');
@@ -1342,9 +1420,9 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     const currAudit = auditLogs.find(l => l.action === 'curriculum_updated');
     expect(currAudit?.actor_id).toBe('teacher-garcia-01');
     expect(currAudit?.metadata?.email).toBe('prof.garcia@college.edu');
-    const resetAudit = auditLogs.find(l => l.action === 'admin_reset_student_password');
-    expect(resetAudit?.actor_id).toBe('teacher-garcia-01');
-    expect(resetAudit?.metadata?.adminEmail).toBe('prof.garcia@college.edu');
+    const resetAudit = auditLogs.find(l => l.action === 'master_admin_reset_student_password');
+    expect(resetAudit?.actor_id).toBe('superadmin:master-admin');
+    expect(resetAudit?.metadata?.masterAdminEmail).toBe('master-admin');
     expect(resetAudit?.metadata?.studentEmail).toBe('target.student@college.edu');
     const logoutAudit = auditLogs.find(l => l.action === 'admin_logout');
     expect(logoutAudit?.actor_id).toBe('teacher-garcia-01');
@@ -1663,5 +1741,99 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     expect(stuAsgRes.statusCode).toBe(200);
     expect(stuAsgRes.jsonBody.assignments).toEqual([]);
     expect(stuAsgRes.jsonBody.submissions).toEqual({});
+  });
+
+  it('13. Edited/created teacher questions drop stale dialogue/factory keywords and show explicit teacher state', () => {
+    try {
+      const madrid = getCityById('madrid')!;
+      const origQ3 = getQuestionById('m1-q3')!;
+      expect(origQ3.type).toBe('dialogue');
+      expect(origQ3.dialogue?.prompt).toContain('Bienvenido');
+
+      // 1. Admin edits m1-q3 from dialogue -> multiple-choice without assigning custom keywords
+      const res1 = saveQuestion('madrid', 'madrid-1', {
+        ...origQ3,
+        type: 'multiple-choice',
+        prompt: 'How to say "I\'m good what about you" en espanol?',
+        options: ['Estoy bien. ¿Y tú?', 'Soy bien. ¿Y tú?', 'Muy bien. ¿Y tú?', 'None of the above'],
+        correctAnswer: 'Estoy bien. ¿Y tú?',
+        explanation: 'Estoy bien uses ESTAR.'
+      }, { skipAutoSync: true });
+      expect(res1.valid).toBe(true);
+
+      const updatedQ3 = getQuestionById('m1-q3')!;
+      // Stale dialogue object must be stripped and stale Bienvenido/Cómo/hoy hints must not appear
+      expect(updatedQ3.dialogue).toBeUndefined();
+      expect(updatedQ3.vocabHintsSource).toBe('teacher');
+      expect(getQuestionVocabHints(updatedQ3)).toEqual([]);
+
+      // 2. Admin creates a brand new teacher question without assigning keywords -> returns []
+      const res2 = saveQuestion('madrid', 'madrid-1', {
+        id: 'madrid-teacher-custom-q1',
+        type: 'multiple-choice',
+        prompt: '¿Qué significa "Buenas tardes"?',
+        options: ['Good afternoon', 'Good night', 'Goodbye'],
+        correctAnswer: 'Good afternoon',
+        explanation: 'Se usa por la tarde.',
+        hints: [],
+        syllabusRef: 'M1-SALUDOS',
+        difficulty: 'easy'
+      }, { skipAutoSync: true });
+      expect(res2.valid).toBe(true);
+      const customQNoKw = getQuestionById('madrid-teacher-custom-q1')!;
+      expect(customQNoKw.vocabHintsSource).toBe('teacher');
+      expect(getQuestionVocabHints(customQNoKw)).toEqual([]);
+
+      // 3. LevelModal renders non-paid Vocab Hint button and "No keywords assigned by the teacher." inside modal when opened
+      const madridLevel1 = getCityById('madrid')!.levels[0];
+      const levelHtml = renderToString(
+        <GameProvider>
+          <LevelModal
+            level={{ ...madridLevel1, questions: [updatedQ3] }}
+            cityId={madrid.id}
+            onClose={() => {}}
+            onCompleteLevel={() => {}}
+          />
+        </GameProvider>
+      );
+      expect(levelHtml).not.toContain('Pista de vocabulario • 500');
+      expect(levelHtml).toContain('Vocab Hint (Pista de vocabulario)');
+
+      // 4. Teacher explicitly assigning custom keywords returns ONLY those keywords cleanly
+      const res3 = saveQuestion('madrid', 'madrid-1', {
+        ...updatedQ3,
+        vocabHintsSource: 'teacher',
+        vocabularyHints: [
+          { word: 'bien', translation: 'well' },
+          { word: '¿Y tú?', translation: 'and you?' }
+        ]
+      }, { skipAutoSync: true });
+      expect(res3.valid).toBe(true);
+      expect(getQuestionVocabHints(getQuestionById('m1-q3')!)).toEqual([
+        { word: 'bien', translation: 'well' },
+        { word: '¿Y tú?', translation: 'and you?' }
+      ]);
+
+      // 5. Editing m1-q1 (which had factory vocabularyHints) clears stale factory keywords too
+      const origQ1 = getQuestionById('m1-q1')!;
+      expect(origQ1.vocabularyHints?.length).toBeGreaterThan(0);
+      saveQuestion('madrid', 'madrid-1', {
+        ...origQ1,
+        prompt: '¿Cuál es el color del cielo?',
+        options: ['Azul', 'Rojo'],
+        correctAnswer: 'Azul',
+        explanation: 'El cielo es azul.'
+      }, { skipAutoSync: true });
+      expect(getQuestionVocabHints(getQuestionById('m1-q1')!)).toEqual([]);
+
+      // 6. resetLocalCurriculumCache clears custom curriculum cleanly for cross-user safety
+      expect(isCustomCurriculumActive()).toBe(true);
+      resetLocalCurriculumCache();
+      expect(isCustomCurriculumActive()).toBe(false);
+      expect(getQuestionById('m1-q3')!.type).toBe('dialogue');
+      expect(getQuestionVocabHints(getQuestionById('m1-q3')!).length).toBeGreaterThanOrEqual(2);
+    } finally {
+      resetCurriculumToDefault({ skipAutoSync: true });
+    }
   });
 });

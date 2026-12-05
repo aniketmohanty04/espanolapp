@@ -98,17 +98,21 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   const [isLevelFinished, setIsLevelFinished] = useState<boolean>(false);
   const [finalStars, setFinalStars] = useState<number>(3);
 
-  const currentQuestion: Question = level.questions[currentIndex];
-  const currentVocabHints = useMemo(() => getQuestionVocabHints(currentQuestion), [currentQuestion]);
+  const safeIndex = level.questions.length > 0 ? Math.min(currentIndex, level.questions.length - 1) : 0;
+  const currentQuestion: Question | undefined = level.questions[safeIndex];
+  const currentVocabHints = useMemo(
+    () => (currentQuestion ? getQuestionVocabHints(currentQuestion) : []),
+    [currentQuestion]
+  );
 
   // Decide which character illustration to show
   const isFoodOrCafe = level.syllabusTopic.includes('Comida') || 
                        level.syllabusTopic.includes('Bebidas') || 
                        level.description.toLowerCase().includes('café') || 
                        level.description.toLowerCase().includes('tapas') || 
-                       currentQuestion.type === 'dialogue';
+                       currentQuestion?.type === 'dialogue';
 
-  // Initialize question state on index change
+  // Initialize question state on index or question-content sync change
   useEffect(() => {
     setSelectedOption('');
     setFillBlankInput('');
@@ -124,6 +128,8 @@ export const LevelModal: React.FC<LevelModalProps> = ({
     stopSpanishSpeech();
     setIsSpeaking(false);
 
+    if (!currentQuestion) return;
+
     const alreadyPurchased = progress.purchasedTranslations.includes(currentQuestion.id);
     setTranslationUnlocked(alreadyPurchased);
 
@@ -135,10 +141,23 @@ export const LevelModal: React.FC<LevelModalProps> = ({
       setConstructedWords([]);
       setAvailableWords([...currentQuestion.sentencePieces]);
     }
-  }, [currentIndex, currentQuestion.id]);
+  }, [safeIndex, currentQuestion?.id, currentQuestion?.prompt, currentQuestion?.type]);
+
+  // Keep options / sentence pieces synced if admin edits the active question live before student submits
+  useEffect(() => {
+    if (hasSubmitted || !currentQuestion) return;
+    if (currentQuestion.type === 'word-order' && currentQuestion.sentencePieces) {
+      setConstructedWords([]);
+      setAvailableWords([...currentQuestion.sentencePieces]);
+    }
+    if (selectedOption && Array.isArray(currentQuestion.options) && !currentQuestion.options.includes(selectedOption)) {
+      setSelectedOption('');
+    }
+  }, [currentQuestion?.options, currentQuestion?.sentencePieces, currentQuestion?.correctAnswer, hasSubmitted, selectedOption, currentQuestion?.type]);
 
   // Synchronize active quiz state for tutor lock (strictly locked while unanswered)
   useEffect(() => {
+    if (!currentQuestion) return;
     setActiveQuizState({
       isActive: true,
       isAnswered: false,
@@ -147,7 +166,14 @@ export const LevelModal: React.FC<LevelModalProps> = ({
       levelTitle: level.title,
       syllabusTopic: level.syllabusTopic
     });
-  }, [currentIndex, currentQuestion.id, cityId, level.id, level.title, level.syllabusTopic, setActiveQuizState]);
+  }, [safeIndex, currentQuestion?.id, cityId, level.id, level.title, level.syllabusTopic, setActiveQuizState]);
+
+  // Clamp index safely if live sync removes trailing questions
+  useEffect(() => {
+    if (level.questions.length > 0 && currentIndex >= level.questions.length) {
+      setCurrentIndex(level.questions.length - 1);
+    }
+  }, [level.questions.length, currentIndex]);
 
   // Clear quiz state and close chatbot on unmount
   useEffect(() => {
@@ -239,7 +265,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
     setIsChatbotOpen(false);
     setShowFullTranslation(false);
 
-    if (currentIndex + 1 < level.questions.length) {
+    if (safeIndex + 1 < level.questions.length) {
       // Immediately re-lock tutor for the new question
       setActiveQuizState({
         isActive: true,
@@ -249,7 +275,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
         levelTitle: level.title,
         syllabusTopic: level.syllabusTopic
       });
-      setCurrentIndex(prev => prev + 1);
+      setCurrentIndex(safeIndex + 1);
     } else {
       setActiveQuizState(null);
       // Level Finished! (Panel 11)
@@ -275,7 +301,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
 
   // Purchase Vocabulary Hint ("Pista de vocabulario") — 500 coins, with double-click guard
   const handlePurchaseVocabHint = () => {
-    if (isPurchasingHint) return; // Prevent double-click
+    if (isPurchasingHint || currentVocabHints.length === 0) return; // Never charge when no keywords assigned
     setIsPurchasingHint(true);
     setVocabHintError(null);
 
@@ -293,6 +319,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
 
   // Extract English Translation of the question prompt / instructions
   const questionEnglishText = useMemo(() => {
+    if (!currentQuestion) return '';
     if (currentQuestion.type === 'dialogue' && currentQuestion.dialogue?.englishPrompt) {
       return currentQuestion.dialogue.englishPrompt;
     }
@@ -310,11 +337,12 @@ export const LevelModal: React.FC<LevelModalProps> = ({
 
   // Shuffled multiple-choice options so the correct answer is not always Option A
   const shuffledOptions = useMemo(() => {
-    return shuffleArray(currentQuestion.options);
-  }, [currentQuestion.id, currentQuestion.options]);
+    return currentQuestion ? shuffleArray(currentQuestion.options) : [];
+  }, [currentQuestion?.id, currentQuestion?.options]);
 
   // Shuffled dialogue choices so Option A is not always the correct one
   const shuffledDialogueChoices = useMemo(() => {
+    if (!currentQuestion) return [];
     const rawChoices = currentQuestion.dialogue?.choices || (currentQuestion.options ? currentQuestion.options.map((opt, i): DialogueChoice => ({
       id: `choice-${i}`,
       text: opt,
@@ -323,12 +351,29 @@ export const LevelModal: React.FC<LevelModalProps> = ({
       explanation: currentQuestion.explanation
     })) : []);
     return shuffleArray(rawChoices);
-  }, [currentQuestion.id, currentQuestion.dialogue?.choices, currentQuestion.options, currentQuestion.correctAnswer, currentQuestion.explanation]);
+  }, [currentQuestion?.id, currentQuestion?.dialogue?.choices, currentQuestion?.options, currentQuestion?.correctAnswer, currentQuestion?.explanation]);
 
   // Fill in the blank word bank options
   const wordBankOptions = useMemo(() => {
-    return shuffleArray(currentQuestion.options || ['en', 'a', 'de', 'con']);
-  }, [currentQuestion.id, currentQuestion.options]);
+    return shuffleArray(currentQuestion?.options || ['en', 'a', 'de', 'con']);
+  }, [currentQuestion?.id, currentQuestion?.options]);
+
+  if (!currentQuestion) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div className="max-w-md w-full bg-[#FAF7F2] border-2 border-[#EADFCF] rounded-3xl p-6 text-center space-y-4">
+          <p className="text-sm font-bold text-[#24140E]">No questions available in this level right now.</p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2 rounded-xl bg-[#E05615] text-white text-xs font-bold cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
@@ -572,17 +617,25 @@ export const LevelModal: React.FC<LevelModalProps> = ({
               )}
 
               <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
-                {/* Pista de vocabulario (500 🪙) */}
+                {/* Pista de vocabulario (500 🪙, or view notice when teacher assigned no keywords) */}
                 <button
                   onClick={() => {
                     setShowVocabHintModal(true);
                     setVocabHintError(null);
                   }}
                   className="flex items-center space-x-1.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-400 via-amber-500 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-slate-950 text-xs font-black border border-amber-300 transition-all hover:scale-105 shadow-md cursor-pointer"
-                  title="Comprar pista de vocabulario por 500 monedas"
+                  title={
+                    currentVocabHints.length === 0
+                      ? 'Ver estado de palabras clave (sin costo)'
+                      : 'Comprar pista de vocabulario por 500 monedas'
+                  }
                 >
                   <Lightbulb className="w-4 h-4 text-slate-950 fill-amber-300" />
-                  <span>Vocab Hint (Pista de vocabulario • 500 🪙)</span>
+                  <span>
+                    {currentVocabHints.length === 0
+                      ? 'Vocab Hint (Pista de vocabulario)'
+                      : 'Vocab Hint (Pista de vocabulario • 500 🪙)'}
+                  </span>
                 </button>
 
                 {/* Pronunciación Button (hear any word/option/sentence in ES or MX) */}
@@ -1174,7 +1227,21 @@ export const LevelModal: React.FC<LevelModalProps> = ({
             </div>
 
             {/* Hint Actions */}
-            {!vocabHintUnlocked ? (
+            {currentVocabHints.length === 0 ? (
+              <div className="space-y-3 text-left">
+                <div className="p-4 rounded-2xl bg-white border-2 border-amber-300/80 shadow-xs space-y-2 text-center">
+                  <span className="text-[11px] font-black text-[#B45309] uppercase tracking-wider block">
+                    Palabras clave (Keywords):
+                  </span>
+                  <p className="text-sm font-bold text-[#24140E] py-2">
+                    No keywords assigned by the teacher.
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    No coins were deducted for this question.
+                  </p>
+                </div>
+              </div>
+            ) : !vocabHintUnlocked ? (
               <div className="space-y-3 pt-1">
                 <button
                   disabled={isPurchasingHint}

@@ -5,7 +5,7 @@
 
 // @ts-ignore Node built-in module in Vercel serverless runtime
 import crypto from 'node:crypto';
-import { applyAdminCors, checkActionRateLimitDb, requireAdmin } from './admin/requireAdmin.js';
+import { applyAdminCors, checkActionRateLimitDb, requireSuperAdmin } from './admin/requireAdmin.js';
 
 declare const process: any;
 declare const Buffer: any;
@@ -1314,142 +1314,15 @@ export default async function handler(req: any, res: any) {
       }
 
       if (action === 'admin_reset_student_password') {
-        const admin = await requireAdmin(req, res);
-        if (!admin) return;
-
-        const resetRl = await checkActionRateLimitDb({
-          supabaseUrl: url,
+        const superAdmin = requireSuperAdmin(req, res);
+        if (!superAdmin) return;
+        return await executeStudentPasswordReset({
+          url,
           serviceKey,
-          bucketKey: `admin_reset:${admin.email.toLowerCase()}`,
-          apiName: 'admin_reset_student_password',
-          maxRequests: 10,
-          windowSeconds: 900
-        });
-        if (!resetRl.ok) {
-          return res.status(503).json({ success: false, error: 'Rate limit verification unavailable.' });
-        }
-        if (!resetRl.allowed) {
-          res.setHeader('Retry-After', String(resetRl.resetInSeconds));
-          return res.status(429).json({
-            success: false,
-            error: 'Too many password reset requests. Please wait before trying again.'
-          });
-        }
-
-        const studentEmail = String(body.studentEmail || body.email || '').trim().toLowerCase();
-        const verifiedStudentName = String(body.verifiedStudentName || '').trim();
-        const newPassword = String(body.newPassword || '');
-        const identityVerified = body.identityVerified === true;
-
-        if (!studentEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(studentEmail)) {
-          return res.status(400).json({ success: false, error: 'Valid student ID/email is required.' });
-        }
-        if (!identityVerified || !verifiedStudentName) {
-          return res.status(400).json({
-            success: false,
-            error: 'Student identity verification (confirmed name and verification checkbox) is required.'
-          });
-        }
-        if (!newPassword || newPassword.includes('\0') || newPassword.trim().length < 6 || newPassword.length > 128) {
-          return res.status(400).json({
-            success: false,
-            error: 'New password must be between 6 and 128 characters.'
-          });
-        }
-
-        const expectedEnvAdminEmail = (process.env.ADMIN_EMAIL || 'admin@aventura.es').trim().toLowerCase();
-        const superAdminEmail = (process.env.SUPERADMIN_EMAIL || '').trim().toLowerCase();
-        if (studentEmail === expectedEnvAdminEmail || (superAdminEmail && studentEmail === superAdminEmail)) {
-          return res.status(403).json({
-            success: false,
-            error: 'Student password reset cannot target administrator or superadmin accounts.'
-          });
-        }
-
-        const existingRes = await fetch(
-          `${url}/rest/v1/player_progress?email=eq.${encodeURIComponent(studentEmail)}&select=id,email,display_name,role`,
-          { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
-        );
-        if (!existingRes.ok) {
-          return res.status(502).json({ success: false, error: 'Failed to verify student account.' });
-        }
-        const existingRows = await existingRes.json().catch(() => []);
-        const row = Array.isArray(existingRows) ? existingRows[0] : null;
-        if (!row) {
-          return res.status(404).json({ success: false, error: 'Student account not found.' });
-        }
-
-        const targetRole = String(row.role || '').trim().toLowerCase();
-        if (targetRole !== 'user') {
-          return res.status(403).json({
-            success: false,
-            error: 'Student password reset cannot target administrator or superadmin accounts.'
-          });
-        }
-
-        const storedName = String(row.display_name || '').trim().toLowerCase();
-        const storedId = String(row.id || '').trim().toLowerCase();
-        const providedVerification = verifiedStudentName.toLowerCase();
-        if (providedVerification !== storedName && providedVerification !== storedId) {
-          return res.status(403).json({
-            success: false,
-            error: 'Student identity verification failed: provided name/ID does not match registered student.'
-          });
-        }
-
-        const newHash = await hashPasswordServer(newPassword);
-        const nowIso = new Date().toISOString();
-        const patchRes = await fetch(
-          `${url}/rest/v1/player_progress?email=eq.${encodeURIComponent(studentEmail)}&role=eq.user`,
-          {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              'apikey': serviceKey,
-              'Authorization': `Bearer ${serviceKey}`,
-              'Prefer': 'return=minimal'
-            },
-            body: JSON.stringify({
-              password_hash: newHash,
-              updated_at: nowIso
-            })
-          }
-        );
-        if (!patchRes.ok) {
-          return res.status(502).json({ success: false, error: 'Failed to update student password.' });
-        }
-
-        await clearLoginFailure(url, serviceKey, `login_fail:${studentEmail}`);
-
-        try {
-          await fetch(`${url}/rest/v1/audit_log`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'apikey': serviceKey,
-              'Authorization': `Bearer ${serviceKey}`,
-              'Prefer': 'return=minimal'
-            },
-            body: JSON.stringify({
-              actor_id: admin.userId,
-              action: 'admin_reset_student_password',
-              target_table: 'player_progress',
-              target_id: row.id,
-              timestamp: nowIso,
-              metadata: {
-                adminEmail: admin.email,
-                studentEmail
-              }
-            })
-          });
-        } catch {
-          // Non-blocking audit log write
-        }
-
-        return res.status(200).json({
-          success: true,
-          studentEmail,
-          displayName: row.display_name || studentEmail.split('@')[0]
+          actorId: `superadmin:${superAdmin.email}`,
+          actorEmail: superAdmin.email,
+          body,
+          res
         });
       }
 
@@ -1461,4 +1334,157 @@ export default async function handler(req: any, res: any) {
   } catch {
     return res.status(500).json({ error: 'Internal server error' });
   }
+}
+
+/**
+ * Shared Master Admin-only handler for resetting a student's password while preserving progress.
+ * Invoked exclusively after requireSuperAdmin() passes.
+ */
+export async function executeStudentPasswordReset(params: {
+  url: string;
+  serviceKey: string;
+  actorId: string;
+  actorEmail: string;
+  body: any;
+  res: any;
+}) {
+  const { url, serviceKey, actorId, actorEmail, body, res } = params;
+  if (!url || !serviceKey) {
+    return res.status(503).json({ success: false, error: 'Database configuration missing on server.' });
+  }
+
+  const resetRl = await checkActionRateLimitDb({
+    supabaseUrl: url,
+    serviceKey,
+    bucketKey: `superadmin_reset:${String(actorEmail || '').trim().toLowerCase()}`,
+    apiName: 'admin_reset_student_password',
+    maxRequests: 10,
+    windowSeconds: 900
+  });
+  if (!resetRl.ok) {
+    return res.status(503).json({ success: false, error: 'Rate limit verification unavailable.' });
+  }
+  if (!resetRl.allowed) {
+    res.setHeader('Retry-After', String(resetRl.resetInSeconds));
+    return res.status(429).json({
+      success: false,
+      error: 'Too many password reset requests. Please wait before trying again.'
+    });
+  }
+
+  const studentEmail = String(body?.studentEmail || body?.email || '').trim().toLowerCase();
+  const verifiedStudentName = String(body?.verifiedStudentName || '').trim();
+  const newPassword = String(body?.newPassword || '');
+  const identityVerified = body?.identityVerified === true;
+
+  if (!studentEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(studentEmail)) {
+    return res.status(400).json({ success: false, error: 'Valid student ID/email is required.' });
+  }
+  if (!identityVerified || !verifiedStudentName) {
+    return res.status(400).json({
+      success: false,
+      error: 'Student identity verification (confirmed name and verification checkbox) is required.'
+    });
+  }
+  if (!newPassword || newPassword.includes('\0') || newPassword.trim().length < 6 || newPassword.length > 128) {
+    return res.status(400).json({
+      success: false,
+      error: 'New password must be between 6 and 128 characters.'
+    });
+  }
+
+  const expectedEnvAdminEmail = (process.env.ADMIN_EMAIL || 'admin@aventura.es').trim().toLowerCase();
+  const superAdminEmail = (process.env.SUPERADMIN_EMAIL || '').trim().toLowerCase();
+  if (studentEmail === expectedEnvAdminEmail || (superAdminEmail && studentEmail === superAdminEmail)) {
+    return res.status(403).json({
+      success: false,
+      error: 'Student password reset cannot target administrator or superadmin accounts.'
+    });
+  }
+
+  const existingRes = await fetch(
+    `${url}/rest/v1/player_progress?email=eq.${encodeURIComponent(studentEmail)}&select=id,email,display_name,role`,
+    { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
+  );
+  if (!existingRes.ok) {
+    return res.status(502).json({ success: false, error: 'Failed to verify student account.' });
+  }
+  const existingRows = await existingRes.json().catch(() => []);
+  const row = Array.isArray(existingRows) ? existingRows[0] : null;
+  if (!row) {
+    return res.status(404).json({ success: false, error: 'Student account not found.' });
+  }
+
+  const targetRole = String(row.role || '').trim().toLowerCase();
+  if (targetRole !== 'user') {
+    return res.status(403).json({
+      success: false,
+      error: 'Student password reset cannot target administrator or superadmin accounts.'
+    });
+  }
+
+  const storedName = String(row.display_name || '').trim().toLowerCase();
+  const storedId = String(row.id || '').trim().toLowerCase();
+  const providedVerification = verifiedStudentName.toLowerCase();
+  if (providedVerification !== storedName && providedVerification !== storedId) {
+    return res.status(403).json({
+      success: false,
+      error: 'Student identity verification failed: provided name/ID does not match registered student.'
+    });
+  }
+
+  const newHash = await hashPasswordServer(newPassword);
+  const nowIso = new Date().toISOString();
+  const patchRes = await fetch(
+    `${url}/rest/v1/player_progress?email=eq.${encodeURIComponent(studentEmail)}&role=eq.user`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': serviceKey,
+        'Authorization': `Bearer ${serviceKey}`,
+        'Prefer': 'return=minimal'
+      },
+      body: JSON.stringify({
+        password_hash: newHash,
+        updated_at: nowIso
+      })
+    }
+  );
+  if (!patchRes.ok) {
+    return res.status(502).json({ success: false, error: 'Failed to update student password.' });
+  }
+
+  await clearLoginFailure(url, serviceKey, `login_fail:${studentEmail}`);
+
+  try {
+    await fetch(`${url}/rest/v1/audit_log`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': serviceKey,
+        'Authorization': `Bearer ${serviceKey}`,
+        'Prefer': 'return=minimal'
+      },
+      body: JSON.stringify({
+        actor_id: actorId,
+        action: 'master_admin_reset_student_password',
+        target_table: 'player_progress',
+        target_id: row.id,
+        timestamp: nowIso,
+        metadata: {
+          masterAdminEmail: actorEmail,
+          studentEmail
+        }
+      })
+    });
+  } catch {
+    // Non-blocking audit log write
+  }
+
+  return res.status(200).json({
+    success: true,
+    studentEmail,
+    displayName: row.display_name || studentEmail.split('@')[0]
+  });
 }

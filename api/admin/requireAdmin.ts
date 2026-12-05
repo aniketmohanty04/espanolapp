@@ -25,6 +25,14 @@ export interface AdminTokenPayload {
   expiresAt: number;
 }
 
+export interface SuperAdminPayload {
+  sessionId: string;
+  email: string;
+  role: 'superadmin';
+  issuedAt: number;
+  expiresAt: number;
+}
+
 export interface AdminPortalTokenPayload {
   sessionId: string;
   purpose: 'admin-portal-gate';
@@ -33,6 +41,7 @@ export interface AdminPortalTokenPayload {
 }
 
 export const ADMIN_PORTAL_COOKIE_NAME = 'aventura_admin_portal_token';
+export const SUPERADMIN_COOKIE_NAME = 'aventura_superadmin_token';
 
 // Server-side secret key (never exposed to client browser)
 // CRITICAL: ADMIN_JWT_SECRET MUST be set in Vercel environment variables.
@@ -437,4 +446,89 @@ export async function requireAdmin(
   }
 
   return payload;
+}
+
+export function getSuperAdminJwtSecret(): string {
+  const s =
+    (typeof process !== 'undefined' && (process.env?.SUPER_ADMIN_JWT_SECRET || process.env?.ADMIN_JWT_SECRET)) ||
+    '';
+  if (s && typeof s === 'string' && s.trim().length >= 16) {
+    return s.trim();
+  }
+  throw new Error('SUPER_ADMIN_JWT_SECRET is not configured.');
+}
+
+export function signSuperAdminToken(payload: SuperAdminPayload): string {
+  const secret = getSuperAdminJwtSecret();
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
+  return `${header}.${body}.${sig}`;
+}
+
+export function verifySuperAdminToken(token: string): SuperAdminPayload | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [header, body, sig] = parts;
+  try {
+    const secret = getSuperAdminJwtSecret();
+    const expected = crypto.createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expected);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+    const hdr = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'));
+    if (!hdr || hdr.alg !== 'HS256') return null;
+    const pl: SuperAdminPayload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!pl || pl.role !== 'superadmin') return null;
+    if (typeof pl.expiresAt !== 'number' || !Number.isFinite(pl.expiresAt) || Date.now() > pl.expiresAt) return null;
+    return pl;
+  } catch {
+    return null;
+  }
+}
+
+export function extractSuperAdminToken(req: any): string | null {
+  const cookieHeader = req?.headers?.cookie || req?.headers?.Cookie;
+  if (cookieHeader && typeof cookieHeader === 'string') {
+    for (const c of cookieHeader.split(';').map((s: string) => s.trim())) {
+      if (c.startsWith(`${SUPERADMIN_COOKIE_NAME}=`)) {
+        return decodeURIComponent(c.substring(SUPERADMIN_COOKIE_NAME.length + 1));
+      }
+    }
+  }
+  const auth = req?.headers?.authorization || req?.headers?.Authorization;
+  if (auth && typeof auth === 'string' && auth.startsWith('Bearer ')) return auth.substring(7).trim();
+  return null;
+}
+
+/**
+ * Strict Master Admin (superadmin) server guard. Rejects unauthenticated callers and regular teacher admins.
+ */
+export function requireSuperAdmin(req: any, res?: any): SuperAdminPayload | null {
+  const token = extractSuperAdminToken(req);
+  if (!token) {
+    if (res) {
+      // If a regular teacher admin token was supplied without a master admin session, explicitly return 403
+      const cookieHeader = String(req?.headers?.cookie || req?.headers?.Cookie || '');
+      const hasTeacherCookie = cookieHeader.split(';').some((c: string) => c.trim().startsWith('aventura_admin_token='));
+      if (hasTeacherCookie) {
+        res.status(403).json({
+          error: 'Forbidden',
+          message: 'Only Master Admin can perform this action. Teacher accounts are not permitted.'
+        });
+      } else {
+        res.status(401).json({ error: 'Unauthorized', message: 'No super-admin session. Access denied.' });
+      }
+    }
+    return null;
+  }
+  const pl = verifySuperAdminToken(token);
+  if (!pl) {
+    if (res) {
+      res.status(403).json({ error: 'Forbidden', message: 'Invalid or expired super-admin token.' });
+    }
+    return null;
+  }
+  return pl;
 }

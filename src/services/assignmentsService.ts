@@ -5,6 +5,7 @@
  */
 
 import { sanitizeText } from '../utils/securitySanitizer';
+import { broadcastCurriculumSyncSignal } from './adminCurriculumService';
 
 export type AssignmentType = 'written' | 'mcq' | 'fill' | 'surprise-test';
 
@@ -124,6 +125,7 @@ export async function syncAssignmentsToCloud(
       body: JSON.stringify({ assignments })
     });
     if (res.ok) {
+      broadcastCurriculumSyncSignal('assignments');
       return { success: true };
     }
     const data = await res.json().catch(() => ({}));
@@ -146,6 +148,7 @@ export async function deleteAssignmentFromCloud(
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.success) {
+      broadcastCurriculumSyncSignal('assignments');
       return {
         success: true,
         assignments: Array.isArray(data.assignments) ? data.assignments : undefined

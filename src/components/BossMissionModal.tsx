@@ -27,6 +27,7 @@ import { SpanishPronunciationModal } from './SpanishPronunciationModal';
 interface BossMissionModalProps {
   bossMission: BossMission;
   cityName: string;
+  totalCityLevels?: number;
   onClose: () => void;
   onSuccess: (unlockedNextCityId?: string) => void;
 }
@@ -34,6 +35,7 @@ interface BossMissionModalProps {
 export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   bossMission,
   cityName,
+  totalCityLevels = 10,
   onClose,
   onSuccess
 }) => {
@@ -71,15 +73,16 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [showPronunciationModal, setShowPronunciationModal] = useState<boolean>(false);
 
-  const currentQuestion: Question = bossMission.questions[currentIndex];
+  const safeIndex = bossMission.questions.length > 0 ? Math.min(currentIndex, bossMission.questions.length - 1) : 0;
+  const currentQuestion: Question = bossMission.questions[safeIndex];
   const currentVocabHints = useMemo(() => currentQuestion ? getQuestionVocabHints(currentQuestion) : [], [currentQuestion]);
 
-  // Safeguard: Boss is only unlocked after completion of all 10 levels of that city
+  // Safeguard: Boss is only unlocked after completion of all levels of that city
   const isBossPassed = Boolean(progress.completedBosses[bossMission.cityId]?.passed);
   const cityCompletedLevelsCount = Object.keys(progress.completedLevels).filter(
     id => id.startsWith(`${bossMission.cityId}-`)
   ).length;
-  const isBossUnlocked = cityCompletedLevelsCount >= 10 || isBossPassed;
+  const isBossUnlocked = cityCompletedLevelsCount >= Math.max(1, totalCityLevels) || isBossPassed;
 
   const shuffledOptions = useMemo(() => {
     return currentQuestion?.options ? shuffleArray(currentQuestion.options) : [];
@@ -118,7 +121,14 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
         syllabusTopic: 'Misión del Jefe de Ciudad'
       });
     }
-  }, [currentIndex, currentQuestion?.id, hasStarted, bossMission.cityId, cityName, setActiveQuizState]);
+  }, [safeIndex, currentQuestion?.id, currentQuestion?.prompt, currentQuestion?.type, hasStarted, bossMission.cityId, cityName, setActiveQuizState]);
+
+  // Clamp index if live sync trims boss questions
+  useEffect(() => {
+    if (bossMission.questions.length > 0 && currentIndex >= bossMission.questions.length) {
+      setCurrentIndex(bossMission.questions.length - 1);
+    }
+  }, [bossMission.questions.length, currentIndex]);
 
   // Clear quiz state and close tutor on unmount
   useEffect(() => {
@@ -130,7 +140,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
 
   // Purchase Vocabulary Hint ("Pista de vocabulario") for Boss question
   const handlePurchaseVocabHint = () => {
-    if (isPurchasingHint || !currentQuestion) return;
+    if (isPurchasingHint || !currentQuestion || currentVocabHints.length === 0) return;
     setIsPurchasingHint(true);
     setVocabHintError(null);
 
@@ -227,7 +237,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   const handleNext = () => {
     setIsChatbotOpen(false);
     setShowFullTranslation(false);
-    if (currentIndex + 1 < bossMission.questions.length) {
+    if (safeIndex + 1 < bossMission.questions.length) {
       // Tutor immediately locks again for the next unanswered boss question
       setActiveQuizState({
         isActive: true,
@@ -237,7 +247,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
         levelTitle: `Misión del Jefe de ${cityName}`,
         syllabusTopic: 'Misión del Jefe de Ciudad'
       });
-      setCurrentIndex(prev => prev + 1);
+      setCurrentIndex(safeIndex + 1);
     } else {
       setActiveQuizState(null);
       // Evaluate Boss Mastery
@@ -426,10 +436,18 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                           setVocabHintError(null);
                         }}
                         className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs border border-amber-300 shadow-sm transition-transform hover:scale-105 active:scale-95 cursor-pointer"
-                        title="Pista de vocabulario (500 monedas)"
+                        title={
+                          currentVocabHints.length === 0
+                            ? 'Ver estado de palabras clave (sin costo)'
+                            : 'Pista de vocabulario (500 monedas)'
+                        }
                       >
                         <Lightbulb className="w-3.5 h-3.5 text-slate-950 fill-amber-300" />
-                        <span>Vocab Hint (Pista de vocabulario • 500 🪙)</span>
+                        <span>
+                          {currentVocabHints.length === 0
+                            ? 'Vocab Hint (Pista de vocabulario)'
+                            : 'Vocab Hint (Pista de vocabulario • 500 🪙)'}
+                        </span>
                       </button>
 
                       {/* Tutor IA Button in Boss Modal */}
@@ -895,7 +913,21 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
               </span>
             </div>
 
-            {!vocabHintUnlocked ? (
+            {currentVocabHints.length === 0 ? (
+              <div className="space-y-3 text-left">
+                <div className="p-4 rounded-2xl bg-white border-2 border-amber-300/80 shadow-xs space-y-2 text-center">
+                  <span className="text-[11px] font-black text-[#B45309] uppercase tracking-wider block">
+                    Palabras clave (Keywords):
+                  </span>
+                  <p className="text-sm font-bold text-[#24140E] py-2">
+                    No keywords assigned by the teacher.
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    No coins were deducted for this question.
+                  </p>
+                </div>
+              </div>
+            ) : !vocabHintUnlocked ? (
               <div className="space-y-3 pt-1">
                 <button
                   disabled={isPurchasingHint}

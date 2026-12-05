@@ -700,7 +700,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
               const isSelected = selectedCityId === city.id;
               const isBossDone = Boolean(progress.completedBosses[city.id]?.passed);
               const completedCount = city.levels.filter(l => Boolean(progress.completedLevels[l.id])).length;
-              const isCompleted = completedCount === 10;
+              const isCompleted = city.levels.length > 0 && completedCount >= city.levels.length;
               const photo = CITY_EDITORIAL_PHOTOS[city.id] || CITY_EDITORIAL_PHOTOS.madrid;
               const subtitle = CITY_STEPPER_SUBTITLES[city.id] || city.landmark;
               const cityModulePos = ((city.number - 1) % 3) + 1; // 1, 2, or 3
@@ -854,7 +854,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                           if (prevCity) {
                             const prevLevelsCount = prevCity.levels.filter(l => Boolean(progress.completedLevels[l.id])).length;
                             const prevBossDone = Boolean(progress.completedBosses[prevCity.id]?.passed);
-                            if (prevLevelsCount === 10 && !prevBossDone) {
+                            if (prevCity.levels.length > 0 && prevLevelsCount >= prevCity.levels.length && !prevBossDone) {
                               return `Derrota al Jefe de ${prevCity.name} (80% req.)`;
                             }
                           }
