@@ -6,7 +6,8 @@ import { clearLocalAssignmentsCache } from '../services/assignmentsService';
 import { resetLocalCurriculumCache } from '../services/adminCurriculumService';
 import { supabaseService } from '../services/supabaseClient';
 import { soundService } from '../services/soundService';
-import { getCityById, getNextCity, reconcileProgression } from '../data/citiesData';
+import { getCityById, getNextCity, getQuestionById, reconcileProgression } from '../data/citiesData';
+import { getQuestionVocabHints } from '../utils/vocabHintHelper';
 import confetti from 'canvas-confetti';
 
 export const REWARD_CONFIG = {
@@ -680,6 +681,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Purchase vocabulary hint ("Pista de vocabulario") for 500 coins with anti-duplication
   const purchaseVocabHint = useCallback((questionId: string): { success: boolean; reason?: string; alreadyOwned?: boolean } => {
+    const targetQuestion = getQuestionById(questionId);
+    if (targetQuestion && getQuestionVocabHints(targetQuestion).length === 0) {
+      return {
+        success: false,
+        reason: 'No keyword provided by teacher — no coins deducted.'
+      };
+    }
+
     const currentProg = progressRef.current;
     const existingHints = currentProg.purchasedVocabHints || [];
 

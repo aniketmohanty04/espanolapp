@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
-import { GameProvider } from '../context/GameContext';
+import { GameProvider, useGame } from '../context/GameContext';
 import { AuthScreen } from '../components/AuthScreen';
 import { AdminScreen } from '../components/AdminScreen';
 import { LevelModal } from '../components/LevelModal';
@@ -9,12 +9,15 @@ import { getCityById, getQuestionById } from '../data/citiesData';
 import { reconcileProgression } from '../data/citiesData';
 import {
   areJsonValuesEqual,
+  getActiveCurriculum,
+  saveCustomCurriculum,
   saveQuestion,
+  validateQuestion,
   resetCurriculumToDefault,
   resetLocalCurriculumCache,
   isCustomCurriculumActive
 } from '../services/adminCurriculumService';
-import { getQuestionVocabHints } from '../utils/vocabHintHelper';
+import { formatVocabHintTranslation, getQuestionVocabHints } from '../utils/vocabHintHelper';
 import playerHandler, { hashPasswordServer, verifyPasswordServer, signPlayerSessionToken } from '../../api/player';
 import adminLoginHandler from '../../api/admin/login';
 import adminSessionHandler from '../../api/admin/session';
@@ -1784,7 +1787,7 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       expect(customQNoKw.vocabHintsSource).toBe('teacher');
       expect(getQuestionVocabHints(customQNoKw)).toEqual([]);
 
-      // 3. LevelModal renders non-paid Vocab Hint button and "No keywords assigned by the teacher." inside modal when opened
+      // 3. LevelModal renders explicit "No keyword provided by teacher (No coins deducted)" button without 500 coin charge
       const madridLevel1 = getCityById('madrid')!.levels[0];
       const levelHtml = renderToString(
         <GameProvider>
@@ -1797,7 +1800,10 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
         </GameProvider>
       );
       expect(levelHtml).not.toContain('Pista de vocabulario • 500');
-      expect(levelHtml).toContain('Vocab Hint (Pista de vocabulario)');
+      expect(levelHtml).not.toContain('500 🪙');
+      expect(levelHtml).toContain('No keyword provided by teacher (No coins deducted)');
+      expect(levelHtml).toContain('How to say &quot;I&#x27;m good what about you&quot; en espanol?');
+      expect(levelHtml).not.toContain('¡Hola! Bienvenido a Madrid. ¿Cómo estás hoy?');
 
       // 4. Teacher explicitly assigning custom keywords returns ONLY those keywords cleanly
       const res3 = saveQuestion('madrid', 'madrid-1', {
@@ -1832,6 +1838,149 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       expect(isCustomCurriculumActive()).toBe(false);
       expect(getQuestionById('m1-q3')!.type).toBe('dialogue');
       expect(getQuestionVocabHints(getQuestionById('m1-q3')!).length).toBeGreaterThanOrEqual(2);
+    } finally {
+      resetCurriculumToDefault({ skipAutoSync: true });
+    }
+  });
+
+  it('14. Preserves teacher keywords across prompt edits, renders exact question verbatim, and blocks 500 coin deduction when no keywords exist', async () => {
+    try {
+      const madrid = getCityById('madrid')!;
+      const madridLevel1 = madrid.levels[0];
+
+      // A. Teacher creates/edits keywords including optional blank meaning and verbatim slash punctuation
+      const qWithTeacherKeywords = {
+        ...madridLevel1.questions[0],
+        prompt: 'How do you politely ask "And you?" in Spanish?',
+        options: ['¿Y tú?', '¿Dónde está?', 'Hasta luego'],
+        correctAnswer: '¿Y tú?',
+        explanation: 'Use ¿Y tú? for informal "And you?".',
+        vocabHintsSource: 'teacher' as const,
+        vocabularyHints: [
+          { word: 'espanol', translation: '' },
+          { word: 'cortés', translation: 'polite / courteous' }
+        ]
+      };
+      expect(saveQuestion('madrid', 'madrid-1', qWithTeacherKeywords, { skipAutoSync: true }).valid).toBe(true);
+
+      // Re-saving after tweaking prompt while keeping the same teacher keywords must NOT wipe them
+      const savedFirst = getQuestionById(qWithTeacherKeywords.id)!;
+      expect(getQuestionVocabHints(savedFirst)).toEqual([
+        { word: 'espanol', translation: '' },
+        { word: 'cortés', translation: 'polite / courteous' }
+      ]);
+
+      expect(
+        saveQuestion(
+          'madrid',
+          'madrid-1',
+          { ...savedFirst, prompt: 'Exact question text edited twice without changing keywords' },
+          { skipAutoSync: true }
+        ).valid
+      ).toBe(true);
+
+      const savedSecond = getQuestionById(qWithTeacherKeywords.id)!;
+      expect(savedSecond.prompt).toBe('Exact question text edited twice without changing keywords');
+      const secondHints = getQuestionVocabHints(savedSecond);
+      expect(secondHints).toEqual([
+        { word: 'espanol', translation: '' },
+        { word: 'cortés', translation: 'polite / courteous' }
+      ]);
+      // Teacher translations are never stripped on '/' when formatted for display
+      expect(formatVocabHintTranslation(savedSecond, secondHints[1])).toBe('polite / courteous');
+
+      // B. Legacy snapshot normalization strips leftover dialogue on multiple-choice questions
+      const snapshotWithStaleDialogue = JSON.parse(JSON.stringify(getActiveCurriculum()));
+      const madridSnap = snapshotWithStaleDialogue.find((c: any) => c.id === 'madrid');
+      madridSnap.levels[0].questions[2] = {
+        ...madridSnap.levels[0].questions[2],
+        type: 'multiple-choice',
+        prompt: 'Teacher exact multiple-choice question?',
+        options: ['Sí', 'No'],
+        correctAnswer: 'Sí',
+        dialogue: { prompt: '¡Hola! Bienvenido a Madrid. ¿Cómo estás hoy?', choices: [] },
+        vocabHintsSource: 'teacher',
+        vocabularyHints: []
+      };
+      saveCustomCurriculum(snapshotWithStaleDialogue, 'teacher@vit.ac.in', { skipAutoSync: true });
+      const normalizedQ3 = getQuestionById('m1-q3')!;
+      expect(normalizedQ3.dialogue).toBeUndefined();
+      expect(normalizedQ3.prompt).toBe('Teacher exact multiple-choice question?');
+
+      // C. LevelModal shows "No keyword provided by teacher (No coins deducted)" and never "500"
+      const levelHtml = renderToString(
+        <GameProvider>
+          <LevelModal
+            level={{ ...getCityById('madrid')!.levels[0], questions: [normalizedQ3] }}
+            cityId="madrid"
+            onClose={() => {}}
+            onCompleteLevel={() => {}}
+          />
+        </GameProvider>
+      );
+      expect(levelHtml).toContain('Teacher exact multiple-choice question?');
+      expect(levelHtml).not.toContain('Bienvenido a Madrid');
+      expect(levelHtml).toContain('No keyword provided by teacher (No coins deducted)');
+      expect(levelHtml).not.toContain('500 🪙');
+
+      // D. Fill-blank without 6 underscores does NOT append "la derecha."
+      const customFillHtml = renderToString(
+        <GameProvider>
+          <LevelModal
+            level={{
+              ...madridLevel1,
+              questions: [
+                {
+                  id: 'fill-custom-1',
+                  type: 'fill-blank',
+                  prompt: 'Yo ___ estudiante de español.',
+                  correctAnswer: 'soy',
+                  explanation: 'Usamos soy para profesión.',
+                  hints: [],
+                  vocabHintsSource: 'teacher',
+                  vocabularyHints: [],
+                  syllabusRef: 'M1',
+                  difficulty: 'easy'
+                }
+              ]
+            }}
+            cityId="madrid"
+            onClose={() => {}}
+            onCompleteLevel={() => {}}
+          />
+        </GameProvider>
+      );
+      expect(customFillHtml).toContain('Yo ');
+      expect(customFillHtml).toContain(' estudiante de español.');
+      expect(customFillHtml).not.toContain('la derecha.');
+
+      // E. validateQuestion accepts 'dialogue' type edited by teacher
+      expect(
+        validateQuestion({
+          id: 'dlg-edit-1',
+          type: 'dialogue',
+          prompt: '¿Qué prefieres tomar?',
+          correctAnswer: 'Un café, por favor.',
+          explanation: 'Cortesía básica.'
+        }).valid
+      ).toBe(true);
+
+      // F. GameContext purchaseVocabHint refuses to deduct 500 coins for 0-keyword teacher question
+      let purchaseOutcome: any = null;
+      const Probe = () => {
+        const { purchaseVocabHint } = useGame();
+        purchaseOutcome = purchaseVocabHint('m1-q3');
+        return <span>ok</span>;
+      };
+      renderToString(
+        <GameProvider>
+          <Probe />
+        </GameProvider>
+      );
+      expect(purchaseOutcome).toEqual({
+        success: false,
+        reason: 'No keyword provided by teacher — no coins deducted.'
+      });
     } finally {
       resetCurriculumToDefault({ skipAutoSync: true });
     }

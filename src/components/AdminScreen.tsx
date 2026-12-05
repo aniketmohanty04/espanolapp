@@ -560,6 +560,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   const [testerResult, setTesterResult] = useState<{ correct: boolean; message: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const questionModalContainerRef = useRef<HTMLDivElement>(null);
+  const keywordsTouchedByTeacherRef = useRef<boolean>(false);
   const curriculumMutationEpochRef = useRef<number>(0);
   const hasOpenEditModalRef = useRef<boolean>(false);
   hasOpenEditModalRef.current = Boolean(editingQuestion || editingLevel || editingAssignment || confirmResetOpen);
@@ -620,14 +622,18 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   /**
    * Keeps question keywords synchronized when a teacher edits core question fields:
-   * unless the teacher explicitly added/edited keywords in the modal, inherited factory
-   * keywords are cleared so stale hints never stay attached to changed questions.
+   * preserves any teacher-entered or already teacher-owned keywords, while clearing
+   * inherited factory keywords on unedited default questions so stale hints never linger.
    */
   const updateEditingQuestionCore = (updater: (prev: Question) => Question) => {
     setEditingQuestion(prev => {
       if (!prev) return prev;
       const next = updater(prev);
-      if (!keywordsTouchedByTeacher) {
+      const hasTeacherOwnedHints =
+        keywordsTouchedByTeacherRef.current ||
+        keywordsTouchedByTeacher ||
+        prev.vocabHintsSource === 'teacher';
+      if (!hasTeacherOwnedHints) {
         return {
           ...next,
           vocabHintsSource: 'teacher',
@@ -824,35 +830,61 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     e.preventDefault();
     if (!editingQuestion || !selectedCity || !selectedLevel) return;
 
-    const hasValidDialogueChoices = Boolean(
-      editingQuestion.type === 'dialogue' &&
-      editingQuestion.dialogue &&
-      Array.isArray(editingQuestion.dialogue.choices) &&
-      editingQuestion.dialogue.choices.some(
-        c => c.isCorrect && c.text === editingQuestion.correctAnswer
-      )
-    );
+    const rawHints = (editingQuestion.vocabularyHints || []).map(h => ({
+      word: String(h?.word || '').trim(),
+      translation: String(h?.translation || '').trim()
+    }));
+    const missingKeywordWord = rawHints.some(h => h.word.length === 0 && h.translation.length > 0);
+    if (missingKeywordWord) {
+      setQuestionFormErrors([
+        'Each keyword row with an English meaning must also include the keyword word (or delete the row).'
+      ]);
+      questionModalContainerRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const answerStr = Array.isArray(editingQuestion.correctAnswer)
+      ? editingQuestion.correctAnswer[0] || ''
+      : editingQuestion.correctAnswer;
+
+    const syncedDialogue =
+      editingQuestion.type === 'dialogue'
+        ? {
+            npcName: editingQuestion.dialogue?.npcName || 'Guía Sofía',
+            npcRole: editingQuestion.dialogue?.npcRole || 'Conversación A1',
+            prompt: editingQuestion.prompt,
+            englishPrompt: editingQuestion.englishPrompt || editingQuestion.dialogue?.englishPrompt || '',
+            choices:
+              editingQuestion.dialogue &&
+              Array.isArray(editingQuestion.dialogue.choices) &&
+              editingQuestion.dialogue.choices.length > 0
+                ? editingQuestion.dialogue.choices.map(c =>
+                    c.isCorrect && answerStr.trim() ? { ...c, text: answerStr.trim() } : c
+                  )
+                : [
+                    {
+                      id: 'c1',
+                      text: answerStr.trim(),
+                      isCorrect: true,
+                      npcResponse: editingQuestion.explanation,
+                      explanation: editingQuestion.explanation
+                    }
+                  ]
+          }
+        : undefined;
 
     const preparedQuestion: Question = {
       ...editingQuestion,
-      dialogue:
-        hasValidDialogueChoices && editingQuestion.dialogue
-          ? {
-              ...editingQuestion.dialogue,
-              prompt: editingQuestion.prompt,
-              englishPrompt: editingQuestion.englishPrompt || editingQuestion.dialogue.englishPrompt
-            }
-          : undefined,
+      dialogue: syncedDialogue,
       sentencePieces: editingQuestion.type === 'word-order' ? editingQuestion.sentencePieces : undefined,
       vocabHintsSource: 'teacher',
-      vocabularyHints: (editingQuestion.vocabularyHints || [])
-        .map(h => ({ word: h.word.trim(), translation: h.translation.trim() }))
-        .filter(h => h.word.length > 0 && h.translation.length > 0)
+      vocabularyHints: rawHints.filter(h => h.word.length > 0)
     };
 
     const validation = validateQuestion(preparedQuestion);
     if (!validation.valid) {
       setQuestionFormErrors(validation.errors);
+      questionModalContainerRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -861,6 +893,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     if (saveRes.valid) {
       refreshCurriculum();
       setEditingQuestion(null);
+      keywordsTouchedByTeacherRef.current = false;
       setKeywordsTouchedByTeacher(false);
       setQuestionFormErrors([]);
       setIsPublishingLive(true);
@@ -881,6 +914,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       }
     } else {
       setQuestionFormErrors(saveRes.errors);
+      questionModalContainerRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
     }
   };
 
@@ -1294,9 +1328,10 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                 <button
                   onClick={() => {
                     setIsNewQuestion(true);
+                    keywordsTouchedByTeacherRef.current = false;
                     setKeywordsTouchedByTeacher(false);
                     setEditingQuestion({
-                      id: `${selectedCity.id}-${selectedLevelId}-q${Date.now().toString().slice(-4)}`,
+                      id: `${selectedCity.id}-${selectedLevelId}-q${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
                       type: 'multiple-choice',
                       prompt: '',
                       englishPrompt: '',
@@ -1402,10 +1437,10 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
                         <div className="pt-1">
                           <h4 className="font-bold text-sm text-[#24140E] flex flex-wrap items-center gap-2">
-                            <span>{q.prompt}</span>
+                            <span>{q.type === 'dialogue' && q.dialogue?.prompt ? q.dialogue.prompt : q.prompt}</span>
                             <button 
                               type="button"
-                              onClick={() => speakSpanish(q.prompt)}
+                              onClick={() => speakSpanish(q.type === 'dialogue' && q.dialogue?.prompt ? q.dialogue.prompt : q.prompt)}
                               title={`Escuchar pregunta en español (${spanishVariant})`}
                               className="p-1 rounded-md text-[#E05615] hover:bg-orange-50 transition cursor-pointer"
                             >
@@ -1448,11 +1483,19 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                           onClick={() => {
                             setIsNewQuestion(false);
                             const cloned: Question = JSON.parse(JSON.stringify(q));
-                            setKeywordsTouchedByTeacher(
+                            if (cloned.type === 'dialogue' && cloned.dialogue?.prompt) {
+                              cloned.prompt = cloned.dialogue.prompt;
+                              if (cloned.dialogue.englishPrompt && !cloned.englishPrompt) {
+                                cloned.englishPrompt = cloned.dialogue.englishPrompt;
+                              }
+                            }
+                            const hasTeacherHints = Boolean(
                               cloned.vocabHintsSource === 'teacher' &&
                               Array.isArray(cloned.vocabularyHints) &&
                               cloned.vocabularyHints.length > 0
                             );
+                            keywordsTouchedByTeacherRef.current = hasTeacherHints;
+                            setKeywordsTouchedByTeacher(hasTeacherHints);
                             setEditingQuestion(cloned);
                             setQuestionFormErrors([]);
                           }}
@@ -1525,8 +1568,10 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                         <div className="text-[11px] text-[#6B584D] pt-1">
                           <strong>🔑 Keywords: </strong>
                           {Array.isArray(q.vocabularyHints) && q.vocabularyHints.length > 0
-                            ? q.vocabularyHints.map(h => `${h.word} = ${h.translation}`).join(' · ')
-                            : 'No keywords assigned by the teacher'}
+                            ? q.vocabularyHints
+                                .map(h => (h.translation ? `${h.word} = ${h.translation}` : h.word))
+                                .join(' · ')
+                            : 'No keyword provided by teacher'}
                         </div>
                       )}
                     </div>
@@ -2587,7 +2632,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
          ===================================================================== */}
       {editingQuestion && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl border border-[#E0D5C7] shadow-2xl max-w-2xl w-full p-6 space-y-4 my-8 max-h-[90vh] overflow-y-auto">
+          <div
+            ref={questionModalContainerRef}
+            className="bg-white rounded-3xl border border-[#E0D5C7] shadow-2xl max-w-2xl w-full p-6 space-y-4 my-8 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-[#EFE5D8]">
               <h3 className="font-serif font-black text-lg text-[#24140E]">
                 {isNewQuestion ? '➕ Add New Question' : '✏️ Edit Question'}
@@ -2617,7 +2665,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                     type="text"
                     required
                     value={editingQuestion.id}
-                    onChange={(e) => setEditingQuestion({ ...editingQuestion, id: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditingQuestion(prev => (prev ? { ...prev, id: val } : prev));
+                    }}
                     className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-xs font-mono"
                   />
                 </div>
@@ -2676,7 +2727,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                 <input
                   type="text"
                   value={editingQuestion.englishPrompt || ''}
-                  onChange={(e) => setEditingQuestion({ ...editingQuestion, englishPrompt: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEditingQuestion(prev => (prev ? { ...prev, englishPrompt: val } : prev));
+                  }}
                   placeholder="How do you greet in the morning in Spain?"
                   className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs"
                 />
@@ -2786,7 +2840,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                   rows={2}
                   required
                   value={editingQuestion.explanation}
-                  onChange={(e) => setEditingQuestion({ ...editingQuestion, explanation: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEditingQuestion(prev => (prev ? { ...prev, explanation: val } : prev));
+                  }}
                   placeholder="¡Buenos días! es el saludo habitual por la mañana..."
                   className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs focus:ring-1 focus:ring-[#E05615]"
                 />
@@ -2799,7 +2856,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                 <input
                   type="text"
                   value={editingQuestion.englishExplanation || ''}
-                  onChange={(e) => setEditingQuestion({ ...editingQuestion, englishExplanation: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEditingQuestion(prev => (prev ? { ...prev, englishExplanation: val } : prev));
+                  }}
                   placeholder="Buenos días is plural and uses 'buenos' matching 'días'..."
                   className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-white text-xs"
                 />
@@ -2813,7 +2873,7 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                       Vocabulary Keywords (Palabras clave)
                     </label>
                     <span className="text-[11px] text-[#7A6B60]">
-                      Optional. Leave empty to show &ldquo;No keywords assigned by the teacher&rdquo; to students.
+                      Optional. Leave empty to show &ldquo;No keyword provided by teacher&rdquo; (no coins deducted) to students.
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -2821,12 +2881,17 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                       <button
                         type="button"
                         onClick={() => {
+                          keywordsTouchedByTeacherRef.current = true;
                           setKeywordsTouchedByTeacher(true);
-                          setEditingQuestion({
-                            ...editingQuestion,
-                            vocabHintsSource: 'teacher',
-                            vocabularyHints: []
-                          });
+                          setEditingQuestion(prev =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  vocabHintsSource: 'teacher',
+                                  vocabularyHints: []
+                                }
+                              : prev
+                          );
                         }}
                         className="text-[11px] text-rose-600 font-bold hover:underline cursor-pointer"
                       >
@@ -2836,15 +2901,18 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                     <button
                       type="button"
                       onClick={() => {
+                        keywordsTouchedByTeacherRef.current = true;
                         setKeywordsTouchedByTeacher(true);
-                        const cur = editingQuestion.vocabularyHints || [];
-                        if (cur.length < 6) {
-                          setEditingQuestion({
-                            ...editingQuestion,
+                        setEditingQuestion(prev => {
+                          if (!prev) return prev;
+                          const cur = prev.vocabularyHints || [];
+                          if (cur.length >= 6) return prev;
+                          return {
+                            ...prev,
                             vocabHintsSource: 'teacher',
                             vocabularyHints: [...cur, { word: '', translation: '' }]
-                          });
-                        }
+                          };
+                        });
                       }}
                       className="text-[11px] text-[#E05615] font-bold hover:underline cursor-pointer"
                     >
@@ -2855,7 +2923,7 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
 
                 {(!editingQuestion.vocabularyHints || editingQuestion.vocabularyHints.length === 0) ? (
                   <p className="text-[11px] italic text-[#7A6B60] bg-white px-3 py-2 rounded-xl border border-dashed border-[#D5C7B5]">
-                    No keywords assigned by the teacher.
+                    No keyword provided by teacher.
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -2865,43 +2933,58 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                           type="text"
                           value={hint.word}
                           onChange={(e) => {
+                            const val = e.target.value;
+                            keywordsTouchedByTeacherRef.current = true;
                             setKeywordsTouchedByTeacher(true);
-                            const nextHints = [...(editingQuestion.vocabularyHints || [])];
-                            nextHints[hIdx] = { ...nextHints[hIdx], word: e.target.value };
-                            setEditingQuestion({
-                              ...editingQuestion,
-                              vocabHintsSource: 'teacher',
-                              vocabularyHints: nextHints
+                            setEditingQuestion(prev => {
+                              if (!prev) return prev;
+                              const nextHints = [...(prev.vocabularyHints || [])];
+                              nextHints[hIdx] = { ...nextHints[hIdx], word: val };
+                              return {
+                                ...prev,
+                                vocabHintsSource: 'teacher',
+                                vocabularyHints: nextHints
+                              };
                             });
                           }}
-                          placeholder="Spanish word (e.g. bien)"
+                          placeholder="Keyword / Spanish word (e.g. bien)"
                           className="sm:col-span-5 px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-white text-xs"
                         />
                         <input
                           type="text"
                           value={hint.translation}
                           onChange={(e) => {
+                            const val = e.target.value;
+                            keywordsTouchedByTeacherRef.current = true;
                             setKeywordsTouchedByTeacher(true);
-                            const nextHints = [...(editingQuestion.vocabularyHints || [])];
-                            nextHints[hIdx] = { ...nextHints[hIdx], translation: e.target.value };
-                            setEditingQuestion({
-                              ...editingQuestion,
-                              vocabHintsSource: 'teacher',
-                              vocabularyHints: nextHints
+                            setEditingQuestion(prev => {
+                              if (!prev) return prev;
+                              const nextHints = [...(prev.vocabularyHints || [])];
+                              nextHints[hIdx] = { ...nextHints[hIdx], translation: val };
+                              return {
+                                ...prev,
+                                vocabHintsSource: 'teacher',
+                                vocabularyHints: nextHints
+                              };
                             });
                           }}
-                          placeholder="English meaning (e.g. well)"
+                          placeholder="Meaning / hint (optional, e.g. well)"
                           className="sm:col-span-5 px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-white text-xs"
                         />
                         <button
                           type="button"
                           onClick={() => {
+                            keywordsTouchedByTeacherRef.current = true;
                             setKeywordsTouchedByTeacher(true);
-                            setEditingQuestion({
-                              ...editingQuestion,
-                              vocabHintsSource: 'teacher',
-                              vocabularyHints: (editingQuestion.vocabularyHints || []).filter((_, i) => i !== hIdx)
-                            });
+                            setEditingQuestion(prev =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    vocabHintsSource: 'teacher',
+                                    vocabularyHints: (prev.vocabularyHints || []).filter((_, i) => i !== hIdx)
+                                  }
+                                : prev
+                            );
                           }}
                           className="sm:col-span-1 p-1 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer justify-self-end"
                           title="Remove keyword"
@@ -2913,6 +2996,12 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                   </div>
                 )}
               </div>
+
+              {questionFormErrors.length > 0 && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800">
+                  <strong>Fix errors before saving:</strong> {questionFormErrors.join(' ')}
+                </div>
+              )}
 
               <div className="flex items-center justify-end space-x-2 pt-3 border-t border-[#EFE5D8]">
                 <button

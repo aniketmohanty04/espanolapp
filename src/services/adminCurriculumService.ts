@@ -99,6 +99,41 @@ export function sanitizeQuestion(q: Question): Question {
 }
 
 /**
+ * Normalizes loaded curriculum snapshots so stale modal sub-objects
+ * (e.g. a leftover `dialogue` on a question converted to multiple-choice)
+ * can never override a teacher's published prompt.
+ */
+function normalizeCurriculumCities(cities: City[]): City[] {
+  return cities.map(city => ({
+    ...city,
+    levels: Array.isArray(city.levels)
+      ? city.levels.map(lvl => ({
+          ...lvl,
+          questions: Array.isArray(lvl.questions)
+            ? lvl.questions.map(q => ({
+                ...q,
+                dialogue: q.type === 'dialogue' ? q.dialogue : undefined,
+                sentencePieces: q.type === 'word-order' ? q.sentencePieces : undefined
+              }))
+            : []
+        }))
+      : [],
+    bossMission: city.bossMission
+      ? {
+          ...city.bossMission,
+          questions: Array.isArray(city.bossMission.questions)
+            ? city.bossMission.questions.map(q => ({
+                ...q,
+                dialogue: q.type === 'dialogue' ? q.dialogue : undefined,
+                sentencePieces: q.type === 'word-order' ? q.sentencePieces : undefined
+              }))
+            : []
+        }
+      : city.bossMission
+  }));
+}
+
+/**
  * Sanitizes and trims a Level object before persisting.
  */
 export function sanitizeLevel(lvl: Level): Level {
@@ -128,6 +163,7 @@ export function validateQuestion(q: Partial<Question>): ValidationResult {
     'fill-blank',
     'matching',
     'word-order',
+    'dialogue',
     'listening',
     'speaking',
     'true-false'
@@ -216,6 +252,7 @@ export function validateLevel(lvl: Partial<Level>): ValidationResult {
 
 // In-memory cache for fast lookups
 let activeCustomCities: City[] | null = null;
+let localCurriculumMutationEpoch = 0;
 
 /**
  * Checks whether custom curriculum overrides are currently active.
@@ -236,6 +273,7 @@ export function isCustomCurriculumActive(): boolean {
  */
 export async function loadAdminOwnCurriculum(): Promise<City[] | null> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
+  const startEpoch = localCurriculumMutationEpoch;
   try {
     const res = await fetch('/api/admin/curriculum?mode=admin', {
       method: 'GET',
@@ -244,9 +282,29 @@ export async function loadAdminOwnCurriculum(): Promise<City[] | null> {
     });
     if (!res.ok) return null;
     const data = await res.json().catch(() => ({}));
+    if (localCurriculumMutationEpoch !== startEpoch) {
+      // A newer local admin edit happened while this GET was in flight; never clobber it.
+      return null;
+    }
     if (data?.success && Array.isArray(data.cities) && data.cities.length > 0) {
-      activeCustomCities = data.cities;
-      syncWithGameCities(activeCustomCities!);
+      const normalized = normalizeCurriculumCities(data.cities);
+      activeCustomCities = normalized;
+      syncWithGameCities(activeCustomCities);
+      if (window.localStorage) {
+        try {
+          window.localStorage.setItem(
+            STORAGE_CURRICULUM_KEY,
+            JSON.stringify({
+              version: data.version || 1,
+              lastModified: Date.now(),
+              modifiedBy: 'admin',
+              cities: activeCustomCities
+            })
+          );
+        } catch {
+          // ignore
+        }
+      }
       return activeCustomCities;
     } else if (data?.success && data.cities === null) {
       const defaults = getFactoryDefaultCities();
@@ -276,7 +334,7 @@ export function getActiveCurriculum(): City[] {
       if (stored) {
         const parsed: CurriculumSnapshot = JSON.parse(stored);
         if (parsed && Array.isArray(parsed.cities) && parsed.cities.length > 0) {
-          activeCustomCities = parsed.cities;
+          activeCustomCities = normalizeCurriculumCities(parsed.cities);
           syncWithGameCities(activeCustomCities);
           return activeCustomCities;
         }
@@ -321,6 +379,7 @@ function notifyCurriculumUpdated(): void {
  * Clears cached custom curriculum state on account logout/switch without deleting server records.
  */
 export function resetLocalCurriculumCache(): void {
+  localCurriculumMutationEpoch += 1;
   lastLoadedCloudUpdatedAt = null;
   lastLoadedStudentEmail = null;
   lastCloudFetchAt = 0;
@@ -414,7 +473,7 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
         return false;
       }
       lastLoadedCloudUpdatedAt = versionKey;
-      activeCustomCities = data.cities;
+      activeCustomCities = normalizeCurriculumCities(data.cities);
       syncWithGameCities(activeCustomCities!);
       try {
         window.localStorage.setItem(
@@ -462,7 +521,8 @@ export function saveCustomCurriculum(
   modifiedBy = 'admin@aventura.es',
   options?: { skipAutoSync?: boolean }
 ): void {
-  activeCustomCities = JSON.parse(JSON.stringify(cities));
+  localCurriculumMutationEpoch += 1;
+  activeCustomCities = normalizeCurriculumCities(JSON.parse(JSON.stringify(cities)));
   syncWithGameCities(activeCustomCities!);
 
   const snapshot: CurriculumSnapshot = {
@@ -491,6 +551,7 @@ export function saveCustomCurriculum(
  * 100% REVERSIBILITY: Resets the entire curriculum back to factory defaults (local + cloud).
  */
 export function resetCurriculumToDefault(options?: { skipAutoSync?: boolean }): void {
+  localCurriculumMutationEpoch += 1;
   lastLoadedCloudUpdatedAt = null;
   lastCloudFetchAt = 0;
   activeCustomCities = null;
@@ -575,6 +636,12 @@ export function importCurriculumJson(jsonString: string): { success: boolean; er
 
 function prepareQuestionForAdminSave(cleanQuestion: Question, existing?: Question): Question {
   const next: Question = { ...cleanQuestion };
+  // Never discard teacher-authored keywords even when prompt/options are subsequently edited
+  if (next.vocabHintsSource === 'teacher') {
+    next.vocabularyHints = Array.isArray(cleanQuestion.vocabularyHints) ? cleanQuestion.vocabularyHints : [];
+    return next;
+  }
+
   if (!existing) {
     next.vocabHintsSource = 'teacher';
     next.vocabularyHints = Array.isArray(cleanQuestion.vocabularyHints) ? cleanQuestion.vocabularyHints : [];
@@ -588,15 +655,9 @@ function prepareQuestionForAdminSave(cleanQuestion: Question, existing?: Questio
     !areJsonValuesEqual(existing.options || [], next.options || []) ||
     !areJsonValuesEqual(existing.correctAnswer, next.correctAnswer);
 
-  const callerProvidedNewTeacherKeywords =
-    next.vocabHintsSource === 'teacher' &&
-    (!contentChanged || !areJsonValuesEqual(existing.vocabularyHints || [], next.vocabularyHints || []));
-
-  if (contentChanged && !callerProvidedNewTeacherKeywords) {
+  if (contentChanged) {
     next.vocabularyHints = [];
     next.vocabHintsSource = 'teacher';
-  } else if (next.vocabHintsSource === 'teacher' && !Array.isArray(next.vocabularyHints)) {
-    next.vocabularyHints = [];
   }
 
   return next;

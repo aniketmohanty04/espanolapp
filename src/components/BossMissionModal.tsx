@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useGame, REWARD_CONFIG } from '../context/GameContext';
 import { BossMission, Question } from '../types';
 import { shuffleArray } from '../utils/shuffle';
-import { getQuestionVocabHints } from '../utils/vocabHintHelper';
+import { formatVocabHintTranslation, getQuestionVocabHints } from '../utils/vocabHintHelper';
 import { 
   X, 
   ShieldAlert, 
@@ -435,17 +435,25 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                           setShowVocabHintModal(true);
                           setVocabHintError(null);
                         }}
-                        className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs border border-amber-300 shadow-sm transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+                        className={
+                          currentVocabHints.length === 0
+                            ? 'inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-stone-200 hover:bg-stone-300 text-stone-700 font-bold text-xs border border-stone-300 shadow-xs transition-colors cursor-pointer'
+                            : 'inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs border border-amber-300 shadow-sm transition-transform hover:scale-105 active:scale-95 cursor-pointer'
+                        }
                         title={
                           currentVocabHints.length === 0
-                            ? 'Ver estado de palabras clave (sin costo)'
+                            ? 'No keyword provided by teacher — No coins deducted'
                             : 'Pista de vocabulario (500 monedas)'
                         }
                       >
-                        <Lightbulb className="w-3.5 h-3.5 text-slate-950 fill-amber-300" />
+                        <Lightbulb
+                          className={`w-3.5 h-3.5 ${
+                            currentVocabHints.length === 0 ? 'text-stone-500' : 'text-slate-950 fill-amber-300'
+                          }`}
+                        />
                         <span>
                           {currentVocabHints.length === 0
-                            ? 'Vocab Hint (Pista de vocabulario)'
+                            ? 'No keyword provided by teacher (No coins deducted)'
                             : 'Vocab Hint (Pista de vocabulario • 500 🪙)'}
                         </span>
                       </button>
@@ -920,10 +928,10 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                     Palabras clave (Keywords):
                   </span>
                   <p className="text-sm font-bold text-[#24140E] py-2">
-                    No keywords assigned by the teacher.
+                    No keyword provided by teacher.
                   </p>
-                  <p className="text-[11px] text-slate-500">
-                    No coins were deducted for this question.
+                  <p className="text-[11px] text-emerald-700 font-bold">
+                    No coins will be deducted for this question (0 🪙).
                   </p>
                 </div>
               </div>
@@ -962,16 +970,13 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                   </span>
                   <ul className="divide-y divide-amber-100 text-sm">
                     {currentVocabHints.map((hint, idx) => {
-                      const cleanTranslation = hint.translation?.includes('/')
-                        ? (hint.word.toLowerCase().includes('mañana') && currentQuestion.prompt.toLowerCase().includes('por la')
-                            ? 'morning'
-                            : hint.translation.split('/')[0].trim())
-                        : hint.translation;
-
+                      const cleanTranslation = formatVocabHintTranslation(currentQuestion, hint);
                       return (
-                        <li key={idx} className="py-2 flex items-center justify-between">
+                        <li key={idx} className="py-2 flex items-center justify-between gap-2">
                           <span className="font-bold text-slate-950 font-mono text-base">{hint.word}</span>
-                          <span className="text-slate-600 font-medium italic text-sm">= {cleanTranslation}</span>
+                          {cleanTranslation && (
+                            <span className="text-slate-600 font-medium italic text-sm">= {cleanTranslation}</span>
+                          )}
                         </li>
                       );
                     })}

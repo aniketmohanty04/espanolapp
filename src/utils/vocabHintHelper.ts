@@ -1153,19 +1153,16 @@ export function getQuestionVocabHints(question: Question): VocabularyHint[] {
     : String(question.prompt || '').trim();
 
   // Teacher-created or teacher-modified questions strictly respect teacher-assigned keywords.
-  // If none were assigned by the teacher, return [] so UI displays "No keywords assigned by the teacher."
+  // Preserve teacher-entered keywords verbatim; if none were assigned, return [] so UI displays
+  // "No keyword provided by teacher" with zero coins deducted.
   if (question.vocabHintsSource === 'teacher') {
     const authored = Array.isArray(question.vocabularyHints) ? question.vocabularyHints : [];
     const validTeacherHints = authored
-      .map(h => {
-        const w = String(h?.word || '').trim();
-        const rawTr = String(h?.translation || '').trim();
-        const resolvedTr = rawTr
-          ? (rawTr.includes('/') ? rawTr.split('/')[0].trim() : rawTr)
-          : cleanHintTranslation(w, resolveContextualMeaning(w, fullSentence), fullSentence);
-        return { word: w, translation: resolvedTr };
-      })
-      .filter(h => h.word.length > 0 && h.translation.length > 0 && h.word.toLowerCase() !== answerStr);
+      .map(h => ({
+        word: String(h?.word || '').trim(),
+        translation: String(h?.translation || '').trim()
+      }))
+      .filter(h => h.word.length > 0);
     return validTeacherHints.slice(0, 6);
   }
 
@@ -1277,4 +1274,21 @@ export function getQuestionVocabHints(question: Question): VocabularyHint[] {
   }
 
   return found.slice(0, 4);
+}
+
+/**
+ * Formats a single vocabulary hint translation for display without mutating
+ * teacher-authored values while keeping factory hints slash-free.
+ */
+export function formatVocabHintTranslation(question: Question, hint: VocabularyHint): string {
+  const rawTr = String(hint.translation || '').trim();
+  if (question.vocabHintsSource === 'teacher') {
+    return rawTr;
+  }
+  if (rawTr.includes('/')) {
+    return hint.word.toLowerCase().includes('mañana') && question.prompt.toLowerCase().includes('por la')
+      ? 'morning'
+      : rawTr.split('/')[0].trim();
+  }
+  return rawTr;
 }

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useGame, useLifeCountdown, REWARD_CONFIG } from '../context/GameContext';
 import { shuffleArray } from '../utils/shuffle';
 import { Level, Question, DialogueChoice, VocabularyHint } from '../types';
-import { getQuestionVocabHints } from '../utils/vocabHintHelper';
+import { formatVocabHintTranslation, getQuestionVocabHints } from '../utils/vocabHintHelper';
 import { 
   SpanishWaiterIllustration, 
   SpanishGuideIllustration, 
@@ -100,6 +100,9 @@ export const LevelModal: React.FC<LevelModalProps> = ({
 
   const safeIndex = level.questions.length > 0 ? Math.min(currentIndex, level.questions.length - 1) : 0;
   const currentQuestion: Question | undefined = level.questions[safeIndex];
+  const activeQuestionPrompt = currentQuestion
+    ? ((currentQuestion.type === 'dialogue' ? currentQuestion.dialogue?.prompt : undefined) || currentQuestion.prompt)
+    : '';
   const currentVocabHints = useMemo(
     () => (currentQuestion ? getQuestionVocabHints(currentQuestion) : []),
     [currentQuestion]
@@ -552,7 +555,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                 </div>
 
                 <p className="leading-snug">
-                  "{currentQuestion.dialogue?.prompt || currentQuestion.prompt}"
+                  "{activeQuestionPrompt}"
                 </p>
 
                 {/* Spanish TTS Speaker + ES/MX Variant Switcher */}
@@ -560,8 +563,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const promptOnly = currentQuestion.dialogue?.prompt || currentQuestion.prompt;
-                      speakSpanish(promptOnly, {
+                      speakSpanish(activeQuestionPrompt, {
                         lang: spanishVariant,
                         rate: 0.88,
                         onStart: () => setIsSpeaking(true),
@@ -617,23 +619,31 @@ export const LevelModal: React.FC<LevelModalProps> = ({
               )}
 
               <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
-                {/* Pista de vocabulario (500 🪙, or view notice when teacher assigned no keywords) */}
+                {/* Pista de vocabulario (500 🪙, or free notice when teacher provided no keywords) */}
                 <button
                   onClick={() => {
                     setShowVocabHintModal(true);
                     setVocabHintError(null);
                   }}
-                  className="flex items-center space-x-1.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-400 via-amber-500 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-slate-950 text-xs font-black border border-amber-300 transition-all hover:scale-105 shadow-md cursor-pointer"
+                  className={
+                    currentVocabHints.length === 0
+                      ? 'flex items-center space-x-1.5 px-4 py-1.5 rounded-full bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-bold border border-stone-300 transition-all shadow-xs cursor-pointer'
+                      : 'flex items-center space-x-1.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-400 via-amber-500 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-slate-950 text-xs font-black border border-amber-300 transition-all hover:scale-105 shadow-md cursor-pointer'
+                  }
                   title={
                     currentVocabHints.length === 0
-                      ? 'Ver estado de palabras clave (sin costo)'
+                      ? 'No keyword provided by teacher — No coins deducted'
                       : 'Comprar pista de vocabulario por 500 monedas'
                   }
                 >
-                  <Lightbulb className="w-4 h-4 text-slate-950 fill-amber-300" />
+                  <Lightbulb
+                    className={`w-4 h-4 ${
+                      currentVocabHints.length === 0 ? 'text-stone-500' : 'text-slate-950 fill-amber-300'
+                    }`}
+                  />
                   <span>
                     {currentVocabHints.length === 0
-                      ? 'Vocab Hint (Pista de vocabulario)'
+                      ? 'No keyword provided by teacher (No coins deducted)'
                       : 'Vocab Hint (Pista de vocabulario • 500 🪙)'}
                   </span>
                 </button>
@@ -799,11 +809,28 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                       Completa la frase seleccionando o escribiendo:
                     </span>
                     <div className="text-lg sm:text-xl font-black text-[#24140E] flex flex-wrap items-center justify-center gap-2">
-                      <span>{currentQuestion.prompt.split('______')[0] || 'Está'}</span>
-                      <span className="px-4 py-1 rounded-xl bg-[#FFF8EE] border-2 border-amber-400 text-[#B45309] font-mono text-lg min-w-[90px] inline-block shadow-inner">
-                        {fillBlankInput || '_____'}
-                      </span>
-                      <span>{currentQuestion.prompt.split('______')[1] || 'la derecha.'}</span>
+                      {(() => {
+                        const blankMatch = currentQuestion.prompt.match(/^(.*?)_{2,}(.*)$/s);
+                        if (blankMatch) {
+                          return (
+                            <>
+                              {blankMatch[1] && <span>{blankMatch[1]}</span>}
+                              <span className="px-4 py-1 rounded-xl bg-[#FFF8EE] border-2 border-amber-400 text-[#B45309] font-mono text-lg min-w-[90px] inline-block shadow-inner">
+                                {fillBlankInput || '_____'}
+                              </span>
+                              {blankMatch[2] && <span>{blankMatch[2]}</span>}
+                            </>
+                          );
+                        }
+                        return (
+                          <>
+                            <span>{currentQuestion.prompt}</span>
+                            <span className="px-4 py-1 rounded-xl bg-[#FFF8EE] border-2 border-amber-400 text-[#B45309] font-mono text-lg min-w-[90px] inline-block shadow-inner">
+                              {fillBlankInput || '_____'}
+                            </span>
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -1234,10 +1261,10 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                     Palabras clave (Keywords):
                   </span>
                   <p className="text-sm font-bold text-[#24140E] py-2">
-                    No keywords assigned by the teacher.
+                    No keyword provided by teacher.
                   </p>
-                  <p className="text-[11px] text-slate-500">
-                    No coins were deducted for this question.
+                  <p className="text-[11px] text-emerald-700 font-bold">
+                    No coins will be deducted for this question (0 🪙).
                   </p>
                 </div>
               </div>
@@ -1278,16 +1305,13 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                   </span>
                   <ul className="divide-y divide-amber-100 text-sm">
                     {currentVocabHints.map((hint, idx) => {
-                      const cleanTranslation = hint.translation?.includes('/')
-                        ? (hint.word.toLowerCase().includes('mañana') && currentQuestion.prompt.toLowerCase().includes('por la')
-                            ? 'morning'
-                            : hint.translation.split('/')[0].trim())
-                        : hint.translation;
-
+                      const cleanTranslation = formatVocabHintTranslation(currentQuestion, hint);
                       return (
-                        <li key={idx} className="py-2 flex items-center justify-between">
+                        <li key={idx} className="py-2 flex items-center justify-between gap-2">
                           <span className="font-bold text-slate-950 font-mono text-base">{hint.word}</span>
-                          <span className="text-slate-600 font-medium italic text-sm">= {cleanTranslation}</span>
+                          {cleanTranslation && (
+                            <span className="text-slate-600 font-medium italic text-sm">= {cleanTranslation}</span>
+                          )}
                         </li>
                       );
                     })}
@@ -1319,7 +1343,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
       <SpanishPronunciationModal
         isOpen={showPronunciationModal}
         onClose={() => setShowPronunciationModal(false)}
-        promptText={currentQuestion.dialogue?.prompt || currentQuestion.prompt}
+        promptText={activeQuestionPrompt}
         choices={
           shuffledOptions.length > 0
             ? shuffledOptions
