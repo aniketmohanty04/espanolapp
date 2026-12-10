@@ -229,9 +229,14 @@ Output strictly a JSON object with:
   // Checks relative endpoint, cross-dev ports (5173/5174), and direct API fallback
   try {
     const localEndpoints = ['/api/camino-chat'];
-    if (typeof window !== 'undefined' && window.location) {
-      if (window.location.port === '5173') localEndpoints.push('http://localhost:5174/api/camino-chat');
-      else if (window.location.port === '5174') localEndpoints.push('http://localhost:5173/api/camino-chat');
+    if (
+      typeof window !== 'undefined' &&
+      window.location &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ) {
+      const proto = window.location.protocol === 'https:' ? 'https:' : 'http:';
+      if (window.location.port === '5173') localEndpoints.push(`${proto}//${window.location.hostname}:5174/api/camino-chat`);
+      else if (window.location.port === '5174') localEndpoints.push(`${proto}//${window.location.hostname}:5173/api/camino-chat`);
     }
 
     let response: Response | null = null;

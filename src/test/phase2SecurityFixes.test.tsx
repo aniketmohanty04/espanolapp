@@ -1,3 +1,7 @@
+// @ts-ignore Node built-in in Vitest test environment
+import fs from 'node:fs';
+// @ts-ignore Node built-in in Vitest test environment
+import path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
@@ -1073,10 +1077,43 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     expect(healthRes.statusCode).toBe(200);
     expect(healthRes.jsonBody.tableReady).toBe(true);
 
-    // CSP check: no 'unsafe-inline' inside script-src
-    const cspHeader = vercelJson.headers[0].headers.find((h: any) => h.key === 'Content-Security-Policy');
+    // Security headers & strict CSP checks
+    const rootHeaders = vercelJson.headers[0].headers;
+    const cspHeader = rootHeaders.find((h: any) => h.key === 'Content-Security-Policy');
     expect(cspHeader?.value).toContain("script-src 'self';");
-    expect(cspHeader?.value).not.toContain("script-src 'self' 'unsafe-inline'");
+    expect(cspHeader?.value).toContain("style-src 'self' https://fonts.googleapis.com;");
+    expect(cspHeader?.value).toContain("object-src 'none';");
+    expect(cspHeader?.value).not.toContain("'unsafe-inline'");
+    expect(cspHeader?.value).not.toContain("'unsafe-eval'");
+    expect(cspHeader?.value).not.toContain('img-src \'self\' data: blob: https:;');
+    expect(rootHeaders.find((h: any) => h.key === 'X-XSS-Protection')).toBeUndefined();
+    const hstsHeader = rootHeaders.find((h: any) => h.key === 'Strict-Transport-Security');
+    expect(hstsHeader?.value).toBe('max-age=31536000');
+
+    // Verify all HTML entry & public pages avoid inline <style> or style="" attributes under strict CSP
+    const htmlPaths = [
+      'index.html',
+      '404.html',
+      'learn/index.html',
+      'map/index.html',
+      'verbs/index.html',
+      'vocabulary/index.html',
+      'quiz/index.html',
+      'settings/index.html',
+      'admin/index.html',
+      'admin/login/index.html',
+      'admin/dashboard/index.html',
+      'public/about/index.html',
+      'public/faq/index.html',
+      'public/guide/index.html',
+      'public/syllabus/index.html'
+    ];
+    for (const rel of htmlPaths) {
+      const html = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+      expect(html, `${rel} should load /static.css`).toContain('/static.css');
+      expect(html, `${rel} must not contain inline <style>`).not.toMatch(/<style[\s>]/i);
+      expect(html, `${rel} must not contain inline style=""`).not.toMatch(/\sstyle=/i);
+    }
 
     // Logout clears any stale password hashes
     const mockLS = new Map<string, string>([['aventura_db_users_v1', '{}']]);

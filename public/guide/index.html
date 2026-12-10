@@ -8,27 +8,14 @@
     <meta name="description" content="Free A1 Spanish study guide covering essential greetings, Ser vs Estar, numbers, and Spanish pronunciation in Spain (es-ES) and Mexico (es-MX)." />
     <link rel="canonical" href="https://espanolapp.vercel.app/guide" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
-    <style>
-      body{margin:0;font-family:Inter,system-ui,-apple-system,sans-serif;background:#FAF7F2;color:#24140E;line-height:1.65}
-      header,footer{background:#fff;border-bottom:1px solid #E0D5C7}
-      footer{border-top:1px solid #E0D5C7;border-bottom:none;margin-top:48px}
-      .wrap{max-width:920px;margin:0 auto;padding:18px 20px}
-      nav{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
-      nav a{color:#4A3B32;text-decoration:none;font-weight:700;font-size:14px}
-      nav a:hover{color:#E05615}
-      .brand{color:#E05615;font-size:18px;font-weight:900}
-      .card{background:#fff;border:1px solid #E0D5C7;border-radius:18px;padding:24px;margin-top:20px}
-      h1{font-size:32px;line-height:1.2;margin:0 0 12px}
-      h2{font-size:19px;margin:18px 0 8px;color:#B45309}
-      img{max-width:100%;height:auto;border-radius:14px;display:block;margin-top:12px}
-    </style>
+    <link rel="stylesheet" href="/static.css" />
   </head>
-  <body>
-    <header>
-      <div class="wrap">
-        <nav aria-label="Primary Navigation">
-          <a href="/" class="brand">¡Aventura Española!</a>
-          <div style="display:flex;flex-wrap:wrap;gap:16px">
+  <body class="sp-body">
+    <header class="sp-header">
+      <div class="sp-wrap">
+        <nav aria-label="Primary Navigation" class="sp-nav">
+          <a href="/" class="sp-brand">¡Aventura Española!</a>
+          <div class="sp-nav-links">
             <a href="/">Play App</a>
             <a href="/about">About &amp; Author</a>
             <a href="/syllabus">A1 Syllabus</a>
@@ -38,33 +25,33 @@
         </nav>
       </div>
     </header>
-    <main class="wrap">
-      <div class="card">
-        <h1>Beginner Spanish A1 Study Guide</h1>
+    <main class="sp-wrap">
+      <div class="sp-card">
+        <h1 class="sp-h1">Beginner Spanish A1 Study Guide</h1>
         <p>Master the core building blocks of beginner Spanish before jumping into your 15-city adventure across Spain.</p>
-        <img src="/game-art/spanish-cafe.webp" alt="Traditional Spanish café dialogue setting in ¡Aventura Española!" width="1536" height="1024" loading="eager" />
-        <h2>1. Essential Spanish Greetings (Saludos)</h2>
+        <img src="/game-art/spanish-cafe.webp" alt="Traditional Spanish café dialogue setting in ¡Aventura Española!" width="1536" height="1024" loading="eager" class="sp-img sp-img-top" />
+        <h2 class="sp-h2-sub">1. Essential Spanish Greetings (Saludos)</h2>
         <ul>
           <li><strong>¡Hola!</strong> — Hello</li>
           <li><strong>Buenos días / Buenas tardes</strong> — Good morning / Good afternoon</li>
           <li><strong>¿Cómo te llamas? — Me llamo…</strong> — What is your name? — My name is…</li>
           <li><strong>Mucho gusto</strong> — Nice to meet you</li>
         </ul>
-        <h2>2. Ser vs. Estar at A1 Level</h2>
+        <h2 class="sp-h2-sub">2. Ser vs. Estar at A1 Level</h2>
         <p>Use <strong>ser</strong> for permanent traits, identity, nationality, and professions (<em>Soy estudiante</em>). Use <strong>estar</strong> for location and temporary feelings (<em>Estoy en Madrid</em>, <em>Estoy muy bien</em>).</p>
-        <h2>3. Spain (es-ES) vs. Mexico (es-MX) Pronunciation</h2>
+        <h2 class="sp-h2-sub">3. Spain (es-ES) vs. Mexico (es-MX) Pronunciation</h2>
         <p>Use the in-game <strong>Pronunciación</strong> player to listen to any word or option in both European Spanish (<code>es-ES</code>) and Mexican Spanish (<code>es-MX</code>).</p>
       </div>
     </main>
-    <footer>
-      <div class="wrap" style="font-size:13px;color:#7A6B60;display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between">
+    <footer class="sp-footer">
+      <div class="sp-wrap sp-footer-row">
         <span>© 2026 ¡Aventura Española! • BAESP101 Spanish Level I</span>
-        <span>
-          <a href="/" style="color:#E05615">Home</a> ·
-          <a href="/about" style="color:#E05615">About</a> ·
-          <a href="/syllabus" style="color:#E05615">Syllabus</a> ·
-          <a href="/guide" style="color:#E05615">Study Guide</a> ·
-          <a href="/faq" style="color:#E05615">FAQ</a>
+        <span class="sp-footer-links">
+          <a href="/">Home</a> ·
+          <a href="/about">About</a> ·
+          <a href="/syllabus">Syllabus</a> ·
+          <a href="/guide">Study Guide</a> ·
+          <a href="/faq">FAQ</a>
         </span>
       </div>
     </footer>

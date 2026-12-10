@@ -176,7 +176,7 @@ export default async function handler(req: any, res: any) {
       if (!url || !serviceKey) {
         return res.status(503).json({
           error: 'Service Unavailable',
-          message: 'Cloud curriculum sync requires SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables.'
+          message: 'Cloud curriculum database service is currently unavailable.'
         });
       }
 

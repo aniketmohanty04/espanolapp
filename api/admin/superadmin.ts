@@ -204,7 +204,7 @@ export default async function handler(req: any, res: any) {
       const expectedPassword = process.env.SUPER_ADMIN_PASSWORD?.trim();
 
       if (!expectedUsername || !expectedPassword) {
-        return res.status(503).json({ error: 'Service Unavailable', message: 'Super-admin is not configured on this server. Set SUPER_ADMIN_USERNAME and SUPER_ADMIN_PASSWORD in environment variables.' });
+        return res.status(503).json({ error: 'Service Unavailable', message: 'Master-Admin authentication is not configured on this server.' });
       }
 
       // Constant-time compare via SHA-256 digests
@@ -490,7 +490,7 @@ export default async function handler(req: any, res: any) {
       const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
       const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
       if (!supabaseUrl || !serviceKey) {
-        return res.status(503).json({ error: 'Service Unavailable', message: 'Supabase service key not configured.' });
+        return res.status(503).json({ error: 'Service Unavailable', message: 'Database service unavailable.' });
       }
 
       const displayName = (displayNameRaw || email.split('@')[0]).slice(0, 80);
@@ -577,7 +577,7 @@ export default async function handler(req: any, res: any) {
       const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
       const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
       if (!supabaseUrl || !serviceKey) {
-        return res.status(503).json({ error: 'Service Unavailable', message: 'Supabase service key not configured.' });
+        return res.status(503).json({ error: 'Service Unavailable', message: 'Database service unavailable.' });
       }
 
       const deleteRes = await fetch(

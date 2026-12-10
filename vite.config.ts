@@ -55,104 +55,25 @@ export default defineConfig(({ mode }) => {
       {
         name: 'backend-api-dev-server',
         configureServer(server) {
-          server.middlewares.use('/api/spanish-tts', async (req, res) => {
+          const runApi = (handler: (req: any, res: any) => Promise<any> | any) => async (req: any, res: any) => {
             try {
-              await ttsHandler(req, res);
-            } catch (err: unknown) {
+              await handler(req, res);
+            } catch {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json');
-              const message = err instanceof Error ? err.message : String(err);
-              res.end(JSON.stringify({ success: false, error: message }));
+              res.end(JSON.stringify({ success: false, error: 'Internal server error' }));
             }
-          });
+          };
 
-          server.middlewares.use('/api/camino-chat', async (req, res) => {
-            try {
-              await caminoChatHandler(req, res);
-            } catch (err: unknown) {
-              res.statusCode = 500;
-              res.setHeader('Content-Type', 'application/json');
-              const message = err instanceof Error ? err.message : String(err);
-              res.end(JSON.stringify({ success: false, error: message }));
-            }
-          });
-
-          server.middlewares.use('/api/admin/login', async (req, res) => {
-            try {
-              await adminLoginHandler(req, res);
-            } catch (err: unknown) {
-              res.statusCode = 500;
-              res.setHeader('Content-Type', 'application/json');
-              const message = err instanceof Error ? err.message : String(err);
-              res.end(JSON.stringify({ success: false, error: message }));
-            }
-          });
-
-          server.middlewares.use('/api/admin/session', async (req, res) => {
-            try {
-              await adminSessionHandler(req, res);
-            } catch (err: unknown) {
-              res.statusCode = 500;
-              res.setHeader('Content-Type', 'application/json');
-              const message = err instanceof Error ? err.message : String(err);
-              res.end(JSON.stringify({ success: false, error: message }));
-            }
-          });
-
-          server.middlewares.use('/api/admin/logout', async (req, res) => {
-            try {
-              await adminLogoutHandler(req, res);
-            } catch (err: unknown) {
-              res.statusCode = 500;
-              res.setHeader('Content-Type', 'application/json');
-              const message = err instanceof Error ? err.message : String(err);
-              res.end(JSON.stringify({ success: false, error: message }));
-            }
-          });
-
-          server.middlewares.use('/api/player', async (req, res) => {
-            try {
-              await playerHandler(req, res);
-            } catch (err: unknown) {
-              res.statusCode = 500;
-              res.setHeader('Content-Type', 'application/json');
-              const message = err instanceof Error ? err.message : String(err);
-              res.end(JSON.stringify({ success: false, error: message }));
-            }
-          });
-
-          server.middlewares.use('/api/admin/assignments', async (req, res) => {
-            try {
-              await assignmentsHandler(req, res);
-            } catch (err: unknown) {
-              res.statusCode = 500;
-              res.setHeader('Content-Type', 'application/json');
-              const message = err instanceof Error ? err.message : String(err);
-              res.end(JSON.stringify({ success: false, error: message }));
-            }
-          });
-
-          server.middlewares.use('/api/admin/curriculum', async (req, res) => {
-            try {
-              await curriculumHandler(req, res);
-            } catch (err: unknown) {
-              res.statusCode = 500;
-              res.setHeader('Content-Type', 'application/json');
-              const message = err instanceof Error ? err.message : String(err);
-              res.end(JSON.stringify({ success: false, error: message }));
-            }
-          });
-
-          server.middlewares.use('/api/admin/superadmin', async (req, res) => {
-            try {
-              await superAdminHandler(req, res);
-            } catch (err: unknown) {
-              res.statusCode = 500;
-              res.setHeader('Content-Type', 'application/json');
-              const message = err instanceof Error ? err.message : String(err);
-              res.end(JSON.stringify({ success: false, error: message }));
-            }
-          });
+          server.middlewares.use('/api/spanish-tts', runApi(ttsHandler));
+          server.middlewares.use('/api/camino-chat', runApi(caminoChatHandler));
+          server.middlewares.use('/api/admin/login', runApi(adminLoginHandler));
+          server.middlewares.use('/api/admin/session', runApi(adminSessionHandler));
+          server.middlewares.use('/api/admin/logout', runApi(adminLogoutHandler));
+          server.middlewares.use('/api/player', runApi(playerHandler));
+          server.middlewares.use('/api/admin/assignments', runApi(assignmentsHandler));
+          server.middlewares.use('/api/admin/curriculum', runApi(curriculumHandler));
+          server.middlewares.use('/api/admin/superadmin', runApi(superAdminHandler));
         }
       }
     ]

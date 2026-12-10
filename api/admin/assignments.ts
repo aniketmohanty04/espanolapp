@@ -633,7 +633,7 @@ export default async function handler(req: any, res: any) {
         if (!url || !serviceKey) {
           return res.status(503).json({
             error: 'Service Unavailable',
-            message: 'Cloud assignments sync requires SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables.'
+            message: 'Cloud assignments database service is currently unavailable.'
           });
         }
         const targetId = String(req.query?.id || '').trim().slice(0, 80);
@@ -869,7 +869,7 @@ export default async function handler(req: any, res: any) {
       if (!url || !serviceKey) {
         return res.status(503).json({
           error: 'Service Unavailable',
-          message: 'Cloud assignments sync requires SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables.'
+          message: 'Cloud assignments database service is currently unavailable.'
         });
       }
 

@@ -112,7 +112,7 @@ async function issueAdminPortalGateResponse(
   } catch {
     return res.status(503).json({
       error: 'Service Unavailable',
-      message: 'Server admin portal signing is not configured: ADMIN_JWT_SECRET is missing or too short (min 16 chars).'
+      message: 'Server admin portal signing is not configured.'
     });
   }
 
@@ -169,7 +169,7 @@ async function issueAdminSessionResponse(
   } catch {
     return res.status(503).json({
       error: 'Service Unavailable',
-      message: 'Server admin session signing is not configured: ADMIN_JWT_SECRET is missing or too short (min 16 chars).'
+      message: 'Server admin session signing is not configured.'
     });
   }
 
@@ -330,7 +330,7 @@ export default async function handler(req: any, res: any) {
       if (!expectedAccessKey) {
         return res.status(503).json({
           error: 'Service Unavailable',
-          message: 'Server admin access is not configured: ADMIN_ACCESS_KEY is missing in environment variables.'
+          message: 'Server admin portal access is not configured.'
         });
       }
 
@@ -505,7 +505,7 @@ function verifyStoredPassword(password: string, storedHash: string): boolean {
     if (!expectedAdminSecret) {
       return res.status(503).json({
         error: 'Service Unavailable',
-        message: 'Server admin login is not configured: ADMIN_SECRET_KEY is missing in environment variables.'
+        message: 'Server admin authentication is not configured.'
       });
     }
     // Environment configured administrative check (constant-time via SHA-256 digest)
