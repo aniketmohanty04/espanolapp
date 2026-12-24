@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, Home, ShieldAlert } from 'lucide-react';
+import { Compass, Home } from 'lucide-react';
 
 interface NotFoundScreenProps {
   onBackToHome: () => void;
@@ -7,12 +7,7 @@ interface NotFoundScreenProps {
 
 export const NotFoundScreen: React.FC<NotFoundScreenProps> = ({ onBackToHome }) => {
   return (
-    <div 
-      className="min-h-screen flex items-center justify-center p-4 selection:bg-[#E05615] selection:text-white"
-      style={{
-        background: 'linear-gradient(135deg, #FAF7F2 0%, #F5EFEB 100%)'
-      }}
-    >
+    <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-[#FAF7F2] to-[#F5EFEB] selection:bg-[#E05615] selection:text-white">
       <div className="w-full max-w-md text-center p-8 bg-white border-2 border-[#EADFCF] rounded-3xl shadow-xl">
         <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shadow-sm">
           <Compass className="w-8 h-8 animate-pulse" />

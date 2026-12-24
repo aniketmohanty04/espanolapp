@@ -210,7 +210,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   
   const [currentScreen, setCurrentScreen] = useState<GameScreen>(getInitialScreen);
 
-  // Synchronize browser popstate navigation for /admin routes
+  // Synchronize browser popstate navigation between /admin routes and app routes
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
@@ -219,11 +219,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCurrentScreen('admin-dashboard');
       } else if (pathname === '/admin/login' || pathname === '/admin' || pathname.startsWith('/admin/')) {
         setCurrentScreen('admin-login');
+      } else {
+        setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
       }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [currentUserEmail]);
   const [activeCityId, setActiveCityId] = useState<string | null>(null);
   const [activeLevelId, setActiveLevelId] = useState<string | null>(null);
   const [activeBossCityId, setActiveBossCityId] = useState<string | null>(null);

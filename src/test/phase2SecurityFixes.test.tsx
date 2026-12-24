@@ -40,6 +40,7 @@ import {
   ADMIN_PORTAL_COOKIE_NAME
 } from '../../api/admin/requireAdmin';
 import {
+  checkAdminSessionServer,
   verifyAdminSessionServer,
   loginAdminWithKeyServer,
   loginAdminServer,
@@ -2063,9 +2064,14 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     expect(getLocalAssignments('admin', 'a@edu.es').map(a => a.id)).toEqual(['a-1']);
     expect(getLocalAssignments('admin', 'b@edu.es').map(a => a.id)).toEqual(['b-1']);
     expect(getLocalAssignments('student', 's@edu.es').map(a => a.id)).toEqual(['s-1']);
-    clearLocalAssignmentsCache();
-    expect(getLocalAssignments('admin', 'a@edu.es')).toEqual([]);
+    clearLocalAssignmentsCache('student', 's@edu.es');
     expect(getLocalAssignments('student', 's@edu.es')).toEqual([]);
+    expect(getLocalAssignments('admin', 'a@edu.es').map(a => a.id)).toEqual(['a-1']);
+    clearLocalAssignmentsCache('admin', 'a@edu.es');
+    expect(getLocalAssignments('admin', 'a@edu.es')).toEqual([]);
+    expect(getLocalAssignments('admin', 'b@edu.es').map(a => a.id)).toEqual(['b-1']);
+    clearLocalAssignmentsCache();
+    expect(getLocalAssignments('admin', 'b@edu.es')).toEqual([]);
 
     // B. Factory default roundtrip matches via areJsonValuesEqual (0 false positives)
     const activeCopy = JSON.parse(JSON.stringify(getActiveCurriculum()));
@@ -2295,6 +2301,9 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     expect((await fetchAdminSubmissions()).success).toBe(false);
     expect((await fetchAdminRoster('teacher15@edu.es')).success).toBe(false);
     expect((await fetchAdminOwnAssignments('teacher15@edu.es')).success).toBe(false);
+    expect(await checkAdminSessionServer()).toBe('error');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401, json: async () => ({}) }) as any));
+    expect(await checkAdminSessionServer()).toBe('unauthorized');
     } finally {
       vi.stubGlobal('window', origWindow);
     }

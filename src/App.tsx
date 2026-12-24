@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { GameProvider, useGame } from './context/GameContext';
 import { AuthScreen } from './components/AuthScreen';
 import { TutorialScreen } from './components/TutorialScreen';
@@ -32,6 +32,7 @@ const KNOWN_STANDARD_PATHS = new Set([
   '/verbs',
   '/vocabulary',
   '/quiz',
+  '/syllabus',
   '/settings'
 ]);
 import {
@@ -85,6 +86,13 @@ const GameMain: React.FC = () => {
   const [showTutorialModal, setShowTutorialModal] = useState<boolean>(false);
   const [showOutOfLivesModal, setShowOutOfLivesModal] = useState<boolean>(false);
 
+  // Track active pathname reactively so 404 / Admin / SuperAdmin "Return Home" and popstate always re-render cleanly
+  const [currentPathname, setCurrentPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') || '/' : '/'
+  );
+  const unlockedCityIdsRef = useRef<string[]>(progress.unlockedCityIds);
+  unlockedCityIdsRef.current = progress.unlockedCityIds;
+
   // Home view mode: editorial Journey Hub or Spain World Map
   const [homeViewMode, setHomeViewMode] = useState<'journey-hub' | 'world-map'>(() => {
     if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/map') {
@@ -127,6 +135,16 @@ const GameMain: React.FC = () => {
     if (current !== path) {
       window.history.pushState(null, '', path);
     }
+    const nextPath = (path.split('?')[0] || '/').replace(/\/+$/, '') || '/';
+    setCurrentPathname(nextPath);
+  };
+
+  const navigateHomeFromOverlay = () => {
+    closeAllSubpages();
+    setActiveCityId(null);
+    setHomeViewMode('journey-hub');
+    pushCleanRoute('/');
+    setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
   };
 
   const closeAllSubpages = () => {
@@ -149,14 +167,25 @@ const GameMain: React.FC = () => {
     pushCleanRoute('/');
   };
 
-  // Sync MPA page path (/learn, /map, /verbs, /vocabulary, /quiz, /settings) and browser Back/Forward
+  // Sync MPA page path (/learn, /map, /verbs, /vocabulary, /quiz, /syllabus, /settings) and browser Back/Forward
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleAnyPopState = () => {
+      setCurrentPathname(window.location.pathname.replace(/\/+$/, '') || '/');
+    };
+    window.addEventListener('popstate', handleAnyPopState);
+    return () => window.removeEventListener('popstate', handleAnyPopState);
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined' || !currentUserEmail) return;
 
     const syncFromLocation = () => {
       const p = window.location.pathname.replace(/\/+$/, '') || '/';
+      setCurrentPathname(p);
       const params = new URLSearchParams(window.location.search);
       const cityParam = params.get('city');
+      const unlockedIds = unlockedCityIdsRef.current || [];
 
       // Reset all modal overlays and active quiz/festival states before applying route state
       closeAllSubpages();
@@ -165,7 +194,7 @@ const GameMain: React.FC = () => {
         openNextLearnTarget();
       } else if (p === '/map') {
         setHomeViewMode('world-map');
-        if (cityParam && progress.unlockedCityIds.includes(cityParam)) {
+        if (cityParam && unlockedIds.includes(cityParam)) {
           setActiveCityId(cityParam);
         } else {
           setActiveCityId(null);
@@ -182,7 +211,7 @@ const GameMain: React.FC = () => {
       } else if (p === '/settings') {
         setShowSettings(true);
       } else {
-        if (cityParam && progress.unlockedCityIds.includes(cityParam)) {
+        if (cityParam && unlockedIds.includes(cityParam)) {
           setActiveCityId(cityParam);
         } else {
           setActiveCityId(null);
@@ -195,7 +224,7 @@ const GameMain: React.FC = () => {
     window.addEventListener('popstate', syncFromLocation);
     return () => window.removeEventListener('popstate', syncFromLocation);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUserEmail, progress.unlockedCityIds]);
+  }, [currentUserEmail]);
 
   // City unlock celebration state
   const [unlockedCityInfo, setUnlockedCityInfo] = useState<{
@@ -342,8 +371,7 @@ const GameMain: React.FC = () => {
   const activeBossCity = activeBossCityId ? getCityById(activeBossCityId) : null;
 
   // Secret Super-Admin path check (verified strictly server-side via SUPER_ADMIN_PATH; zero path string in client JS)
-  const normalizedPathname =
-    typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') || '/' : '/';
+  const normalizedPathname = currentPathname;
   const isCandidateSuperAdminPath =
     typeof window !== 'undefined' &&
     !KNOWN_STANDARD_PATHS.has(normalizedPathname) &&
@@ -384,14 +412,7 @@ const GameMain: React.FC = () => {
      SCREEN: ADMIN PORTAL & SECRET SUPER-ADMIN CONSOLE
      ======================================================== */
   if (normalizedPathname === '/superadmin') {
-    return (
-      <NotFoundScreen
-        onBackToHome={() => {
-          if (typeof window !== 'undefined') window.history.pushState(null, '', '/');
-          setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
-        }}
-      />
-    );
+    return <NotFoundScreen onBackToHome={navigateHomeFromOverlay} />;
   }
 
   if (isCandidateSuperAdminPath) {
@@ -403,25 +424,17 @@ const GameMain: React.FC = () => {
         <React.Suspense fallback={null}>
           <SuperAdminScreen
             onExit={() => {
-              if (typeof window !== 'undefined') window.history.pushState(null, '', '/');
               setSuperAdminPathVerified(false);
-              setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
+              navigateHomeFromOverlay();
             }}
           />
         </React.Suspense>
       );
     }
-    return (
-      <NotFoundScreen
-        onBackToHome={() => {
-          if (typeof window !== 'undefined') window.history.pushState(null, '', '/');
-          setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
-        }}
-      />
-    );
+    return <NotFoundScreen onBackToHome={navigateHomeFromOverlay} />;
   }
 
-  const isDirectAdminUrl = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
+  const isDirectAdminUrl = currentPathname.startsWith('/admin');
 
   if (currentScreen === 'admin' || currentScreen === 'admin-login' || currentScreen === 'admin-dashboard' || isDirectAdminUrl) {
     const isRevokedRedirect =
@@ -429,16 +442,7 @@ const GameMain: React.FC = () => {
 
     const allowedAdminPaths = new Set(['/admin', '/admin/login', '/admin/dashboard']);
     if (isDirectAdminUrl && !allowedAdminPaths.has(normalizedPathname)) {
-      return (
-        <NotFoundScreen
-          onBackToHome={() => {
-            if (typeof window !== 'undefined') {
-              window.history.pushState(null, '', '/');
-            }
-            setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
-          }}
-        />
-      );
+      return <NotFoundScreen onBackToHome={navigateHomeFromOverlay} />;
     }
 
     // Wait briefly for server Layer-1 (?key=) / Layer-2 session check before rendering 404 or login UI
@@ -454,16 +458,7 @@ const GameMain: React.FC = () => {
 
     // Route Cloaking: return 404 unless Teacher session is active or URL ?key= / portal cookie verified on server
     if (!hasServerAuth && !adminPortalUnlocked && !isRevokedRedirect) {
-      return (
-        <NotFoundScreen
-          onBackToHome={() => {
-            if (typeof window !== 'undefined') {
-              window.history.pushState(null, '', '/');
-            }
-            setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
-          }}
-        />
-      );
+      return <NotFoundScreen onBackToHome={navigateHomeFromOverlay} />;
     }
 
     const adminInitial = !isRevokedRedirect && hasServerAuth ? 'admin-dashboard' : 'admin-login';
@@ -478,12 +473,9 @@ const GameMain: React.FC = () => {
           setAdminPortalUnlocked(false);
         }}
         onBackToGame={() => {
-          if (typeof window !== 'undefined') {
-            window.history.pushState(null, '', '/');
-          }
           setCurriculumRevision(prev => prev + 1);
           void loadCloudCurriculum(true, currentUserEmail || undefined);
-          setCurrentScreen(currentUserEmail ? 'world-map' : 'auth');
+          navigateHomeFromOverlay();
         }}
       />
     );
@@ -620,6 +612,7 @@ const GameMain: React.FC = () => {
         onOpenSyllabus={() => {
           closeAllSubpages();
           setShowSyllabus(true);
+          pushCleanRoute('/syllabus');
         }}
         onOpenAchievements={() => {
           closeAllSubpages();
@@ -763,6 +756,7 @@ const GameMain: React.FC = () => {
             onOpenSyllabus={() => {
               closeAllSubpages();
               setShowSyllabus(true);
+              pushCleanRoute('/syllabus');
             }}
             onOpenAchievements={() => {
               closeAllSubpages();
@@ -910,7 +904,7 @@ const GameMain: React.FC = () => {
           <a href="/verbs" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowStudyPlan(true); pushCleanRoute('/verbs'); }} className="hover:text-[#E05615]">Verbs</a>
           <a href="/vocabulary" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowNotebook(true); pushCleanRoute('/vocabulary'); }} className="hover:text-[#E05615]">Vocabulary</a>
           <a href="/quiz" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setIsFestivalOpen(true); setActiveCityId(null); pushCleanRoute('/quiz'); }} className="hover:text-[#E05615]">Quizzes</a>
-          <a href="/syllabus" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowSyllabus(true); }} className="hover:text-[#E05615]">Syllabus</a>
+          <a href="/syllabus" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowSyllabus(true); pushCleanRoute('/syllabus'); }} className="hover:text-[#E05615]">Syllabus</a>
           <a href="/about" className="hover:text-[#E05615]">About</a>
           <a href="/guide" className="hover:text-[#E05615]">Study Guide</a>
           <a href="/faq" className="hover:text-[#E05615]">FAQ</a>
