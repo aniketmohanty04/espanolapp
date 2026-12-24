@@ -7,7 +7,12 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
-import { areJsonValuesEqual, getFactoryDefaultCities } from '../services/adminCurriculumService';
+import {
+  areJsonValuesEqual,
+  broadcastCurriculumSyncSignal,
+  getCurriculumSyncTabId,
+  getFactoryDefaultCities
+} from '../services/adminCurriculumService';
 import { notifySubAdminChange } from '../services/adminControlChannel';
 import {
   Shield,
@@ -110,13 +115,33 @@ async function saLogout(): Promise<void> {
   await fetch(`${BASE}?action=logout`, { method: 'POST', credentials: 'include' });
 }
 
-async function saDashboard(): Promise<DashboardData | null> {
+async function saDashboard(): Promise<
+  { ok: true; data: DashboardData } | { ok: false; unauthorized: boolean; message?: string }
+> {
   try {
-    const res = await fetch(`${BASE}?action=dashboard`, { credentials: 'include' });
-    if (!res.ok) return null;
-    return res.json();
+    const res = await fetch(`${BASE}?action=dashboard`, {
+      credentials: 'include',
+      cache: 'no-store'
+    });
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, unauthorized: true };
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      return {
+        ok: false,
+        unauthorized: false,
+        message: body?.message || body?.error || `Failed to refresh data (${res.status}).`
+      };
+    }
+    const json = await res.json();
+    return { ok: true, data: json };
   } catch {
-    return null;
+    return {
+      ok: false,
+      unauthorized: false,
+      message: 'Temporary network issue refreshing operations data.'
+    };
   }
 }
 
@@ -242,13 +267,15 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
 
   const loadDashboard = useCallback(async (silent = false) => {
     if (!silent) setDataLoading(true);
-    setDataError('');
-    const d = await saDashboard();
-    if (d) {
-      setData(d);
-    } else {
-      setDataError('Session expired or failed to load data. Please sign in again.');
+    const result = await saDashboard();
+    if (result.ok) {
+      setDataError('');
+      setData(result.data);
+    } else if (result.unauthorized) {
+      setDataError('Session expired or unauthorized. Please sign in again.');
       setPhase('login');
+    } else {
+      setDataError(result.message || 'Temporary issue loading data. Retrying automatically.');
     }
     if (!silent) setDataLoading(false);
   }, []);
@@ -262,11 +289,40 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
       void loadDashboard(true);
     };
 
+    let syncChannel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        syncChannel = new BroadcastChannel('aventura_curriculum_sync');
+        syncChannel.onmessage = (evt) => {
+          if (evt?.data?.tabId && evt.data.tabId === getCurriculumSyncTabId()) {
+            return;
+          }
+          void loadDashboard(true);
+        };
+      } catch {
+        // ignore
+      }
+    }
+
+    const onStorageSync = (e: StorageEvent) => {
+      if (
+        e.key === 'aventura_custom_curriculum_v1' ||
+        e.key === 'aventura_assignments_v1' ||
+        Boolean(e.key?.startsWith('aventura_assignments_v1::')) ||
+        Boolean(e.key?.startsWith('aventura_admin_roster_v1_'))
+      ) {
+        void loadDashboard(true);
+      }
+    };
+
     const intervalId = window.setInterval(syncSilent, 30_000);
+    window.addEventListener('storage', onStorageSync);
     window.addEventListener('focus', syncSilent);
     document.addEventListener('visibilitychange', syncSilent);
     return () => {
+      if (syncChannel) syncChannel.close();
       window.clearInterval(intervalId);
+      window.removeEventListener('storage', onStorageSync);
       window.removeEventListener('focus', syncSilent);
       document.removeEventListener('visibilitychange', syncSilent);
     };
@@ -318,16 +374,20 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
         const def = factoryCityMap.get(city?.id);
         const savedLevels: any[] = Array.isArray(city?.levels) ? city.levels : [];
         if (!def) {
-          const qCount = savedLevels.reduce(
-            (s, l) => s + (Array.isArray(l?.questions) ? l.questions.length : 0),
-            0
-          );
+          const bossQs = Array.isArray(city?.bossMission?.questions) ? city.bossMission.questions.length : 0;
+          const qCount =
+            savedLevels.reduce(
+              (s, l) => s + (Array.isArray(l?.questions) ? l.questions.length : 0),
+              0
+            ) + bossQs;
           modified.push({ city, levelsCount: savedLevels.length, questionsCount: qCount, changedQuestions: qCount });
           continue;
         }
-        if (!areJsonValuesEqual(savedLevels, def.levels || [])) {
-          let changedQuestions = 0;
-          const defLevelMap = new Map<string, any>((def.levels || []).map((l: any) => [l.id, l]));
+        let changedQuestions = 0;
+        const defLevels: any[] = Array.isArray(def.levels) ? def.levels : [];
+        if (!areJsonValuesEqual(savedLevels, defLevels)) {
+          const defLevelMap = new Map<string, any>(defLevels.map((l: any) => [l.id, l]));
+          const savedLevelIds = new Set(savedLevels.map((l: any) => l?.id));
           for (const lvl of savedLevels) {
             const defLvl = defLevelMap.get(lvl?.id);
             const qs: any[] = Array.isArray(lvl?.questions) ? lvl.questions : [];
@@ -348,13 +408,38 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
               if (!savedQIds.has(dq?.id)) changedQuestions += 1;
             }
           }
-          const qCount = savedLevels.reduce(
+          // Count questions inside deleted factory levels
+          for (const defLvl of defLevels) {
+            if (!savedLevelIds.has(defLvl?.id)) {
+              changedQuestions += Array.isArray(defLvl?.questions) ? defLvl.questions.length : 0;
+            }
+          }
+        }
+        // Also compare bossMission changes
+        const savedBoss = city?.bossMission;
+        const defBoss = def.bossMission;
+        const savedBossQs: any[] = Array.isArray(savedBoss?.questions) ? savedBoss.questions : [];
+        const defBossQs: any[] = Array.isArray(defBoss?.questions) ? defBoss.questions : [];
+        if (savedBoss || defBoss) {
+          if (!areJsonValuesEqual(savedBoss, defBoss)) {
+            const defBQMap = new Map<string, any>(defBossQs.map((q: any) => [q.id, q]));
+            const savedBQIds = new Set(savedBossQs.map((q: any) => q?.id));
+            for (const q of savedBossQs) {
+              const dq = defBQMap.get(q?.id);
+              if (!dq || !areJsonValuesEqual(q, dq)) changedQuestions += 1;
+            }
+            for (const dq of defBossQs) {
+              if (!savedBQIds.has(dq?.id)) changedQuestions += 1;
+            }
+          }
+        }
+        const qCount =
+          savedLevels.reduce(
             (s, l) => s + (Array.isArray(l?.questions) ? l.questions.length : 0),
             0
-          );
-          if (changedQuestions > 0) {
-            modified.push({ city, levelsCount: savedLevels.length, questionsCount: qCount, changedQuestions });
-          }
+          ) + savedBossQs.length;
+        if (changedQuestions > 0) {
+          modified.push({ city, levelsCount: savedLevels.length, questionsCount: qCount, changedQuestions });
         }
       }
       return modified;
@@ -876,6 +961,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                     setRevokingAdmin(false);
                     if (res.success) {
                       void notifySubAdminChange(selectedAdmin.email, 'revoked');
+                      broadcastCurriculumSyncSignal('subadmin');
                       setAdminActionMessage(`Sub-admin ${selectedAdmin.email} has been removed from the system.`);
                       setSelectedAdminEmail(null);
                       void loadDashboard(false);
@@ -936,11 +1022,16 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                   ) : (
                     (Array.isArray(selectedAdmin.assignments) ? selectedAdmin.assignments : []).map((a) => {
                       const rawSubs = selectedAdmin.submissions?.[a.id];
-                      const subs: Record<string, any> =
-                        rawSubs && typeof rawSubs === 'object' && !Array.isArray(rawSubs) ? rawSubs : {};
+                      const subs: Record<string, any> = {};
+                      if (rawSubs && typeof rawSubs === 'object' && !Array.isArray(rawSubs)) {
+                        for (const [k, v] of Object.entries(rawSubs)) {
+                          const norm = String(k || '').trim().toLowerCase();
+                          if (norm && v && typeof v === 'object') subs[norm] = v;
+                        }
+                      }
                       const submittedEmails = Object.keys(subs);
                       const safeRoster = Array.isArray(selectedAdmin.roster) ? selectedAdmin.roster : [];
-                      const notSubmitted = safeRoster.filter((e) => !subs[e]);
+                      const notSubmitted = safeRoster.filter((e) => !subs[String(e || '').trim().toLowerCase()]);
                       return (
                         <div key={a.id} className="rounded-xl border border-[#E0D5C7] overflow-hidden">
                           <div className="px-4 py-3 bg-[#FAF7F2] border-b border-[#E0D5C7] flex flex-wrap items-center justify-between gap-2">
@@ -955,7 +1046,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                             <div className="flex items-center gap-2 text-xs tabular-nums">
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
                                 <CheckCircle2 className="w-3 h-3" />
-                                {a.submissionCount} submitted
+                                {submittedEmails.length} submitted
                               </span>
                               <span className="px-2.5 py-0.5 rounded-md bg-white text-[#7A6B60] border border-[#E0D5C7] font-semibold">
                                 {notSubmitted.length} pending
@@ -1162,6 +1253,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                 setAddAdminSaving(false);
                 if (res.success) {
                   void notifySubAdminChange(newAdminEmail.trim().toLowerCase(), 'updated');
+                  broadcastCurriculumSyncSignal('subadmin');
                   setShowAddAdminModal(false);
                   setAdminActionMessage(
                     res.updated

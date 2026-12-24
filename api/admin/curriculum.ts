@@ -49,23 +49,27 @@ async function loadInstructorCurriculum(url: string, serviceKey: string, adminKe
     { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
   );
 
-  if (dedicatedRes.ok) {
-    const rows = await dedicatedRes.json().catch(() => []);
-    const row = Array.isArray(rows) && rows[0];
-    if (row && Array.isArray(row.data) && row.data.length > 0) {
-      return { cities: row.data, updatedAt: row.updated_at || null };
-    }
-    if (row && Array.isArray(row.data) && row.data.length === 0) {
-      return { cities: null, updatedAt: row.updated_at || null };
-    }
+  if (!dedicatedRes.ok) {
+    throw new Error('Failed to load instructor curriculum from database.');
   }
 
-  // Fallback to legacy shared row if admin hasn't saved since migration
+  const rows = await dedicatedRes.json().catch(() => []);
+  const row = Array.isArray(rows) && rows[0];
+  if (row && Array.isArray(row.data) && row.data.length > 0) {
+    return { cities: row.data, updatedAt: row.updated_at || null };
+  }
+  if (row && Array.isArray(row.data) && row.data.length === 0) {
+    return { cities: null, updatedAt: row.updated_at || null };
+  }
+
+  // Fallback to legacy shared row only if no dedicated row exists yet
   const legacyRes = await fetch(
     `${url}/rest/v1/curriculum_content?id=eq.curriculum_by_admin&select=data,updated_at`,
     { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
   );
-  if (!legacyRes.ok) return { cities: null, updatedAt: null };
+  if (!legacyRes.ok) {
+    throw new Error('Failed to load legacy curriculum from database.');
+  }
   const legacyRows: any = await legacyRes.json().catch(() => []);
   const byAdmin = (Array.isArray(legacyRows) && legacyRows[0]?.data && typeof legacyRows[0].data === 'object') ? legacyRows[0].data : {};
   const adminCities = Array.isArray(byAdmin[adminKey]) && byAdmin[adminKey].length > 0 ? byAdmin[adminKey] : null;
@@ -127,11 +131,18 @@ export default async function handler(req: any, res: any) {
           )
         ]);
 
-        const rosterRows = legacyRosterRes.ok ? await legacyRosterRes.json().catch(() => []) : [];
-        const rosters: Record<string, any> = {
-          ...((Array.isArray(rosterRows) && rosterRows[0]?.data && typeof rosterRows[0].data === 'object') ? rosterRows[0].data : {})
-        };
-        const isolatedRows = isolatedRosterRes.ok ? await isolatedRosterRes.json().catch(() => []) : [];
+        if (!legacyRosterRes.ok || !isolatedRosterRes.ok) {
+          return res.status(502).json({ success: false, error: 'Failed to load teachership rosters.' });
+        }
+
+        const rosterRows = await legacyRosterRes.json().catch(() => []);
+        const rosters: Record<string, any> = {};
+        if (Array.isArray(rosterRows) && rosterRows[0]?.data && typeof rosterRows[0].data === 'object') {
+          for (const [k, v] of Object.entries(rosterRows[0].data)) {
+            if (Array.isArray(v)) rosters[k.trim().toLowerCase()] = v;
+          }
+        }
+        const isolatedRows = await isolatedRosterRes.json().catch(() => []);
         if (Array.isArray(isolatedRows)) {
           for (const row of isolatedRows) {
             const adminKey = String(row?.id || '').replace(/^roster_admin::/, '').trim().toLowerCase();

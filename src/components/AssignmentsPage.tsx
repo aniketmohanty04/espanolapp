@@ -58,12 +58,17 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
   );
   const [activeAssignmentId, setActiveAssignmentId] = useState<string | null>(null);
   const [draftAnswers, setDraftAnswers] = useState<Record<string, string>>({});
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     setSubmissions(getStudentSubmissions(userKey));
+    setAssignments(effectiveEmail ? getLocalAssignments('student', effectiveEmail) : []);
     setActiveAssignmentId(null);
-  }, [userKey]);
+    setDraftAnswers({});
+    setSubmitError(null);
+  }, [userKey, effectiveEmail]);
 
   useEffect(() => {
     let mounted = true;
@@ -73,20 +78,37 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
         if (!mounted) return;
         setAssignments(bundle.assignments);
         setSubmissions(bundle.submissions);
-        setActiveAssignmentId((prev) =>
-          prev && bundle.assignments.some((a) => a.id === prev) ? prev : null
-        );
+        setActiveAssignmentId((prev) => {
+          if (!prev) return null;
+          const stillExists = bundle.assignments.some((a) => a.id === prev);
+          if (!stillExists) {
+            setDraftAnswers({});
+            setSubmitError(null);
+            return null;
+          }
+          return prev;
+        });
       });
     };
 
     syncAll();
 
-    const onUpdated = () => {
-      const latest = getLocalAssignments();
+    const onUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ sync?: boolean }>)?.detail;
+      if (detail?.sync) {
+        syncAll();
+        return;
+      }
+      const latest = effectiveEmail ? getLocalAssignments('student', effectiveEmail) : [];
       setAssignments(latest);
-      setActiveAssignmentId((prev) =>
-        prev && latest.some((a) => a.id === prev) ? prev : null
-      );
+      setActiveAssignmentId((prev) => {
+        if (!prev) return null;
+        if (!latest.some((a) => a.id === prev)) {
+          setDraftAnswers({});
+          return null;
+        }
+        return prev;
+      });
     };
     const onVisibleOrFocus = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -97,7 +119,8 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
       try {
         syncChannel = new BroadcastChannel('aventura_curriculum_sync');
         syncChannel.onmessage = (evt) => {
-          if (evt?.data?.kind === 'assignments') {
+          const kind = evt?.data?.kind;
+          if (kind === 'assignments' || kind === 'roster' || kind === 'subadmin') {
             syncAll();
           }
         };
@@ -106,7 +129,11 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
       }
     }
     const onStorageSync = (e: StorageEvent) => {
-      if (e.key === 'aventura_assignments_v1') {
+      if (
+        e.key === 'aventura_assignments_v1' ||
+        Boolean(e.key?.startsWith('aventura_assignments_v1::')) ||
+        Boolean(e.key?.startsWith('aventura_admin_roster_v1_'))
+      ) {
         syncAll();
       }
     };
@@ -142,13 +169,15 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
 
   const handleOpenAssignment = (item: AssignmentItem) => {
     setActiveAssignmentId(item.id);
+    setSubmitError(null);
     const existing = submissions[item.id];
     setDraftAnswers(existing ? { ...existing.answers } : {});
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeAssignment) return;
+    if (!activeAssignment || isSubmitting) return;
+    setSubmitError(null);
 
     let autoScore = 0;
     let autoTotal = 0;
@@ -188,14 +217,25 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
       autoTotal: autoTotal > 0 ? autoTotal : undefined
     };
 
-    saveStudentSubmission(userKey, sub);
-    setSubmissions(prev => ({ ...prev, [activeAssignment.id]: sub }));
-    void submitAssignmentToCloud(sub).then(res => {
-      if (res.success && res.submission) {
-        saveStudentSubmission(userKey, res.submission);
-        setSubmissions(prev => ({ ...prev, [activeAssignment.id]: res.submission! }));
-      }
-    });
+    setIsSubmitting(true);
+    const res = await submitAssignmentToCloud(sub);
+    setIsSubmitting(false);
+
+    if (res.success) {
+      const finalSub = res.submission || sub;
+      saveStudentSubmission(userKey, finalSub);
+      setSubmissions(prev => ({ ...prev, [activeAssignment.id]: finalSub }));
+    } else {
+      setSubmitError(res.error || 'Could not submit assignment. Please try again.');
+      void loadStudentAssignmentsBundle(effectiveEmail || undefined).then((bundle) => {
+        setAssignments(bundle.assignments);
+        setSubmissions(bundle.submissions);
+        if (!bundle.assignments.some((a) => a.id === activeAssignment.id)) {
+          setActiveAssignmentId(null);
+          setDraftAnswers({});
+        }
+      });
+    }
   };
 
   return (
@@ -349,6 +389,12 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
             </p>
           </div>
 
+          {submitError && (
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">
+              {submitError}
+            </div>
+          )}
+
           {submissions[activeAssignment.id] && (
             <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
               <span>✓ Submitted on {formatDateTime(submissions[activeAssignment.id].submittedAt)}</span>
@@ -478,10 +524,11 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
             {!submissions[activeAssignment.id] && getStatus(activeAssignment) === 'open' && (
               <button
                 type="submit"
-                className="px-6 py-3 rounded-2xl bg-[#E05615] hover:bg-[#C2410C] text-white font-black text-sm shadow-md flex items-center space-x-2 cursor-pointer"
+                disabled={isSubmitting}
+                className="px-6 py-3 rounded-2xl bg-[#E05615] hover:bg-[#C2410C] text-white font-black text-sm shadow-md flex items-center space-x-2 cursor-pointer disabled:opacity-60"
               >
                 <Send className="w-4 h-4" />
-                <span>Submit Assignment</span>
+                <span>{isSubmitting ? 'Submitting...' : 'Submit Assignment'}</span>
               </button>
             )}
           </form>

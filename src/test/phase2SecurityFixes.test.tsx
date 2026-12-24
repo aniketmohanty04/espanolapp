@@ -49,6 +49,14 @@ import {
   logoutAdmin
 } from '../services/adminAuthService';
 import { subscribeSubAdminChanges } from '../services/adminControlChannel';
+import {
+  clearLocalAssignmentsCache,
+  fetchAdminOwnAssignments,
+  fetchAdminRoster,
+  fetchAdminSubmissions,
+  getLocalAssignments,
+  saveLocalAssignments
+} from '../services/assignmentsService';
 import { supabaseService } from '../services/supabaseClient';
 import { authDatabaseService } from '../services/authDatabaseService';
 import { handlePronunciationRequest } from '../../supabase/functions/assess-pronunciation/index';
@@ -2020,6 +2028,275 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       });
     } finally {
       resetCurriculumToDefault({ skipAutoSync: true });
+    }
+  });
+
+  it('15. 3-way Admin/Master-Admin/Student sync hardening: scoped caches, staff roster filter, legacy cleanup, case normalization, and fail-closed 502s', async () => {
+    const storeMap = new Map<string, string>();
+    const mockLocalStorage = {
+      get length() {
+        return storeMap.size;
+      },
+      key: (idx: number) => Array.from(storeMap.keys())[idx] ?? null,
+      getItem: (k: string) => storeMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storeMap.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        storeMap.delete(k);
+      },
+      clear: () => storeMap.clear()
+    };
+    const origWindow = (globalThis as any).window;
+    vi.stubGlobal('window', {
+      localStorage: mockLocalStorage,
+      dispatchEvent: () => true
+    });
+    try {
+      // A. Role & account-scoped assignment caches never bleed across roles or instructors
+    const asgAdminA = [{ id: 'a-1', title: 'Admin A', description: '', type: 'written' as const, startDate: '2026-01-01T00:00:00Z', deadline: '2027-01-01T00:00:00Z', questions: [{ id: 'q1', prompt: 'Q1', type: 'written' as const }], createdAt: '2026-01-01T00:00:00Z' }];
+    const asgAdminB = [{ ...asgAdminA[0], id: 'b-1', title: 'Admin B' }];
+    const asgStudent = [{ ...asgAdminA[0], id: 's-1', title: 'Student S' }];
+    saveLocalAssignments(asgAdminA, 'admin', 'a@edu.es');
+    saveLocalAssignments(asgAdminB, 'admin', 'b@edu.es');
+    saveLocalAssignments(asgStudent, 'student', 's@edu.es');
+    expect(getLocalAssignments('admin', 'a@edu.es').map(a => a.id)).toEqual(['a-1']);
+    expect(getLocalAssignments('admin', 'b@edu.es').map(a => a.id)).toEqual(['b-1']);
+    expect(getLocalAssignments('student', 's@edu.es').map(a => a.id)).toEqual(['s-1']);
+    clearLocalAssignmentsCache();
+    expect(getLocalAssignments('admin', 'a@edu.es')).toEqual([]);
+    expect(getLocalAssignments('student', 's@edu.es')).toEqual([]);
+
+    // B. Factory default roundtrip matches via areJsonValuesEqual (0 false positives)
+    const activeCopy = JSON.parse(JSON.stringify(getActiveCurriculum()));
+    expect(areJsonValuesEqual(activeCopy, getActiveCurriculum())).toBe(true);
+
+    // C. Assignments API: staff exclusion, legacy roster cleanup, mixed-case submission normalization, fail-closed 502
+    const adminToken = signAdminToken({
+      sessionId: 's-15',
+      userId: 'teacher-15',
+      email: 'teacher15@edu.es',
+      role: 'admin',
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
+    const saToken = signSuperAdminToken({
+      sessionId: 'sa-15',
+      email: 'master_sa',
+      role: 'superadmin',
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
+    const stuToken = signPlayerSessionToken({
+      kind: 'player-session',
+      userId: 'stu-15',
+      email: 'stu15@edu.es',
+      displayName: 'Stu 15',
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
+
+    const dbStore: Record<string, any> = {
+      admin_teachership_rosters: {
+        'Teacher15@edu.es': ['old.stu@edu.es']
+      },
+      'asg_admin::teacher15@edu.es': [
+        {
+          id: 'asg-15',
+          title: 'Mixed Case Test',
+          type: 'mcq',
+          startDate: '2026-01-01T00:00:00.000Z',
+          deadline: '2027-01-01T00:00:00.000Z',
+          questions: [{ id: 'q1', prompt: 'Hola', type: 'mcq', options: ['a', 'b'], correctAnswer: 'a' }],
+          createdBy: 'teacher15@edu.es'
+        }
+      ],
+      assignment_submissions: {
+        'asg-15': {
+          'STU15@EDU.ES': {
+            assignmentId: 'asg-15',
+            studentEmail: 'STU15@EDU.ES',
+            answers: { q1: 'a' },
+            questionResults: { q1: { answer: 'a', isCorrect: true, expectedAnswer: 'a' } }
+          }
+        }
+      }
+    };
+
+    const installDbFetch = (failIdMatch?: string) => {
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+        const u = String(url);
+        if (failIdMatch && u.includes(failIdMatch)) {
+          return { ok: false, status: 500, json: async () => ({ error: 'boom' }) } as any;
+        }
+        if (u.includes('/rest/v1/player_progress') && u.includes('select=role')) {
+          return { ok: true, json: async () => [{ role: 'admin' }] } as any;
+        }
+        if (u.includes('/rest/v1/player_progress') && u.includes('role=eq.admin')) {
+          return { ok: true, json: async () => [{ id: 'teacher-15', email: 'teacher15@edu.es', display_name: 'Teacher 15', role: 'admin' }] } as any;
+        }
+        if (u.includes('/rest/v1/player_progress')) {
+          return {
+            ok: true,
+            json: async () => [
+              { id: 'teacher-15', email: 'teacher15@edu.es', display_name: 'Teacher 15', role: 'admin' },
+              { id: 'sa-15', email: 'master@edu.es', display_name: 'Master', role: 'superadmin' },
+              { id: 'stu-15', email: 'STU15@EDU.ES', display_name: 'Stu 15', role: 'user' }
+            ]
+          } as any;
+        }
+        if (u.includes('/rest/v1/audit_log')) return { ok: true } as any;
+        if (u.includes('/rest/v1/curriculum_content')) {
+          if (init?.method === 'POST') {
+            const payload = JSON.parse(String(init.body));
+            dbStore[payload.id] = payload.data;
+            return { ok: true } as any;
+          }
+          if (u.includes('id=like.asg_admin::*') || u.includes('id=like.asg_admin%3A%3A*')) {
+            return {
+              ok: true,
+              json: async () => Object.entries(dbStore)
+                .filter(([k]) => k.startsWith('asg_admin::'))
+                .map(([id, data]) => ({ id, data, updated_at: '2026-12-01T18:00:00Z' }))
+            } as any;
+          }
+          if (u.includes('id=like.roster_admin::*') || u.includes('id=like.roster_admin%3A%3A*')) {
+            return {
+              ok: true,
+              json: async () => Object.entries(dbStore)
+                .filter(([k]) => k.startsWith('roster_admin::'))
+                .map(([id, data]) => ({ id, data }))
+            } as any;
+          }
+          if (u.includes('id=like.asg_sub::*') || u.includes('id=like.asg_sub%3A%3A*')) {
+            return {
+              ok: true,
+              json: async () => Object.entries(dbStore)
+                .filter(([k]) => k.startsWith('asg_sub::'))
+                .map(([id, data]) => ({ id, data }))
+            } as any;
+          }
+          if (u.includes('id=like.curr_admin::*') || u.includes('id=like.curr_admin%3A%3A*')) {
+            return { ok: true, json: async () => [] } as any;
+          }
+          const eqMatch = u.match(/id=eq\.([^&]+)/);
+          if (eqMatch) {
+            const key = decodeURIComponent(eqMatch[1]);
+            return {
+              ok: true,
+              json: async () => (key in dbStore ? [{ id: key, data: dbStore[key], updated_at: '2026-12-01T18:00:00Z' }] : [])
+            } as any;
+          }
+        }
+        return { ok: true, json: async () => [] } as any;
+      }));
+    };
+
+    installDbFetch();
+
+    // registered_students excludes admin and superadmin rows
+    const regRes = createMockRes();
+    await assignmentsHandler({
+      method: 'GET',
+      url: '/api/admin/assignments?mode=registered_students',
+      query: { mode: 'registered_students' },
+      headers: { cookie: `aventura_admin_token=${encodeURIComponent(adminToken)}` }
+    }, regRes);
+    expect(regRes.statusCode).toBe(200);
+    expect(regRes.jsonBody.students.map((s: any) => s.email)).toEqual(['stu15@edu.es']);
+
+    // save_roster rejects admin accounts
+    const staffRosterRes = createMockRes();
+    await assignmentsHandler({
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: `aventura_admin_token=${encodeURIComponent(adminToken)}` },
+      body: { action: 'save_roster', students: ['teacher15@edu.es'] }
+    }, staffRosterRes);
+    expect(staffRosterRes.statusCode).toBe(400);
+
+    // save_roster writes isolated row and removes legacy admin_teachership_rosters entry
+    const saveRosterRes = createMockRes();
+    await assignmentsHandler({
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: `aventura_admin_token=${encodeURIComponent(adminToken)}` },
+      body: { action: 'save_roster', students: ['STU15@EDU.ES'] }
+    }, saveRosterRes);
+    expect(saveRosterRes.statusCode).toBe(200);
+    expect(dbStore['roster_admin::teacher15@edu.es']).toEqual(['stu15@edu.es']);
+    expect(dbStore['admin_teachership_rosters']['Teacher15@edu.es']).toBeUndefined();
+
+    // admin_submissions lowercases legacy mixed-case submission keys
+    const admSubRes = createMockRes();
+    await assignmentsHandler({
+      method: 'GET',
+      url: '/api/admin/assignments?mode=admin_submissions',
+      query: { mode: 'admin_submissions' },
+      headers: { cookie: `aventura_admin_token=${encodeURIComponent(adminToken)}` }
+    }, admSubRes);
+    expect(admSubRes.statusCode).toBe(200);
+    expect(Object.keys(admSubRes.jsonBody.submissions['asg-15'])).toEqual(['stu15@edu.es']);
+
+    // Student GET finds legacy mixed-case submission key
+    const stuGetRes = createMockRes();
+    await assignmentsHandler({
+      method: 'GET',
+      url: '/api/admin/assignments?studentEmail=stu15@edu.es',
+      query: { studentEmail: 'stu15@edu.es' },
+      headers: { cookie: `aventura_player_token=${encodeURIComponent(stuToken)}` }
+    }, stuGetRes);
+    expect(stuGetRes.statusCode).toBe(200);
+    expect(stuGetRes.jsonBody.assignments.length).toBe(1);
+    expect(stuGetRes.jsonBody.submissions['asg-15']).toBeDefined();
+
+    // SuperAdmin dashboard lowercases legacy submission keys and unrosteredEmails
+    const saDashOk = createMockRes();
+    await superAdminHandler({
+      method: 'GET',
+      url: '/api/admin/superadmin?action=dashboard',
+      query: { action: 'dashboard' },
+      headers: { cookie: `aventura_superadmin_token=${encodeURIComponent(saToken)}` }
+    }, saDashOk);
+    expect(saDashOk.statusCode).toBe(200);
+    expect(Object.keys(saDashOk.jsonBody.admins[0].submissions['asg-15'])).toEqual(['stu15@edu.es']);
+
+    // Fail closed with 502 on Supabase read errors across curriculum, assignments, and superadmin
+    installDbFetch('curr_admin');
+    const currFailRes = createMockRes();
+    await curriculumHandler({
+      method: 'GET',
+      url: '/api/admin/curriculum?mode=admin',
+      query: { mode: 'admin' },
+      headers: { cookie: `aventura_admin_token=${encodeURIComponent(adminToken)}` }
+    }, currFailRes);
+    expect(currFailRes.statusCode).toBe(502);
+
+    installDbFetch('roster_admin');
+    const rosterFailRes = createMockRes();
+    await assignmentsHandler({
+      method: 'GET',
+      url: '/api/admin/assignments?mode=roster',
+      query: { mode: 'roster' },
+      headers: { cookie: `aventura_admin_token=${encodeURIComponent(adminToken)}` }
+    }, rosterFailRes);
+    expect(rosterFailRes.statusCode).toBe(502);
+
+    installDbFetch('asg_admin');
+    const saFailRes = createMockRes();
+    await superAdminHandler({
+      method: 'GET',
+      url: '/api/admin/superadmin?action=dashboard',
+      query: { action: 'dashboard' },
+      headers: { cookie: `aventura_superadmin_token=${encodeURIComponent(saToken)}` }
+    }, saFailRes);
+    expect(saFailRes.statusCode).toBe(502);
+
+    // Client fetch wrappers report success: false on 502 instead of silently returning empty {}
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 502, json: async () => ({}) }) as any));
+    expect((await fetchAdminSubmissions()).success).toBe(false);
+    expect((await fetchAdminRoster('teacher15@edu.es')).success).toBe(false);
+    expect((await fetchAdminOwnAssignments('teacher15@edu.es')).success).toBe(false);
+    } finally {
+      vi.stubGlobal('window', origWindow);
     }
   });
 });

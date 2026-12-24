@@ -282,7 +282,10 @@ const GameMain: React.FC = () => {
           if (kind === 'curriculum') {
             void loadCloudCurriculum(true, currentUserEmail || undefined);
           } else if (kind === 'assignments') {
-            window.dispatchEvent(new CustomEvent('aventura-assignments-updated'));
+            window.dispatchEvent(new CustomEvent('aventura-assignments-updated', { detail: { sync: true } }));
+          } else if (kind === 'roster' || kind === 'subadmin') {
+            void loadCloudCurriculum(true, currentUserEmail || undefined);
+            window.dispatchEvent(new CustomEvent('aventura-assignments-updated', { detail: { sync: true } }));
           }
         };
       } catch {
@@ -293,8 +296,14 @@ const GameMain: React.FC = () => {
     const onStorageSync = (e: StorageEvent) => {
       if (e.key === 'aventura_custom_curriculum_v1') {
         void loadCloudCurriculum(true, currentUserEmail || undefined);
-      } else if (e.key === 'aventura_assignments_v1') {
-        window.dispatchEvent(new CustomEvent('aventura-assignments-updated'));
+      } else if (
+        e.key === 'aventura_assignments_v1' ||
+        Boolean(e.key?.startsWith('aventura_assignments_v1::'))
+      ) {
+        window.dispatchEvent(new CustomEvent('aventura-assignments-updated', { detail: { sync: true } }));
+      } else if (e.key?.startsWith('aventura_admin_roster_v1_')) {
+        void loadCloudCurriculum(true, currentUserEmail || undefined);
+        window.dispatchEvent(new CustomEvent('aventura-assignments-updated', { detail: { sync: true } }));
       }
     };
 

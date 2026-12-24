@@ -261,12 +261,13 @@ export async function authenticateAdmin(
  * Verifies the admin session strictly with the authoritative backend (/api/admin/session).
  * Never trusts tamperable sessionStorage on the browser if the server check fails or is offline.
  */
-export async function verifyAdminSessionServer(): Promise<boolean> {
+export async function checkAdminSessionServer(): Promise<'valid' | 'unauthorized' | 'error'> {
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     try {
       const res = await fetch('/api/admin/session', {
         method: 'GET',
-        credentials: 'include'
+        credentials: 'include',
+        cache: 'no-store'
       });
       if (res.ok) {
         const ct = res.headers.get('content-type') || '';
@@ -281,11 +282,11 @@ export async function verifyAdminSessionServer(): Promise<boolean> {
               authenticatedAt: now,
               expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : now + SESSION_LIFETIME_MS
             };
-            return true;
+            return 'valid';
           }
         }
         clearAdminSession();
-        return false;
+        return 'unauthorized';
       }
       if (res.status === 401 || res.status === 403) {
         if (res.status === 403) {
@@ -294,16 +295,25 @@ export async function verifyAdminSessionServer(): Promise<boolean> {
             try { window.sessionStorage?.setItem('aventura_admin_revoked', '1'); } catch {}
           }
         }
+        clearAdminSession();
+        return 'unauthorized';
       }
-      clearAdminSession();
-      return false;
+      return 'error';
     } catch {
-      clearAdminSession();
-      return false;
+      return 'error';
     }
   }
   const isVitest = typeof globalThis !== 'undefined' && Boolean((globalThis as any).process?.env?.VITEST);
-  return isVitest ? isAdminAuthenticated() : false;
+  return isVitest && isAdminAuthenticated() ? 'valid' : 'unauthorized';
+}
+
+export async function verifyAdminSessionServer(): Promise<boolean> {
+  const status = await checkAdminSessionServer();
+  if (status === 'valid') return true;
+  if (status === 'error') {
+    clearAdminSession();
+  }
+  return false;
 }
 
 /**

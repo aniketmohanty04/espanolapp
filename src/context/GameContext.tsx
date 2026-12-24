@@ -503,7 +503,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     authDatabaseService.logout();
     setCurrentUserEmail(null);
     storageService.purgeLocalProgress();
-    clearLocalAssignmentsCache();
+    clearLocalAssignmentsCache('student', currentUserEmail || undefined);
     resetLocalCurriculumCache();
     const guestProgress: PlayerProgress = {
       ...INITIAL_PROGRESS,

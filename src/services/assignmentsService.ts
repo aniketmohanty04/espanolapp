@@ -45,21 +45,32 @@ export interface AssignmentSubmission {
   autoTotal?: number;
 }
 
+export type AssignmentCacheScope = 'admin' | 'student';
+
 const STORAGE_ASSIGNMENTS_KEY = 'aventura_assignments_v1';
 const STORAGE_SUBMISSIONS_KEY = 'aventura_assignment_submissions_v1';
 
 let lastCloudUpdatedAt: string | null = null;
 
-function notifyAssignmentsUpdated(): void {
+function getScopedAssignmentsKey(scope?: AssignmentCacheScope, accountEmail?: string): string {
+  if (!scope) return STORAGE_ASSIGNMENTS_KEY;
+  const cleanEmail = (accountEmail || '').trim().toLowerCase() || 'default';
+  return `${STORAGE_ASSIGNMENTS_KEY}::${scope}::${cleanEmail}`;
+}
+
+function notifyAssignmentsUpdated(detail?: { sync?: boolean; scope?: AssignmentCacheScope; accountEmail?: string }): void {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(new CustomEvent('aventura-assignments-updated'));
+    window.dispatchEvent(new CustomEvent('aventura-assignments-updated', { detail }));
   }
 }
 
-export function getLocalAssignments(): AssignmentItem[] {
+export function getLocalAssignments(
+  scope?: AssignmentCacheScope,
+  accountEmail?: string
+): AssignmentItem[] {
   if (typeof window === 'undefined' || !window.localStorage) return [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_ASSIGNMENTS_KEY);
+    const raw = window.localStorage.getItem(getScopedAssignmentsKey(scope, accountEmail));
     if (!raw) return [];
     const parsed = JSON.parse(raw, (k, v) =>
       k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v
@@ -70,26 +81,44 @@ export function getLocalAssignments(): AssignmentItem[] {
   }
 }
 
-export function saveLocalAssignments(items: AssignmentItem[]): void {
+export function saveLocalAssignments(
+  items: AssignmentItem[],
+  scope?: AssignmentCacheScope,
+  accountEmail?: string
+): void {
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      window.localStorage.setItem(STORAGE_ASSIGNMENTS_KEY, JSON.stringify(items));
+      window.localStorage.setItem(getScopedAssignmentsKey(scope, accountEmail), JSON.stringify(items));
     } catch {
       // ignore quota errors
     }
   }
-  notifyAssignmentsUpdated();
+  notifyAssignmentsUpdated({ sync: false, scope, accountEmail });
 }
 
-export function clearLocalAssignmentsCache(): void {
+export function clearLocalAssignmentsCache(scope?: AssignmentCacheScope, accountEmail?: string): void {
+  lastCloudUpdatedAt = null;
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      window.localStorage.removeItem(STORAGE_ASSIGNMENTS_KEY);
+      if (scope) {
+        window.localStorage.removeItem(getScopedAssignmentsKey(scope, accountEmail));
+      } else {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const k = window.localStorage.key(i);
+          if (k && (k === STORAGE_ASSIGNMENTS_KEY || k.startsWith(`${STORAGE_ASSIGNMENTS_KEY}::`))) {
+            keysToRemove.push(k);
+          }
+        }
+        for (const k of keysToRemove) {
+          window.localStorage.removeItem(k);
+        }
+      }
     } catch {
       // ignore
     }
   }
-  notifyAssignmentsUpdated();
+  notifyAssignmentsUpdated({ sync: false, scope, accountEmail });
 }
 
 export function sanitizeAssignment(raw: AssignmentItem): AssignmentItem {
@@ -166,10 +195,12 @@ export async function loadStudentAssignmentsBundle(
   const cleanEmail = (studentEmail || '').trim().toLowerCase();
   const userKey = cleanEmail || 'guest';
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
-    return { assignments: getLocalAssignments(), submissions: getStudentSubmissions(userKey) };
+    return {
+      assignments: cleanEmail && cleanEmail !== 'guest' ? getLocalAssignments('student', cleanEmail) : [],
+      submissions: getStudentSubmissions(userKey)
+    };
   }
   if (!cleanEmail || cleanEmail === 'guest') {
-    saveLocalAssignments([]);
     return { assignments: [], submissions: {} };
   }
   try {
@@ -178,11 +209,17 @@ export async function loadStudentAssignmentsBundle(
       { method: 'GET', credentials: 'include', cache: 'no-store' }
     );
     if (!res.ok) {
-      return { assignments: getLocalAssignments(), submissions: getStudentSubmissions(userKey) };
+      return {
+        assignments: getLocalAssignments('student', cleanEmail),
+        submissions: getStudentSubmissions(userKey)
+      };
     }
     const ct = res.headers.get('content-type') || '';
     if (!ct.includes('application/json')) {
-      return { assignments: getLocalAssignments(), submissions: getStudentSubmissions(userKey) };
+      return {
+        assignments: getLocalAssignments('student', cleanEmail),
+        submissions: getStudentSubmissions(userKey)
+      };
     }
 
     const text = await res.text();
@@ -191,14 +228,10 @@ export async function loadStudentAssignmentsBundle(
     );
     if (data?.success && Array.isArray(data.assignments)) {
       lastCloudUpdatedAt = data.updatedAt || String(Date.now());
-      saveLocalAssignments(data.assignments);
+      saveLocalAssignments(data.assignments, 'student', cleanEmail);
 
       const activeIds = new Set(data.assignments.map((a: any) => String(a?.id || '')));
-      const localSubs = getStudentSubmissions(cleanEmail);
       const mergedSubs: Record<string, AssignmentSubmission> = {};
-      for (const [id, sub] of Object.entries(localSubs)) {
-        if (activeIds.has(id)) mergedSubs[id] = sub;
-      }
       if (data.submissions && typeof data.submissions === 'object' && !Array.isArray(data.submissions)) {
         for (const [id, sub] of Object.entries(data.submissions)) {
           if (activeIds.has(id) && sub && typeof sub === 'object') {
@@ -219,7 +252,10 @@ export async function loadStudentAssignmentsBundle(
   } catch {
     // fallback cleanly
   }
-  return { assignments: getLocalAssignments(), submissions: getStudentSubmissions(userKey) };
+  return {
+    assignments: getLocalAssignments('student', cleanEmail),
+    submissions: getStudentSubmissions(userKey)
+  };
 }
 
 export async function loadCloudAssignments(studentEmail?: string): Promise<AssignmentItem[]> {
@@ -227,9 +263,13 @@ export async function loadCloudAssignments(studentEmail?: string): Promise<Assig
   return bundle.assignments;
 }
 
-export async function loadAdminOwnAssignments(): Promise<AssignmentItem[]> {
+export async function fetchAdminOwnAssignments(
+  adminEmail?: string
+): Promise<{ success: boolean; assignments: AssignmentItem[]; updatedAt?: string | null }> {
+  const cleanEmail = (adminEmail || '').trim().toLowerCase();
+  const cached = cleanEmail ? getLocalAssignments('admin', cleanEmail) : [];
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
-    return getLocalAssignments();
+    return { success: false, assignments: cached };
   }
   try {
     const res = await fetch('/api/admin/assignments?mode=admin_manage', {
@@ -237,16 +277,23 @@ export async function loadAdminOwnAssignments(): Promise<AssignmentItem[]> {
       credentials: 'include',
       cache: 'no-store'
     });
-    if (!res.ok) return getLocalAssignments();
+    if (!res.ok) return { success: false, assignments: cached };
     const data = await res.json().catch(() => ({}));
     if (data?.success && Array.isArray(data.assignments)) {
-      saveLocalAssignments(data.assignments);
-      return data.assignments;
+      if (cleanEmail) {
+        saveLocalAssignments(data.assignments, 'admin', cleanEmail);
+      }
+      return { success: true, assignments: data.assignments, updatedAt: data.updatedAt || null };
     }
   } catch {
-    // fallback
+    // transient error
   }
-  return getLocalAssignments();
+  return { success: false, assignments: cached };
+}
+
+export async function loadAdminOwnAssignments(adminEmail?: string): Promise<AssignmentItem[]> {
+  const result = await fetchAdminOwnAssignments(adminEmail);
+  return result.assignments;
 }
 
 export function getStudentSubmissions(userKey: string): Record<string, AssignmentSubmission> {
@@ -296,6 +343,7 @@ export async function submitAssignmentToCloud(
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.success) {
+      broadcastCurriculumSyncSignal('submissions');
       return { success: true, submission: data.submission };
     }
     return { success: false, error: data?.error || `HTTP ${res.status}` };
@@ -304,29 +352,73 @@ export async function submitAssignmentToCloud(
   }
 }
 
-export async function loadAdminSubmissions(): Promise<Record<string, Record<string, AssignmentSubmission>>> {
-  if (typeof window === 'undefined' || typeof fetch !== 'function') return {};
+export async function fetchAdminSubmissions(): Promise<{
+  success: boolean;
+  submissions: Record<string, Record<string, AssignmentSubmission>>;
+}> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return { success: false, submissions: {} };
+  }
   try {
     const res = await fetch('/api/admin/assignments?mode=admin_submissions', {
       method: 'GET',
       credentials: 'include',
       cache: 'no-store'
     });
-    if (!res.ok) return {};
+    if (!res.ok) return { success: false, submissions: {} };
     const data = await res.json().catch(() => ({}));
-    if (data?.success && data.submissions && typeof data.submissions === 'object') {
-      return data.submissions;
+    if (data?.success && data.submissions && typeof data.submissions === 'object' && !Array.isArray(data.submissions)) {
+      const normalized: Record<string, Record<string, AssignmentSubmission>> = {};
+      for (const [asgId, subsMap] of Object.entries(data.submissions)) {
+        if (!subsMap || typeof subsMap !== 'object' || Array.isArray(subsMap)) continue;
+        const inner: Record<string, AssignmentSubmission> = {};
+        for (const [stEmail, sub] of Object.entries(subsMap as Record<string, any>)) {
+          const cleanSt = String(stEmail || '').trim().toLowerCase();
+          if (cleanSt && sub && typeof sub === 'object') {
+            inner[cleanSt] = sub as AssignmentSubmission;
+          }
+        }
+        normalized[asgId] = inner;
+      }
+      return { success: true, submissions: normalized };
     }
   } catch {
-    // ignore
+    // ignore transient error
   }
-  return {};
+  return { success: false, submissions: {} };
+}
+
+export async function loadAdminSubmissions(): Promise<Record<string, Record<string, AssignmentSubmission>>> {
+  const result = await fetchAdminSubmissions();
+  return result.submissions;
 }
 
 const STORAGE_ROSTER_PREFIX = 'aventura_admin_roster_v1_';
 
-export async function loadAdminRoster(adminEmail: string): Promise<string[]> {
-  const key = `${STORAGE_ROSTER_PREFIX}${(adminEmail || 'admin').toLowerCase()}`;
+export function clearAdminRosterCache(adminEmail?: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (adminEmail) {
+      window.localStorage.removeItem(`${STORAGE_ROSTER_PREFIX}${adminEmail.trim().toLowerCase()}`);
+    } else {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(STORAGE_ROSTER_PREFIX)) keysToRemove.push(k);
+      }
+      for (const k of keysToRemove) {
+        window.localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function fetchAdminRoster(
+  adminEmail: string
+): Promise<{ success: boolean; students: string[] }> {
+  const key = `${STORAGE_ROSTER_PREFIX}${(adminEmail || 'admin').trim().toLowerCase()}`;
   const getLocal = (): string[] => {
     try {
       const raw = window.localStorage.getItem(key);
@@ -336,27 +428,35 @@ export async function loadAdminRoster(adminEmail: string): Promise<string[]> {
       return [];
     }
   };
-  if (typeof window === 'undefined' || typeof fetch !== 'function') return [];
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return { success: false, students: [] };
+  }
   try {
     const res = await fetch('/api/admin/assignments?mode=roster', {
       method: 'GET',
       credentials: 'include',
       cache: 'no-store'
     });
-    if (!res.ok) return getLocal();
+    if (!res.ok) return { success: false, students: getLocal() };
     const data = await res.json().catch(() => ({}));
     if (data?.success && Array.isArray(data.students)) {
+      const cleaned = data.students.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean);
       try {
-        window.localStorage.setItem(key, JSON.stringify(data.students));
+        window.localStorage.setItem(key, JSON.stringify(cleaned));
       } catch {
         // ignore
       }
-      return data.students;
+      return { success: true, students: cleaned };
     }
   } catch {
-    // ignore
+    // ignore transient error
   }
-  return getLocal();
+  return { success: false, students: getLocal() };
+}
+
+export async function loadAdminRoster(adminEmail: string): Promise<string[]> {
+  const result = await fetchAdminRoster(adminEmail);
+  return result.students;
 }
 
 export interface RegisteredStudent {
@@ -500,6 +600,7 @@ export async function saveAdminRoster(
           // ignore
         }
       }
+      broadcastCurriculumSyncSignal('roster');
       return {
         success: true,
         students: serverStudents,

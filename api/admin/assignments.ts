@@ -55,39 +55,36 @@ function makeAdminRosterRowId(adminEmail: string): string {
 
 async function getAllRosters(url: string, serviceKey: string): Promise<Record<string, string[]>> {
   const merged: Record<string, string[]> = {};
-  try {
-    const [legacyRes, isolatedRes] = await Promise.all([
-      fetch(`${url}/rest/v1/curriculum_content?id=eq.admin_teachership_rosters&select=data`, {
-        headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` }
-      }),
-      fetch(`${url}/rest/v1/curriculum_content?id=like.roster_admin::*&select=id,data`, {
-        headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` }
-      })
-    ]);
+  const [legacyRes, isolatedRes] = await Promise.all([
+    fetch(`${url}/rest/v1/curriculum_content?id=eq.admin_teachership_rosters&select=data`, {
+      headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` }
+    }),
+    fetch(`${url}/rest/v1/curriculum_content?id=like.roster_admin::*&select=id,data`, {
+      headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` }
+    })
+  ]);
 
-    if (legacyRes.ok) {
-      const rows = await legacyRes.json().catch(() => []);
-      const row = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
-      if (row?.data && typeof row.data === 'object') {
-        for (const [k, v] of Object.entries(row.data)) {
-          if (Array.isArray(v)) merged[k.trim().toLowerCase()] = v.map(s => String(s).trim().toLowerCase());
-        }
+  if (!legacyRes.ok || !isolatedRes.ok) {
+    throw new Error('Failed to read teachership rosters from database.');
+  }
+
+  const legacyRows = await legacyRes.json().catch(() => null);
+  if (Array.isArray(legacyRows) && legacyRows[0]?.data && typeof legacyRows[0].data === 'object') {
+    for (const [k, v] of Object.entries(legacyRows[0].data)) {
+      if (Array.isArray(v)) {
+        merged[k.trim().toLowerCase()] = v.map(s => String(s || '').trim().toLowerCase()).filter(Boolean);
       }
     }
+  }
 
-    if (isolatedRes.ok) {
-      const rows = await isolatedRes.json().catch(() => []);
-      if (Array.isArray(rows)) {
-        for (const r of rows) {
-          const adm = String(r?.id || '').replace(/^roster_admin::/, '').trim().toLowerCase();
-          if (adm && Array.isArray(r?.data)) {
-            merged[adm] = r.data.map((s: any) => String(s).trim().toLowerCase()).filter(Boolean);
-          }
-        }
+  const isolatedRows = await isolatedRes.json().catch(() => null);
+  if (Array.isArray(isolatedRows)) {
+    for (const r of isolatedRows) {
+      const adm = String(r?.id || '').replace(/^roster_admin::/, '').trim().toLowerCase();
+      if (adm && Array.isArray(r?.data)) {
+        merged[adm] = r.data.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean);
       }
     }
-  } catch {
-    // fallback empty
   }
   return merged;
 }
@@ -123,40 +120,40 @@ async function loadAllAssignmentsMerged(url: string, serviceKey: string): Promis
   let latestUpdatedAt: string | null = null;
   const adminsWithDedicatedRows = new Set<string>();
 
-  if (perAdminRes.ok) {
-    const rows = await perAdminRes.json().catch(() => []);
-    if (Array.isArray(rows)) {
-      for (const r of rows) {
-        const owner = String(r?.id || '').replace(/^asg_admin::/, '').trim().toLowerCase();
-        if (owner) adminsWithDedicatedRows.add(owner);
-        if (r?.updated_at && (!latestUpdatedAt || r.updated_at > latestUpdatedAt)) {
-          latestUpdatedAt = r.updated_at;
-        }
-        if (Array.isArray(r?.data)) {
-          for (const item of r.data) {
-            if (item?.id) {
-              byId.set(item.id, { ...item, createdBy: owner || String(item.createdBy || '').trim().toLowerCase() });
-            }
+  if (!perAdminRes.ok || !legacyRes.ok) {
+    throw new Error('Failed to load assignments from database.');
+  }
+
+  const perAdminRows = await perAdminRes.json().catch(() => null);
+  if (Array.isArray(perAdminRows)) {
+    for (const r of perAdminRows) {
+      const owner = String(r?.id || '').replace(/^asg_admin::/, '').trim().toLowerCase();
+      if (owner) adminsWithDedicatedRows.add(owner);
+      if (r?.updated_at && (!latestUpdatedAt || r.updated_at > latestUpdatedAt)) {
+        latestUpdatedAt = r.updated_at;
+      }
+      if (Array.isArray(r?.data)) {
+        for (const item of r.data) {
+          if (item?.id) {
+            byId.set(item.id, { ...item, createdBy: owner || String(item.createdBy || '').trim().toLowerCase() });
           }
         }
       }
     }
   }
 
-  if (legacyRes.ok) {
-    const rows = await legacyRes.json().catch(() => []);
-    const row = Array.isArray(rows) && rows[0];
-    if (row?.updated_at && (!latestUpdatedAt || row.updated_at > latestUpdatedAt)) {
-      latestUpdatedAt = row.updated_at;
-    }
-    if (Array.isArray(row?.data)) {
-      for (const item of row.data) {
-        if (!item?.id) continue;
-        const creator = String(item.createdBy || '').trim().toLowerCase();
-        // Skip legacy entries if that admin already migrated to their dedicated per-admin row
-        if (creator && adminsWithDedicatedRows.has(creator)) continue;
-        if (!byId.has(item.id)) byId.set(item.id, item);
-      }
+  const legacyRows = await legacyRes.json().catch(() => null);
+  const row = Array.isArray(legacyRows) && legacyRows[0];
+  if (row?.updated_at && (!latestUpdatedAt || row.updated_at > latestUpdatedAt)) {
+    latestUpdatedAt = row.updated_at;
+  }
+  if (Array.isArray(row?.data)) {
+    for (const item of row.data) {
+      if (!item?.id) continue;
+      const creator = String(item.createdBy || '').trim().toLowerCase();
+      // Skip legacy entries if that admin already migrated to their dedicated per-admin row
+      if (creator && adminsWithDedicatedRows.has(creator)) continue;
+      if (!byId.has(item.id)) byId.set(item.id, item);
     }
   }
 
@@ -174,26 +171,26 @@ async function loadSingleAdminAssignments(url: string, serviceKey: string, admin
     })
   ]);
 
-  if (dedicatedRes.ok) {
-    const rows = await dedicatedRes.json().catch(() => []);
-    const row = Array.isArray(rows) && rows[0];
-    if (row && Array.isArray(row.data)) {
-      return {
-        assignments: row.data.map((a: any) => ({ ...a, createdBy: adminKey })),
-        updatedAt: row.updated_at || null
-      };
-    }
+  if (!dedicatedRes.ok || !legacyRes.ok) {
+    throw new Error('Failed to load instructor assignments from database.');
   }
 
-  if (legacyRes.ok) {
-    const rows = await legacyRes.json().catch(() => []);
-    const row = Array.isArray(rows) && rows[0];
-    if (row && Array.isArray(row.data)) {
-      const mine = row.data.filter(
-        (a: any) => !a?.createdBy || String(a.createdBy).trim().toLowerCase() === adminKey
-      );
-      return { assignments: mine, updatedAt: row.updated_at || null };
-    }
+  const dedicatedRows = await dedicatedRes.json().catch(() => null);
+  const dedicatedRow = Array.isArray(dedicatedRows) && dedicatedRows[0];
+  if (dedicatedRow && Array.isArray(dedicatedRow.data)) {
+    return {
+      assignments: dedicatedRow.data.map((a: any) => ({ ...a, createdBy: adminKey })),
+      updatedAt: dedicatedRow.updated_at || null
+    };
+  }
+
+  const legacyRows = await legacyRes.json().catch(() => null);
+  const legacyRow = Array.isArray(legacyRows) && legacyRows[0];
+  if (legacyRow && Array.isArray(legacyRow.data)) {
+    const mine = legacyRow.data.filter(
+      (a: any) => !a?.createdBy || String(a.createdBy).trim().toLowerCase() === adminKey
+    );
+    return { assignments: mine, updatedAt: legacyRow.updated_at || null };
   }
 
   return { assignments: [], updatedAt: null };
@@ -373,29 +370,91 @@ async function getOtherAdminsStudentOwners(
   return owners;
 }
 
-async function findUnregisteredEmails(url: string, serviceKey: string, emails: string[]): Promise<string[]> {
-  if (emails.length === 0) return [];
+async function cleanupLegacyRosterEntry(
+  url: string,
+  serviceKey: string,
+  adminKey: string
+): Promise<void> {
   try {
-    const response = await fetch(
-      `${url}/rest/v1/player_progress?select=email`,
-      {
-        headers: {
-          'apikey': serviceKey,
-          'Authorization': `Bearer ${serviceKey}`
-        }
+    const legacyRes = await fetch(
+      `${url}/rest/v1/curriculum_content?id=eq.admin_teachership_rosters&select=data`,
+      { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
+    );
+    if (!legacyRes.ok) return;
+    const rows = await legacyRes.json().catch(() => []);
+    const current =
+      Array.isArray(rows) && rows[0]?.data && typeof rows[0].data === 'object' && !Array.isArray(rows[0].data)
+        ? { ...rows[0].data }
+        : null;
+    if (!current) return;
+    let changed = false;
+    for (const k of Object.keys(current)) {
+      if (k.trim().toLowerCase() === adminKey) {
+        delete current[k];
+        changed = true;
       }
-    );
-    if (!response.ok) return emails;
-    const rows = await response.json();
-    const registered = new Set<string>(
-      Array.isArray(rows)
-        ? rows.map((r: any) => String(r?.email || '').trim().toLowerCase()).filter(Boolean)
-        : []
-    );
-    return emails.filter(e => !registered.has(e.trim().toLowerCase()));
+    }
+    if (changed) {
+      await fetch(`${url}/rest/v1/curriculum_content`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': serviceKey,
+          'Authorization': `Bearer ${serviceKey}`,
+          'Prefer': 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify({
+          id: 'admin_teachership_rosters',
+          curriculum_version: 1,
+          data: current,
+          modified_by: adminKey,
+          updated_at: new Date().toISOString()
+        })
+      });
+    }
   } catch {
-    return emails;
+    // non-blocking cleanup
   }
+}
+
+async function classifyRosterEmails(
+  url: string,
+  serviceKey: string,
+  emails: string[]
+): Promise<{ unregistered: string[]; staffEmails: string[] }> {
+  if (emails.length === 0) return { unregistered: [], staffEmails: [] };
+  const response = await fetch(
+    `${url}/rest/v1/player_progress?select=email,role`,
+    {
+      headers: {
+        'apikey': serviceKey,
+        'Authorization': `Bearer ${serviceKey}`
+      }
+    }
+  );
+  if (!response.ok) {
+    throw new Error('Failed to verify student accounts.');
+  }
+  const rows = await response.json();
+  const roleByEmail = new Map<string, string>();
+  if (Array.isArray(rows)) {
+    for (const r of rows) {
+      const em = String(r?.email || '').trim().toLowerCase();
+      if (em) roleByEmail.set(em, String(r?.role || 'user').trim().toLowerCase());
+    }
+  }
+  const unregistered: string[] = [];
+  const staffEmails: string[] = [];
+  for (const raw of emails) {
+    const em = raw.trim().toLowerCase();
+    const role = roleByEmail.get(em);
+    if (!role) {
+      unregistered.push(em);
+    } else if (role === 'admin' || role === 'superadmin') {
+      staffEmails.push(em);
+    }
+  }
+  return { unregistered, staffEmails };
 }
 
 export default async function handler(req: any, res: any) {
@@ -449,20 +508,31 @@ export default async function handler(req: any, res: any) {
             })
           ]);
 
+          if (!rowSubsRes.ok || !legacySubsRes.ok) {
+            return res.status(502).json({ success: false, error: 'Failed to load student submissions.' });
+          }
+
           const myAsgIds = new Set(mineAsgs.assignments.map((a: any) => a.id));
           const filteredSubs: Record<string, Record<string, any>> = {};
 
-          // 1. Legacy shared object (older submissions before row migration)
-          const legacyRows = legacySubsRes.ok ? await legacySubsRes.json().catch(() => []) : [];
+          // 1. Legacy shared object (older submissions before row migration, lowercased keys)
+          const legacyRows = await legacySubsRes.json().catch(() => []);
           const legacyAll = (Array.isArray(legacyRows) && legacyRows[0]?.data && typeof legacyRows[0].data === 'object') ? legacyRows[0].data : {};
           for (const [asgId, subsByStudent] of Object.entries(legacyAll)) {
             if (myAsgIds.has(asgId) && subsByStudent && typeof subsByStudent === 'object') {
-              filteredSubs[asgId] = { ...(subsByStudent as Record<string, any>) };
+              const normalizedMap: Record<string, any> = {};
+              for (const [stKey, sVal] of Object.entries(subsByStudent as Record<string, any>)) {
+                const cleanSt = String(stKey || '').trim().toLowerCase();
+                if (cleanSt && sVal && typeof sVal === 'object') {
+                  normalizedMap[cleanSt] = sVal;
+                }
+              }
+              filteredSubs[asgId] = normalizedMap;
             }
           }
 
           // 2. Individual submission rows (authoritative, race-free)
-          const subRows = rowSubsRes.ok ? await rowSubsRes.json().catch(() => []) : [];
+          const subRows = await rowSubsRes.json().catch(() => []);
           if (Array.isArray(subRows)) {
             for (const row of subRows) {
               const sData = row?.data;
@@ -491,9 +561,10 @@ export default async function handler(req: any, res: any) {
         }
         try {
           const qRaw = String(req.query?.q || '').trim().toLowerCase().replace(/[^a-z0-9@._\- ]/g, '');
+          const studentRoleFilter = 'or(role.is.null,and(role.neq.admin,role.neq.superadmin))';
           const endpoint = qRaw
-            ? `${url}/rest/v1/player_progress?select=email,display_name&or=(email.ilike.${encodeURIComponent(qRaw)}*,display_name.ilike.${encodeURIComponent(qRaw)}*)&order=email.asc&limit=20`
-            : `${url}/rest/v1/player_progress?select=email,display_name&order=email.asc&limit=500`;
+            ? `${url}/rest/v1/player_progress?select=email,display_name,role&and=(${studentRoleFilter},or(email.ilike.${encodeURIComponent(qRaw)}*,display_name.ilike.${encodeURIComponent(qRaw)}*))&order=email.asc&limit=20`
+            : `${url}/rest/v1/player_progress?select=email,display_name,role&or=(role.is.null,and(role.neq.admin,role.neq.superadmin))&order=email.asc&limit=500`;
           const adminKey = String(admin.email || '').trim().toLowerCase();
           const [response, otherOwners] = await Promise.all([
             fetch(endpoint, {
@@ -508,7 +579,11 @@ export default async function handler(req: any, res: any) {
           const rows = await response.json();
           const students = Array.isArray(rows)
             ? rows
-                .filter((r: any) => r?.email)
+                .filter((r: any) => {
+                  if (!r?.email) return false;
+                  const role = String(r?.role || 'user').trim().toLowerCase();
+                  return role !== 'admin' && role !== 'superadmin';
+                })
                 .map((r: any) => {
                   const em = String(r.email).trim().toLowerCase();
                   const owner = otherOwners.get(em);
@@ -538,10 +613,15 @@ export default async function handler(req: any, res: any) {
         if (!url || !serviceKey) {
           return res.status(503).json({ success: false, error: 'Database configuration missing on server.' });
         }
-        const rosters = await getAllRosters(url, serviceKey);
-        const adminKey = String(admin.email || '').trim().toLowerCase();
-        const students = Array.isArray(rosters[adminKey]) ? rosters[adminKey] : [];
-        return res.status(200).json({ success: true, students });
+        try {
+          const rosters = await getAllRosters(url, serviceKey);
+          const adminKey = String(admin.email || '').trim().toLowerCase();
+          const students = Array.isArray(rosters[adminKey]) ? rosters[adminKey] : [];
+          return res.status(200).json({ success: true, students });
+        } catch (err) {
+          console.error('Failed to load admin roster:', err);
+          return res.status(502).json({ success: false, error: 'Failed to load teachership roster.' });
+        }
       }
 
       // Student read: require verified player session cookie (cannot spoof ?studentEmail= to enumerate another student's assignments)
@@ -563,7 +643,7 @@ export default async function handler(req: any, res: any) {
           loadAllAssignmentsMerged(url, serviceKey)
         ]);
         if (allowedAdmins.size === 0) {
-          return res.status(200).json({ success: true, assignments: [] });
+          return res.status(200).json({ success: true, assignments: [], submissions: {} });
         }
 
         const visibleAssignments = merged.assignments.filter((a: any) => {
@@ -593,9 +673,11 @@ export default async function handler(req: any, res: any) {
               : {};
           for (const [asgId, subsByStudent] of Object.entries(legacyAll)) {
             if (!visibleIds.has(asgId) || !subsByStudent || typeof subsByStudent !== 'object') continue;
-            const stSub = (subsByStudent as Record<string, any>)[session.email];
-            if (stSub && typeof stSub === 'object') {
-              studentSubmissions[asgId] = stSub;
+            for (const [stKey, stSub] of Object.entries(subsByStudent as Record<string, any>)) {
+              if (String(stKey || '').trim().toLowerCase() === session.email && stSub && typeof stSub === 'object') {
+                studentSubmissions[asgId] = stSub;
+                break;
+              }
             }
           }
 
@@ -886,12 +968,27 @@ export default async function handler(req: any, res: any) {
           )
         ) as string[];
 
-        const unregistered = await findUnregisteredEmails(url, serviceKey, cleanedStudents);
+        let unregistered: string[] = [];
+        let staffEmails: string[] = [];
+        try {
+          const classified = await classifyRosterEmails(url, serviceKey, cleanedStudents);
+          unregistered = classified.unregistered;
+          staffEmails = classified.staffEmails;
+        } catch (err) {
+          console.error('Failed to validate roster accounts:', err);
+          return res.status(502).json({ error: 'Database Error', message: 'Failed to verify student accounts.' });
+        }
         if (unregistered.length > 0) {
           return res.status(400).json({
             error: 'Unregistered Student(s)',
             unregistered,
             message: `Students must register in the portal first before being added to your roster: ${unregistered.join(', ')}`
+          });
+        }
+        if (staffEmails.length > 0) {
+          return res.status(400).json({
+            error: 'Invalid Student Account(s)',
+            message: `Instructor/admin accounts cannot be added to a student roster: ${staffEmails.join(', ')}`
           });
         }
 
@@ -932,6 +1029,7 @@ export default async function handler(req: any, res: any) {
           console.error('Failed to save roster:', upsertRoster.status);
           return res.status(502).json({ error: 'Failed to save teachership roster.' });
         }
+        await cleanupLegacyRosterEntry(url, serviceKey, adminKey);
         await recordAuditLog(admin.userId, 'update_teachership_roster', {
           email: adminKey,
           count: allowedStudents.length

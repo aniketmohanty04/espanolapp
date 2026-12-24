@@ -356,12 +356,22 @@ function syncWithGameCities(newCities: City[]): void {
 }
 
 const CURRICULUM_SYNC_CHANNEL = 'aventura_curriculum_sync';
+export type SyncSignalKind = 'curriculum' | 'assignments' | 'submissions' | 'roster' | 'subadmin';
 
-export function broadcastCurriculumSyncSignal(kind: 'curriculum' | 'assignments' = 'curriculum'): void {
+const SYNC_TAB_ID =
+  typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID()
+    : `tab_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
+
+export function getCurriculumSyncTabId(): string {
+  return SYNC_TAB_ID;
+}
+
+export function broadcastCurriculumSyncSignal(kind: SyncSignalKind = 'curriculum'): void {
   if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
     try {
       const bc = new BroadcastChannel(CURRICULUM_SYNC_CHANNEL);
-      bc.postMessage({ kind, ts: Date.now() });
+      bc.postMessage({ kind, ts: Date.now(), tabId: SYNC_TAB_ID });
       bc.close();
     } catch {
       // ignore

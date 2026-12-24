@@ -304,6 +304,24 @@ export default async function handler(req: any, res: any) {
         supabaseGet('player_progress?select=id,email,display_name,role,created_at&limit=1000')
       ]);
 
+      if (
+        allAdminsRow === null ||
+        allPlayersRow === null ||
+        rostersRow === null ||
+        isolatedRostersRows === null ||
+        assignmentsRow === null ||
+        isolatedAsgRows === null ||
+        submissionsRow === null ||
+        isolatedSubRows === null ||
+        curriculumRow === null ||
+        isolatedCurrRows === null
+      ) {
+        return res.status(502).json({
+          error: 'Database Error',
+          message: 'Unable to load complete operations data from the database.'
+        });
+      }
+
       const rosters: Record<string, string[]> = {};
       if (Array.isArray(rostersRow) && rostersRow[0]?.data && typeof rostersRow[0].data === 'object') {
         for (const [k, v] of Object.entries(rostersRow[0].data)) {
@@ -354,7 +372,14 @@ export default async function handler(req: any, res: any) {
       if (Array.isArray(submissionsRow) && submissionsRow[0]?.data && typeof submissionsRow[0].data === 'object') {
         for (const [asgId, subsByStudent] of Object.entries(submissionsRow[0].data)) {
           if (!activeAssignmentIds.has(asgId) || !subsByStudent || typeof subsByStudent !== 'object') continue;
-          allSubmissions[asgId] = { ...(subsByStudent as Record<string, any>) };
+          const normalizedMap: Record<string, any> = {};
+          for (const [stKey, stVal] of Object.entries(subsByStudent as Record<string, any>)) {
+            const cleanSt = String(stKey || '').trim().toLowerCase();
+            if (cleanSt && stVal && typeof stVal === 'object') {
+              normalizedMap[cleanSt] = stVal;
+            }
+          }
+          allSubmissions[asgId] = normalizedMap;
         }
       }
       if (Array.isArray(isolatedSubRows)) {
@@ -434,7 +459,11 @@ export default async function handler(req: any, res: any) {
       );
       const unrosteredStudents = studentPlayers
         .filter((p: any) => !allRosteredEmails.has(String(p?.email || '').trim().toLowerCase()))
-        .map((p: any) => ({ email: p.email, displayName: p.display_name, createdAt: p.created_at }));
+        .map((p: any) => ({
+          email: String(p.email).trim().toLowerCase(),
+          displayName: p.display_name || String(p.email).split('@')[0],
+          createdAt: p.created_at
+        }));
       const allStudents = studentPlayers.map((p: any) => ({
         email: String(p.email).trim().toLowerCase(),
         displayName: p.display_name || String(p.email).split('@')[0],
