@@ -1,3 +1,4 @@
+import { uniqueIds, validQuestionList } from '../utils/curriculumChecks';
 /**
  * Admin Curriculum & Content Service
  * 
@@ -259,6 +260,7 @@ export function validateLevel(lvl: Partial<Level>): ValidationResult {
 // In-memory cache for fast lookups
 let activeCustomCities: City[] | null = null;
 let localCurriculumMutationEpoch = 0;
+let latestCurriculumRead = 0;
 
 /**
  * Checks whether custom curriculum overrides are currently active.
@@ -280,6 +282,7 @@ export function isCustomCurriculumActive(): boolean {
 export async function loadAdminOwnCurriculum(): Promise<City[] | null> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
   const startEpoch = localCurriculumMutationEpoch;
+  const readId = ++latestCurriculumRead;
   try {
     const res = await fetch('/api/admin/curriculum?mode=admin', {
       method: 'GET',
@@ -288,7 +291,7 @@ export async function loadAdminOwnCurriculum(): Promise<City[] | null> {
     });
     if (!res.ok) return null;
     const data = await res.json().catch(() => ({}));
-    if (localCurriculumMutationEpoch !== startEpoch) {
+    if (readId !== latestCurriculumRead || localCurriculumMutationEpoch !== startEpoch) {
       // A newer local admin edit happened while this GET was in flight; never clobber it.
       return null;
     }
@@ -423,12 +426,12 @@ export async function syncCurriculumToCloud(cities: City[]): Promise<{ success: 
       credentials: 'include',
       body: JSON.stringify({ cities })
     });
-    if (res.ok) {
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success === true) {
       broadcastCurriculumSyncSignal('curriculum');
       return { success: true };
     }
-    const data = await res.json().catch(() => ({}));
-    return { success: false, error: data.message || data.error || `HTTP ${res.status}` };
+    return { success: false, error: data?.message || data?.error || 'Curriculum save was not confirmed.' };
   } catch {
     return { success: false, error: 'Network error syncing curriculum to cloud' };
   }
@@ -455,6 +458,8 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
   }
   lastCloudFetchAt = now;
   lastLoadedStudentEmail = cleanEmail;
+  const startEpoch = localCurriculumMutationEpoch;
+  const readId = ++latestCurriculumRead;
 
   const query = cleanEmail && cleanEmail !== 'guest'
     ? `?studentEmail=${encodeURIComponent(cleanEmail)}`
@@ -471,6 +476,8 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
     if (!ct.includes('application/json')) return false;
 
     const rawText = await res.text();
+    if (readId !== latestCurriculumRead || startEpoch !== localCurriculumMutationEpoch ||
+        window.location?.pathname?.startsWith('/admin')) return false;
     const data = JSON.parse(rawText, (key, value) =>
       key === '__proto__' || key === 'constructor' || key === 'prototype' ? undefined : value
     );
@@ -595,13 +602,13 @@ export async function resetCurriculumToDefaultCloud(): Promise<{ success: boolea
   }
   try {
     const res = await fetch('/api/admin/curriculum', { method: 'DELETE', credentials: 'include' });
-    if (res.ok) {
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success === true) {
       resetCurriculumToDefault({ skipAutoSync: true });
       broadcastCurriculumSyncSignal('curriculum');
       return { success: true };
     }
-    const data = await res.json().catch(() => ({}));
-    return { success: false, error: data.message || data.error || `HTTP ${res.status}` };
+    return { success: false, error: data?.message || data?.error || 'Curriculum reset was not confirmed.' };
   } catch {
     return { success: false, error: 'Network error resetting cloud curriculum' };
   }
@@ -635,16 +642,16 @@ export function importCurriculumJson(
     }
 
     const cities = Array.isArray(parsed) ? parsed : parsed.cities;
-    if (!Array.isArray(cities) || cities.length === 0 || cities.length > 30) {
+    if (!Array.isArray(cities) || cities.length === 0 || cities.length > 30 || !uniqueIds(cities)) {
       return { success: false, error: 'El archivo no contiene un catálogo de ciudades válido.' };
     }
 
     for (const c of cities) {
-      if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !c.id.trim() || typeof c.name !== 'string' || !c.name.trim() || !Array.isArray(c.levels)) {
+      if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !c.id.trim() || typeof c.name !== 'string' || !c.name.trim() || !Array.isArray(c.levels) || c.levels.length > 25 || !uniqueIds(c.levels)) {
         return { success: false, error: 'La estructura de ciudades y niveles no coincide con el esquema de ¡Aventura Española!.' };
       }
       for (const lvl of c.levels) {
-        if (!lvl || typeof lvl !== 'object' || typeof lvl.id !== 'string' || !lvl.id.trim() || typeof lvl.title !== 'string' || !Array.isArray(lvl.questions)) {
+        if (!lvl || typeof lvl !== 'object' || typeof lvl.id !== 'string' || !lvl.id.trim() || typeof lvl.title !== 'string' || !validQuestionList(lvl.questions)) {
           return { success: false, error: `Estructura de nivel no válida en ${c.name}.` };
         }
       }

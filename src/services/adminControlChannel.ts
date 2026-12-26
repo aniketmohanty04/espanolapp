@@ -73,14 +73,16 @@ export function subscribeSubAdminChanges(
   verifyServerFn: () => Promise<boolean | 'valid' | 'unauthorized' | 'error'> = verifySessionWithServer
 ): () => void {
   const targetEmail = (currentAdminEmail || '').trim().toLowerCase();
+  let disposed = false;
 
   const handlePayload = async (raw: any) => {
     const evt = parseValidatedEvent(raw, targetEmail);
-    if (!evt) return;
+    if (!evt || disposed) return;
 
     const isVitest = typeof process !== 'undefined' && Boolean(process?.env?.VITEST);
     if (!isVitest || verifyServerFn !== verifySessionWithServer) {
       const checkResult = await verifyServerFn().catch(() => 'error' as const);
+      if (disposed) return;
       const status: 'valid' | 'unauthorized' | 'error' =
         checkResult === true
           ? 'valid'
@@ -118,6 +120,7 @@ export function subscribeSubAdminChanges(
   }
 
   return () => {
+    disposed = true;
     if (bc) {
       try {
         bc.close();

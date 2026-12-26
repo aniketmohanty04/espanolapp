@@ -33,189 +33,13 @@ import {
   X
 } from 'lucide-react';
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-interface AssignmentSummary {
-  id: string;
-  title: string;
-  type: string;
-  startDate?: string;
-  deadline?: string;
-  questionCount: number;
-  submissionCount: number;
-}
-
-interface AdminSummary {
-  email: string;
-  displayName: string;
-  createdAt: string;
-  rosterCount: number;
-  roster: string[];
-  assignments: AssignmentSummary[];
-  submissions: Record<string, Record<string, any>>;
-  curriculumEditCount: number;
-}
-
-interface DashboardData {
-  generatedAt: string;
-  totalAdmins: number;
-  totalPlayers: number;
-  unrosteredStudents: { email: string; displayName: string; createdAt: string }[];
-  allStudents?: { email: string; displayName: string; createdAt: string }[];
-  admins: AdminSummary[];
-  raw: {
-    rosters: Record<string, string[]>;
-    allAssignments: any[];
-    allSubmissions: Record<string, Record<string, any>>;
-    curriculumByAdmin: Record<string, any[]>;
-  };
-}
+import {
+  type DashboardData, saSession, saLogin, saLogout, saDashboard,
+  saCreateAdmin, saRemoveAdmin, saResetStudentPassword
+} from '../services/superAdminService';
 
 type MainTab = 'instructors' | 'unrostered';
 type DetailTab = 'roster' | 'assignments' | 'curriculum';
-
-// ─── API helpers ──────────────────────────────────────────────────────────────
-
-const BASE = '/api/admin/superadmin';
-
-async function saLogin(username: string, password: string): Promise<{ success: boolean; error?: string }> {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 15000);
-  try {
-    const res = await fetch(`${BASE}?action=login`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
-      signal: controller.signal
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success) return { success: true };
-    return { success: false, error: data.message || data.error || `Authentication failed (${res.status})` };
-  } catch (err: any) {
-    if (err?.name === 'AbortError') {
-      return { success: false, error: 'Request timed out. Please try again.' };
-    }
-    return { success: false, error: 'Network error connecting to authentication service.' };
-  } finally {
-    window.clearTimeout(timeout);
-  }
-}
-
-async function saSession(): Promise<'valid' | 'unauthorized' | 'error'> {
-  try {
-    const res = await fetch(`${BASE}?action=session`, {
-      credentials: 'include',
-      cache: 'no-store'
-    });
-    if (res.ok) return 'valid';
-    if (res.status === 401 || res.status === 403) return 'unauthorized';
-    return 'error';
-  } catch {
-    return 'error';
-  }
-}
-
-async function saLogout(): Promise<void> {
-  try {
-    await fetch(`${BASE}?action=logout`, { method: 'POST', credentials: 'include' });
-  } catch {
-    // Best-effort server cookie clear; always clear client state
-  }
-}
-
-async function saDashboard(): Promise<
-  { ok: true; data: DashboardData } | { ok: false; unauthorized: boolean; message?: string }
-> {
-  try {
-    const res = await fetch(`${BASE}?action=dashboard`, {
-      credentials: 'include',
-      cache: 'no-store'
-    });
-    if (res.status === 401 || res.status === 403) {
-      return { ok: false, unauthorized: true };
-    }
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      return {
-        ok: false,
-        unauthorized: false,
-        message: body?.message || body?.error || `Failed to refresh data (${res.status}).`
-      };
-    }
-    const json = await res.json();
-    return { ok: true, data: json };
-  } catch {
-    return {
-      ok: false,
-      unauthorized: false,
-      message: 'Temporary network issue refreshing operations data.'
-    };
-  }
-}
-
-async function saCreateAdmin(
-  email: string,
-  password: string,
-  displayName: string
-): Promise<{ success: boolean; updated?: boolean; error?: string }> {
-  try {
-    const res = await fetch(`${BASE}?action=create-admin`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, displayName })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success) return { success: true, updated: Boolean(data.updated) };
-    return { success: false, error: data.message || data.error || `Failed (${res.status})` };
-  } catch {
-    return { success: false, error: 'Network error creating sub-admin.' };
-  }
-}
-
-async function saRemoveAdmin(email: string): Promise<{ success: boolean; error?: string }> {
-  try {
-    const res = await fetch(`${BASE}?action=remove-admin`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success) return { success: true };
-    return { success: false, error: data.message || data.error || `Failed (${res.status})` };
-  } catch {
-    return { success: false, error: 'Network error revoking sub-admin.' };
-  }
-}
-
-async function saResetStudentPassword(params: {
-  studentEmail: string;
-  verifiedStudentName: string;
-  newPassword: string;
-  identityVerified: boolean;
-}): Promise<{ success: boolean; studentEmail?: string; displayName?: string; error?: string }> {
-  try {
-    const res = await fetch(`${BASE}?action=reset-student-password`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params)
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.success) {
-      return {
-        success: true,
-        studentEmail: data.studentEmail,
-        displayName: data.displayName
-      };
-    }
-    return { success: false, error: data.message || data.error || `Failed (${res.status})` };
-  } catch {
-    return { success: false, error: 'Network error resetting student password.' };
-  }
-}
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -270,7 +94,38 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     setShowResetStudentModal(true);
   };
 
-  const dashboardEpochRef = useRef<number>(0);
+  const dashboardEpochRef = useRef(0);
+  const sessionEpoch = useRef(0);
+
+  const endSession = useCallback(() => {
+    sessionEpoch.current += 1;
+    dashboardEpochRef.current += 1;
+    setData(null);
+    setDataError('');
+    setAdminActionMessage('');
+    setSelectedAdminEmail(null);
+    setSearchQuery('');
+    setMainTab('instructors');
+    setDetailTab('assignments');
+    setShowAddAdminModal(false);
+    setNewAdminPassword('');
+    setShowResetStudentModal(false);
+    setResetNewPassword('');
+    setLoginUsername('');
+    setLoginPassword('');
+    setDataLoading(false);
+    setNewAdminName('');
+    setNewAdminEmail('');
+    setResetVerifiedName('');
+    setResetStudentEmail('');
+    setResetIdentityConfirmed(false);
+    setShowNewAdminPassword(false);
+    setShowResetStudentPassword(false);
+    setAddAdminSaving(false);
+    setRevokingAdmin(false);
+    setResetStudentSaving(false);
+    setPhase('login');
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -287,30 +142,27 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     });
     return () => {
       active = false;
+      sessionEpoch.current += 1;
+      dashboardEpochRef.current += 1;
     };
   }, []);
 
   const loadDashboard = useCallback(async (silent = false) => {
-    const reqEpoch = dashboardEpochRef.current;
+    const reqEpoch = ++dashboardEpochRef.current;
     if (!silent) setDataLoading(true);
     const result = await saDashboard();
-    if (dashboardEpochRef.current !== reqEpoch) {
-      if (!silent) setDataLoading(false);
-      return;
-    }
+    if (dashboardEpochRef.current !== reqEpoch) return;
     if (result.ok) {
       setDataError('');
       setData(result.data);
     } else if (result.unauthorized) {
-      setData(null);
-      setSelectedAdminEmail(null);
-      setDataError('Session expired or unauthorized. Please sign in again.');
-      setPhase('login');
+      endSession();
+      setLoginError('Session expired or unauthorized. Please sign in again.');
     } else {
       setDataError(result.message || 'Temporary issue loading data. Retrying automatically.');
     }
-    if (!silent) setDataLoading(false);
-  }, []);
+    setDataLoading(false);
+  }, [endSession]);
 
   useEffect(() => {
     if (phase !== 'dashboard') return;
@@ -362,6 +214,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loginLoading) return;
     setLoginError('');
     setLoginLoading(true);
     const submittedPass = loginPassword;
@@ -380,24 +233,12 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
   };
 
   const handleLogout = async () => {
-    dashboardEpochRef.current += 1;
+    endSession();
+    setLoginLoading(true);
     try {
       await saLogout();
     } finally {
-      setData(null);
-      setDataError('');
-      setAdminActionMessage('');
-      setSelectedAdminEmail(null);
-      setSearchQuery('');
-      setMainTab('instructors');
-      setDetailTab('assignments');
-      setShowAddAdminModal(false);
-      setNewAdminPassword('');
-      setShowResetStudentModal(false);
-      setResetNewPassword('');
-      setLoginUsername('');
-      setLoginPassword('');
-      setPhase('login');
+      setLoginLoading(false);
     }
   };
 
@@ -1018,16 +859,18 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                   onClick={async () => {
                     const targetEmail = selectedAdmin.email;
                     if (!window.confirm(`Revoke access and permanently remove ${targetEmail} from the system?`)) return;
-                    dashboardEpochRef.current += 1;
+                    const session = sessionEpoch.current;
                     setRevokingAdmin(true);
                     const res = await saRemoveAdmin(targetEmail);
+                    if (session !== sessionEpoch.current) return;
                     setRevokingAdmin(false);
-                    if (res.success) {
+                    if (res.success || res.removed) {
                       void notifySubAdminChange(targetEmail, 'revoked');
                       broadcastCurriculumSyncSignal('subadmin');
-                      setAdminActionMessage(`Sub-admin ${targetEmail} has been removed from the system.`);
+                      setAdminActionMessage(res.success ? `Sub-admin ${targetEmail} has been removed from the system.` : '');
                       setSelectedAdminEmail((prev) => (prev === targetEmail ? null : prev));
-                      void loadDashboard(false);
+                      await loadDashboard(false);
+                      if (!res.success && session === sessionEpoch.current) setDataError(res.error || 'Cleanup incomplete.');
                     } else {
                       setDataError(res.error || 'Failed to remove sub-admin.');
                     }
@@ -1320,8 +1163,9 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                 const submittedPassword = newAdminPassword;
                 setAddAdminError('');
                 setAddAdminSaving(true);
-                dashboardEpochRef.current += 1;
+                const session = sessionEpoch.current;
                 const res = await saCreateAdmin(submittedEmail, submittedPassword, submittedName);
+                if (session !== sessionEpoch.current) return;
                 setAddAdminSaving(false);
                 if (res.success) {
                   void notifySubAdminChange(submittedEmail, 'updated');
@@ -1468,12 +1312,14 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                 const verifiedName = resetVerifiedName;
                 const nextPass = resetNewPassword;
                 setResetStudentSaving(true);
+                const session = sessionEpoch.current;
                 const res = await saResetStudentPassword({
                   studentEmail: targetEmail,
                   verifiedStudentName: verifiedName,
                   newPassword: nextPass,
                   identityVerified: true
                 });
+                if (session !== sessionEpoch.current) return;
                 setResetStudentSaving(false);
                 if (res.success) {
                   setResetNewPassword('');

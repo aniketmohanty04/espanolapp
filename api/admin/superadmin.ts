@@ -17,6 +17,7 @@
 
 // @ts-ignore Node built-in
 import crypto from 'node:crypto';
+import { readPages, readRows } from '../../server/rows.js';
 import {
   applyAdminCors,
   checkActionRateLimitDb,
@@ -34,15 +35,36 @@ const SA_SESSION_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 // ─── Supabase helper ─────────────────────────────────────────────────────────
 
-async function supabaseGet(path: string): Promise<any> {
-  const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+async function supabaseGet(path: string): Promise<any[] | null> {
+  const { url, serviceKey: key } = getSupabaseServerEnv();
   if (!url || !key) return null;
-  const res = await fetch(`${url}/rest/v1/${path}`, {
-    headers: { apikey: key, Authorization: `Bearer ${key}` }
-  });
-  if (!res.ok) return null;
-  return res.json();
+  const many = path.includes('id=like.') || (path.startsWith('player_progress?') && !path.includes('email=eq.'));
+  try {
+    const endpoint = url + '/rest/v1/' + path;
+    if (many) return await readPages(endpoint, key);
+    return await readRows(await fetch(endpoint, {
+      signal: AbortSignal.timeout(12000),
+      headers: { apikey: key, Authorization: 'Bearer ' + key }
+    }));
+  } catch {
+    return null;
+  }
+}
+
+async function auditInstructor(actor: string, action: string, target: string) {
+  const { url, serviceKey } = getSupabaseServerEnv();
+  try {
+    const response = await fetch(`${url}/rest/v1/audit_log`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(4000),
+      headers: { 'Content-Type': 'application/json', apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
+      body: JSON.stringify({ actor_id: `superadmin:${actor}`, action, target_table: 'player_progress', target_id: target })
+    });
+    if (response.ok) return;
+  } catch {
+    // The account operation has already completed. Do not make it look retriable.
+  }
+  console.warn('[superadmin] Account audit write failed', action);
 }
 
 function hashSubAdminPassword(password: string): string {
@@ -112,7 +134,7 @@ export default async function handler(req: any, res: any) {
         'unknown';
       const clientIp = rawIp.toString().split(',')[0].trim();
 
-      const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+      const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
       const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
       const pathRl = await checkActionRateLimitDb({
         supabaseUrl,
@@ -175,7 +197,7 @@ export default async function handler(req: any, res: any) {
         'unknown';
       const clientIp = rawIp.toString().split(',')[0].trim();
 
-      const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+      const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
       const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
       const saRl = await checkActionRateLimitDb({
         supabaseUrl,
@@ -301,7 +323,7 @@ export default async function handler(req: any, res: any) {
         supabaseGet('curriculum_content?id=eq.curriculum_by_admin&select=data'),
         supabaseGet('curriculum_content?id=like.curr_admin::*&select=id,data'),
         supabaseGet('player_progress?role=eq.admin&select=id,email,display_name,role,created_at'),
-        supabaseGet('player_progress?select=id,email,display_name,role,created_at&limit=1000')
+        supabaseGet('player_progress?select=id,email,display_name,role,created_at')
       ]);
 
       if (
@@ -516,7 +538,7 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({ error: 'Bad Request', message: 'Password must be between 8 and 128 characters.' });
       }
 
-      const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+      const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
       const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
       if (!supabaseUrl || !serviceKey) {
         return res.status(503).json({ error: 'Service Unavailable', message: 'Database service unavailable.' });
@@ -529,7 +551,10 @@ export default async function handler(req: any, res: any) {
       const existingRows = await supabaseGet(
         `player_progress?email=eq.${encodeURIComponent(email)}&select=id,email,role`
       );
-      const exists = Array.isArray(existingRows) && existingRows.length > 0;
+      if (!existingRows || existingRows.length > 1 || (existingRows.length && !existingRows[0].id)) {
+        return res.status(502).json({ error: 'Database Error', message: 'Unable to check the existing account.' });
+      }
+      const exists = existingRows.length > 0;
 
       if (exists) {
         const patchRes = await fetch(
@@ -582,6 +607,7 @@ export default async function handler(req: any, res: any) {
         }
       }
 
+      await auditInstructor(pl.email, exists ? 'admin_updated' : 'admin_created', email);
       return res.status(200).json({
         success: true,
         updated: exists,
@@ -603,7 +629,7 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({ error: 'Bad Request', message: 'Invalid email address.' });
       }
 
-      const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+      const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
       const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
       if (!supabaseUrl || !serviceKey) {
         return res.status(503).json({ error: 'Service Unavailable', message: 'Database service unavailable.' });
@@ -616,13 +642,17 @@ export default async function handler(req: any, res: any) {
           headers: {
             apikey: serviceKey,
             Authorization: `Bearer ${serviceKey}`,
-            Prefer: 'return=minimal'
+            Prefer: 'return=minimal,count=exact'
           }
         }
       );
 
       if (!deleteRes.ok) {
         return res.status(500).json({ error: 'Database Error', message: 'Failed to remove sub-admin from the system.' });
+      }
+
+      if (deleteRes.headers?.get?.('content-range')?.endsWith('/0')) {
+        return res.status(404).json({ success: false, message: 'The instructor account was not found.' });
       }
 
       // Clean up BOTH legacy shared rows and isolated per-admin rows (roster_admin::*, curr_admin::*, asg_admin::*, asg_sub::*)
@@ -634,6 +664,7 @@ export default async function handler(req: any, res: any) {
           supabaseGet(`curriculum_content?id=eq.${encodeURIComponent(`asg_admin::${email}`)}&select=data`)
         ]);
 
+        if (!rostersRow || !currRow || !asgRow || !isolatedAsgRow) throw new Error('Cleanup read failed');
         const nowIso = new Date().toISOString();
         const saveContent = (id: string, dataVal: any) =>
           fetch(`${supabaseUrl}/rest/v1/curriculum_content`, {
@@ -711,11 +742,17 @@ export default async function handler(req: any, res: any) {
           }
         }
 
-        if (updates.length > 0) await Promise.all(updates);
-      } catch (err) {
-        console.warn('[superadmin] partial cleanup failure during remove-admin:', err);
+        const results = await Promise.allSettled(updates);
+        if (results.some(result => result.status === 'rejected' || !result.value.ok)) throw new Error('Cleanup write failed');
+      } catch {
+        await auditInstructor(pl.email, 'admin_removal_cleanup_failed', email);
+        return res.status(502).json({
+          success: false, removed: true,
+          message: 'Admin removal completed, but related data cleanup could not be confirmed.'
+        });
       }
 
+      await auditInstructor(pl.email, 'admin_removed', email);
       return res.status(200).json({ success: true });
     }
 

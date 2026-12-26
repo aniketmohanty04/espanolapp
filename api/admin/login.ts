@@ -214,7 +214,7 @@ async function issueAdminSessionResponse(
 
 // Write to Supabase audit_log table if configured
 async function recordAuditLog(actorId: string, action: string, metadata: Record<string, any> = {}): Promise<void> {
-  const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (supabaseUrl && serviceKey) {
@@ -282,7 +282,7 @@ export default async function handler(req: any, res: any) {
     }
 
     const clientIp = getClientIpAddress(req);
-    const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+    const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
     const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
     const expectedAdminEmail = (process.env.ADMIN_EMAIL || 'admin@aventura.es').trim().toLowerCase();
 
@@ -436,7 +436,10 @@ export default async function handler(req: any, res: any) {
         message: 'Unable to verify administrator credentials against database.'
       });
     }
-    const users = await response.json().catch(() => null);
+    const users = await response.json();
+    if (!Array.isArray(users) || users.length > 1 || (users.length && !users[0]?.id)) {
+      return res.status(503).json({ error: 'Service Unavailable', message: 'Unable to verify administrator credentials.' });
+    }
     if (Array.isArray(users) && users.length > 0) {
       userRecord = users[0];
     }

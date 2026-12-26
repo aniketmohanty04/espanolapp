@@ -35,29 +35,11 @@ const KNOWN_STANDARD_PATHS = new Set([
   '/syllabus',
   '/settings'
 ]);
-import {
-  isAdminAuthenticated,
-  verifyAdminSessionServer,
-  verifyAdminPortalServer,
-  loginAdminWithKeyServer
-} from './services/adminAuthService';
+import { isAdminAuthenticated } from './services/adminAuthService';
+import { createPortalEntryCheck } from './services/portalEntry';
 import { loadCloudCurriculum } from './services/adminCurriculumService';
 import { getCityById, getLevelById, getNextCity, ALL_CITIES } from './data/citiesData';
 import { Level } from './types';
-
-// Deduplicate initial URL ?key= verification across React StrictMode double-mounts
-let pendingUrlPortalKey: string | null = null;
-let pendingUrlPortalPromise: Promise<boolean> | null = null;
-
-function verifyUrlPortalKeyOnce(rawKey: string): Promise<boolean> {
-  if (!pendingUrlPortalPromise || (rawKey && pendingUrlPortalKey !== rawKey)) {
-    pendingUrlPortalKey = rawKey;
-    pendingUrlPortalPromise = loginAdminWithKeyServer(rawKey)
-      .then((res) => Boolean(res.success && res.portalUnlocked))
-      .catch(() => false);
-  }
-  return pendingUrlPortalPromise;
-}
 
 const GameMain: React.FC = () => {
   const { 
@@ -254,51 +236,24 @@ const GameMain: React.FC = () => {
   const isDirectAdminRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
   const [adminServerVerified, setAdminServerVerified] = useState<boolean | null>(null);
   const [adminPortalUnlocked, setAdminPortalUnlocked] = useState<boolean | null>(null);
+  const [checkPortalEntry] = useState(createPortalEntryCheck);
 
   useEffect(() => {
     if (!isDirectAdminRoute && currentScreen !== 'admin' && currentScreen !== 'admin-login' && currentScreen !== 'admin-dashboard') {
       return;
     }
-    const searchStr = typeof window !== 'undefined' ? window.location.search : '';
-    const params = new URLSearchParams(searchStr);
-    const urlKey = params.has('key') ? (params.get('key') || '') : null;
-
-    // Strip any ?key= query parameter from browser URL immediately
-    if (typeof window !== 'undefined' && params.has('key')) {
-      window.history.replaceState(null, '', window.location.pathname || '/admin/login');
-    }
-    if (isAdminAuthenticated()) {
-      setAdminServerVerified(true);
-      setAdminPortalUnlocked(true);
-      return;
-    }
-
     let mounted = true;
-    (async () => {
-      const sessionOk = await verifyAdminSessionServer();
-      if (!mounted) return;
-      if (sessionOk) {
-        setAdminServerVerified(true);
-        setAdminPortalUnlocked(true);
-        return;
-      }
-      setAdminServerVerified(false);
-      if ((urlKey !== null && urlKey.trim().length > 0) || pendingUrlPortalPromise) {
-        const unlocked = await verifyUrlPortalKeyOnce((urlKey || pendingUrlPortalKey || '').trim());
-        if (!mounted) return;
-        setAdminPortalUnlocked(unlocked);
-        return;
-      }
-      const portalOk = await verifyAdminPortalServer();
+    checkPortalEntry().then(({ session, unlocked }) => {
       if (mounted) {
-        setAdminPortalUnlocked(portalOk);
+        setAdminServerVerified(session);
+        setAdminPortalUnlocked(unlocked);
       }
-    })();
+    });
 
     return () => {
       mounted = false;
     };
-  }, [isDirectAdminRoute, currentScreen]);
+  }, [isDirectAdminRoute, currentScreen, checkPortalEntry]);
 
   useEffect(() => {
     void loadCloudCurriculum(true, currentUserEmail || undefined);
@@ -388,18 +343,18 @@ const GameMain: React.FC = () => {
     !normalizedPathname.startsWith('/admin') &&
     normalizedPathname !== '/superadmin';
 
-  const [superAdminPathVerified, setSuperAdminPathVerified] = useState<boolean | null>(() =>
-    isCandidateSuperAdminPath ? null : false
-  );
+  const [pathCheck, setPathCheck] = useState<{ path: string; authorized: boolean } | null>(null);
+  const superAdminPathVerified = pathCheck?.path === normalizedPathname ? pathCheck.authorized : null;
 
   useEffect(() => {
     if (!isCandidateSuperAdminPath) {
-      setSuperAdminPathVerified(false);
+      setPathCheck(null);
       return;
     }
     let mounted = true;
     fetch(`/api/admin/superadmin?action=check-path&path=${encodeURIComponent(normalizedPathname)}`, {
       method: 'GET',
+      signal: AbortSignal.timeout(15000),
       credentials: 'include'
     })
       .then(async (res) => {
@@ -410,7 +365,7 @@ const GameMain: React.FC = () => {
       .catch(() => false)
       .then((authorized) => {
         if (mounted) {
-          setSuperAdminPathVerified(Boolean(authorized));
+          setPathCheck({ path: normalizedPathname, authorized });
         }
       });
     return () => {
@@ -434,7 +389,7 @@ const GameMain: React.FC = () => {
         <React.Suspense fallback={null}>
           <SuperAdminScreen
             onExit={() => {
-              setSuperAdminPathVerified(false);
+              setPathCheck(null);
               navigateHomeFromOverlay();
             }}
           />
@@ -477,8 +432,6 @@ const GameMain: React.FC = () => {
       <AdminScreen
         initialScreen={adminInitial}
         onPortalLocked={() => {
-          pendingUrlPortalKey = null;
-          pendingUrlPortalPromise = null;
           setAdminServerVerified(false);
           setAdminPortalUnlocked(false);
         }}

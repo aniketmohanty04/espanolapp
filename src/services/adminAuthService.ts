@@ -79,6 +79,7 @@ export function timingSafeEqual(a: string, b: string): boolean {
 
 // In-memory session store for active runtime & unit tests (never trusts sessionStorage for auth)
 let inMemorySession: AdminSession | null = null;
+let sessionRevision = 0;
 let inMemoryAttempts: AttemptTracker = { count: 0, lockoutUntil: null };
 
 /**
@@ -262,18 +263,24 @@ export async function authenticateAdmin(
  * Never trusts tamperable sessionStorage on the browser if the server check fails or is offline.
  */
 export async function checkAdminSessionServer(): Promise<'valid' | 'unauthorized' | 'error'> {
+  const revision = sessionRevision;
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     try {
       const res = await fetch('/api/admin/session', {
         method: 'GET',
+        signal: AbortSignal.timeout(15000),
         credentials: 'include',
         cache: 'no-store'
       });
+      if (revision !== sessionRevision) return 'error';
       if (res.ok) {
         const ct = res.headers.get('content-type') || '';
         if (ct.includes('application/json')) {
           const data = await res.json().catch(() => null);
-          if (data?.authenticated === true) {
+          if (revision !== sessionRevision) return 'error';
+          if (data?.authenticated === true && data.role === 'admin' &&
+              typeof data.email === 'string' && data.email.trim() &&
+              typeof data.expiresAt === 'number' && data.expiresAt > Date.now()) {
             const now = Date.now();
             inMemorySession = {
               token: 'server-verified-cookie',
@@ -291,6 +298,7 @@ export async function checkAdminSessionServer(): Promise<'valid' | 'unauthorized
       if (res.status === 401 || res.status === 403) {
         if (res.status === 403) {
           const data = await res.json().catch(() => null);
+          if (revision !== sessionRevision) return 'error';
           if (typeof data?.message === 'string' && data.message.toLowerCase().includes('revoked')) {
             try { window.sessionStorage?.setItem('aventura_admin_revoked', '1'); } catch {}
           }
@@ -308,9 +316,10 @@ export async function checkAdminSessionServer(): Promise<'valid' | 'unauthorized
 }
 
 export async function verifyAdminSessionServer(): Promise<boolean> {
+  const revision = sessionRevision;
   const status = await checkAdminSessionServer();
   if (status === 'valid') return true;
-  if (status === 'error') {
+  if (status === 'error' && revision === sessionRevision) {
     clearAdminSession();
   }
   return false;
@@ -325,6 +334,7 @@ export async function verifyAdminPortalServer(): Promise<boolean> {
     try {
       const res = await fetch('/api/admin/session?check=portal', {
         method: 'GET',
+        signal: AbortSignal.timeout(15000),
         credentials: 'include'
       });
       if (res.ok) {
@@ -348,7 +358,7 @@ export async function loginAdminServer(
   passwordInput: string
 ): Promise<{ success: boolean; error?: string; portalRequired?: boolean; remainingSeconds?: number }> {
   const cleanEmail = (emailInput || '').trim().toLowerCase();
-  const cleanPassword = (passwordInput || '').trim();
+  const cleanPassword = passwordInput || '';
 
   if (!cleanEmail || !cleanPassword) {
     return {
@@ -357,17 +367,24 @@ export async function loginAdminServer(
     };
   }
 
+  const revision = ++sessionRevision;
   try {
     const res = await fetch('/api/admin/login', {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({ email: cleanEmail, password: cleanPassword })
     });
 
     if (res.ok) {
-      resetAttemptTracker();
       const data = await res.json().catch(() => null);
+      if (revision !== sessionRevision || data?.success !== true || data.authenticated !== true ||
+          data.user?.role !== 'admin' || typeof data.user.id !== 'string' || !data.user.id ||
+          typeof data.user.email !== 'string' || data.user.email.trim().toLowerCase() !== cleanEmail) {
+        return { success: false, error: 'Teacher sign-in was not confirmed by the server.' };
+      }
+      resetAttemptTracker();
       const now = Date.now();
       inMemorySession = {
         token: 'server-verified-cookie',
@@ -452,7 +469,8 @@ export async function loginAdminWithKeyServer(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ accessKey: cleanKey })
+      body: JSON.stringify({ accessKey: cleanKey }),
+      signal: AbortSignal.timeout(15000)
     });
 
     if (res.ok) {
@@ -528,6 +546,7 @@ export function getActiveAdminSession(): AdminSession | null {
  * Clears the active admin session state.
  */
 export function clearAdminSession(): void {
+  sessionRevision += 1;
   inMemorySession = null;
   if (typeof window !== 'undefined' && window.sessionStorage) {
     try {

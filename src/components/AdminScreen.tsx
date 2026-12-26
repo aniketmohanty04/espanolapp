@@ -1,3 +1,4 @@
+import { searchQuestions, emptyQuestionMessage, nextLevelNumber } from '../utils/curriculumChecks';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   City, 
@@ -136,11 +137,14 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   const [isSubmittingAuth, setIsSubmittingAuth] = useState<boolean>(false);
   const [lockoutSeconds, setLockoutSeconds] = useState<number>(getLockoutRemainingSeconds());
 
+  const authRevision = useRef(0);
+
   // Check server session validity on mount
   useEffect(() => {
     let isMounted = true;
+    const revision = authRevision.current;
     checkAdminSessionServer().then((status) => {
-      if (!isMounted) return;
+      if (!isMounted || authRevision.current !== revision) return;
       if (status === 'error') {
         setAuthError('Unable to verify your session right now. Please check your connection and try again.');
         return;
@@ -200,6 +204,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   const [isSyncingAssignments, setIsSyncingAssignments] = useState<boolean>(false);
   const isSyncingAssignmentsRef = useRef<boolean>(false);
   const assignmentMutationEpochRef = useRef<number>(0);
+  const [rosterLoaded, setRosterLoaded] = useState(false);
+  const [curriculumLoaded, setCurriculumLoaded] = useState(false);
   const hasLoadedAssignmentsRef = useRef<boolean>(false);
   const rosterMutationEpochRef = useRef<number>(0);
   const submissionsEpochRef = useRef<number>(0);
@@ -250,6 +256,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         curriculumMutationEpochRef.current === initialCurrEpoch &&
         !hasOpenEditModalRef.current
       ) {
+        setCurriculumLoaded(true);
         setCities(ownCities);
         setHasCustomEdits(isCustomCurriculumActive());
       }
@@ -261,6 +268,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     });
     fetchAdminRoster(adminKey).then((res) => {
       if (isMounted && rosterMutationEpochRef.current === initialRosterEpoch && res.success) {
+        setRosterLoaded(true);
         adminRosterRef.current = res.students;
         setAdminRoster(res.students);
       }
@@ -275,13 +283,16 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       curriculumMutationEpochRef.current += 1;
       rosterMutationEpochRef.current += 1;
       submissionsEpochRef.current += 1;
-      const exitingKey = getCurrentAdminKey();
+      authRevision.current += 1;
+      const exitingKey = adminKey;
       logoutAdmin();
       clearLocalAssignmentsCache('admin', exitingKey);
       clearAdminRosterCache(exitingKey);
       resetLocalCurriculumCache();
       setCities([...getActiveCurriculum()]);
       setHasCustomEdits(false);
+      setRosterLoaded(false);
+      setCurriculumLoaded(false);
       hasLoadedAssignmentsRef.current = false;
       assignmentsListRef.current = [];
       setAssignmentsList([]);
@@ -315,7 +326,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       try {
         const sessionStatus = await checkAdminSessionServer();
         if (!isMounted) return;
-        if (sessionStatus === 'unauthorized') {
+        if (sessionStatus === 'unauthorized' || (sessionStatus === 'valid' && getCurrentAdminKey() !== adminKey)) {
           handleRevokedKickout();
           return;
         }
@@ -333,6 +344,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
           }),
           fetchAdminRoster(activeKey).then((res) => {
             if (isMounted && rosterMutationEpochRef.current === pollRosterEpoch && res.success) {
+              setRosterLoaded(true);
               adminRosterRef.current = res.students;
               setAdminRoster(res.students);
             }
@@ -350,6 +362,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
               curriculumMutationEpochRef.current === pollCurrEpoch &&
               !hasOpenEditModalRef.current
             ) {
+              setCurriculumLoaded(true);
               setCities(ownCities);
               setHasCustomEdits(isCustomCurriculumActive());
             }
@@ -406,9 +419,14 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     };
   }, [isAuthenticated]);
 
+  const rosterReady = () => {
+    if (!rosterLoaded) setNotification({ message: 'Wait for your roster to load before changing it.', type: 'error' });
+    return rosterLoaded;
+  };
+
   const handleSelectSuggestedStudent = async (student: RegisteredStudent) => {
     setShowRosterDropdown(false);
-    if (isSavingRosterRef.current) return;
+    if (isSavingRosterRef.current || !rosterReady()) return;
     if (adminRosterRef.current.includes(student.email)) {
       setRosterEmailInput('');
       setNotification({ message: `${student.displayName} (${student.email}) is already in your roster.`, type: 'info' });
@@ -428,12 +446,16 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     isSavingRosterRef.current = true;
     setIsSavingRoster(true);
     try {
+      const revision = authRevision.current;
       const res = await saveAdminRoster(adminKey, nextRoster);
+      if (authRevision.current !== revision) return;
       if (res.success) {
         adminRosterRef.current = res.students;
         setAdminRoster(res.students);
         setRosterEmailInput('');
-        void loadRegisteredStudents().then(setRegisteredStudents);
+        void loadRegisteredStudents().then(students => {
+          if (authRevision.current === revision) setRegisteredStudents(students);
+        });
         if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
           const conflict = res.alreadyAssigned[0];
           setNotification({
@@ -460,7 +482,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   const handleAddRosterEmails = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSavingRosterRef.current) return;
+    if (isSavingRosterRef.current || !rosterReady()) return;
     const parts = rosterEmailInput
       .split(/[\s,;]+/)
       .map(s => s.trim().toLowerCase())
@@ -475,12 +497,16 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     isSavingRosterRef.current = true;
     setIsSavingRoster(true);
     try {
+      const revision = authRevision.current;
       const res = await saveAdminRoster(adminKey, nextRoster);
+      if (authRevision.current !== revision) return;
       if (res.success) {
         adminRosterRef.current = res.students;
         setAdminRoster(res.students);
         setRosterEmailInput('');
-        void loadRegisteredStudents().then(setRegisteredStudents);
+        void loadRegisteredStudents().then(students => {
+          if (authRevision.current === revision) setRegisteredStudents(students);
+        });
         if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
           const listText = res.alreadyAssigned
             .map(c => `${c.email} (under ${c.adminName})`)
@@ -508,18 +534,22 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   };
 
   const handleRemoveRosterEmail = async (emailToRemove: string) => {
-    if (isSavingRosterRef.current) return;
+    if (isSavingRosterRef.current || !rosterReady()) return;
     const adminKey = getCurrentAdminKey();
     const nextRoster = adminRosterRef.current.filter(e => e !== emailToRemove);
     rosterMutationEpochRef.current += 1;
     isSavingRosterRef.current = true;
     setIsSavingRoster(true);
     try {
+      const revision = authRevision.current;
       const res = await saveAdminRoster(adminKey, nextRoster);
+      if (authRevision.current !== revision) return;
       if (res.success) {
         adminRosterRef.current = res.students;
         setAdminRoster(res.students);
-        void loadRegisteredStudents().then(setRegisteredStudents);
+        void loadRegisteredStudents().then(students => {
+          if (authRevision.current === revision) setRegisteredStudents(students);
+        });
         setNotification({
           message: `Removed ${emailToRemove} from your teachership roster.`,
           type: 'info'
@@ -752,11 +782,11 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   };
 
   // Curriculum data
-  const [cities, setCities] = useState<City[]>(getActiveCurriculum());
+  const [cities, setCities] = useState<City[]>(getFactoryDefaultCities);
   const [selectedCityId, setSelectedCityId] = useState<string>('madrid');
   const [selectedLevelId, setSelectedLevelId] = useState<string>('madrid-1');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [hasCustomEdits, setHasCustomEdits] = useState<boolean>(isCustomCurriculumActive());
+  const [hasCustomEdits, setHasCustomEdits] = useState<boolean>(false);
 
   // Modals & form state
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
@@ -773,10 +803,18 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   const isPublishingLiveRef = useRef<boolean>(false);
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
+  const [pronunciationTargetQuestion, setPronunciationTargetQuestion] = useState<Question | null>(null);
+
   // Question Tester state
   const [testingQuestionId, setTestingQuestionId] = useState<string | null>(null);
   const [testerAnswer, setTesterAnswer] = useState<string>('');
   const [testerResult, setTesterResult] = useState<{ correct: boolean; message: string } | null>(null);
+
+  const resetTester = () => {
+    setTestingQuestionId(null);
+    setTesterAnswer('');
+    setTesterResult(null);
+  };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const questionModalContainerRef = useRef<HTMLDivElement>(null);
@@ -871,21 +909,25 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   // Teacher Email & Password Authentication (establishes HttpOnly session after URL ?key= portal gate)
   const handleTeacherLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingAuth || lockoutSeconds > 0) return;
+    const revision = ++authRevision.current;
     setIsSubmittingAuth(true);
     setAuthError(null);
 
     const submittedPassword = teacherPasswordInput;
     setTeacherPasswordInput('');
     const result = await loginAdminServer(teacherEmailInput, submittedPassword);
+    if (revision !== authRevision.current) return;
     setIsSubmittingAuth(false);
 
     if (result.success) {
+      try { window.sessionStorage?.removeItem('aventura_admin_revoked'); } catch {}
       setIsAuthenticated(true);
       setTeacherPasswordInput('');
       if (typeof window !== 'undefined') {
         window.history.replaceState(null, '', '/admin/dashboard');
       }
-      refreshCurriculum();
+      setCities(getFactoryDefaultCities());
     } else if (result.portalRequired) {
       onPortalLocked?.();
       return;
@@ -899,10 +941,12 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   // Handle Logout (pass keepPortal = true on idle timeout so teacher can re-enter credentials without reopening link)
   const handleLogout = async (keepPortal = false) => {
+    authRevision.current += 1;
     try {
       if (typeof window !== 'undefined') {
         await fetch(keepPortal ? '/api/admin/logout?scope=teacher' : '/api/admin/logout', {
           method: 'POST',
+          signal: AbortSignal.timeout(15000),
           credentials: 'include'
         });
       }
@@ -920,6 +964,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     resetLocalCurriculumCache();
     setCities([...getActiveCurriculum()]);
     setHasCustomEdits(false);
+    setRosterLoaded(false);
+    setCurriculumLoaded(false);
     hasLoadedAssignmentsRef.current = false;
     assignmentsListRef.current = [];
     setAssignmentsList([]);
@@ -936,6 +982,10 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     setIsAuthenticated(false);
     setTeacherEmailInput('');
     setTeacherPasswordInput('');
+    resetTester();
+    setSearchQuery('');
+    setRosterEmailInput('');
+    setPronunciationTargetQuestion(null);
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', '/admin/login');
     }
@@ -949,6 +999,11 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     void handleLogout(true);
     setAuthError('Session expired after 4 minutes of inactivity. Please sign in again.');
   });
+
+  const curriculumReady = () => {
+    if (!curriculumLoaded) setNotification({ message: 'Wait for your curriculum to load before editing.', type: 'error' });
+    return curriculumLoaded;
+  };
 
   // Handle Revert to Factory Defaults
   const handleResetToDefaults = async () => {
@@ -974,6 +1029,10 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   // Handle Publish Live to Cloud
   const handlePublishLive = async () => {
     if (isPublishingLiveRef.current) return;
+    if (!curriculumLoaded) {
+      setNotification({ message: 'Wait for your curriculum to load before publishing.', type: 'error' });
+      return;
+    }
     const active = getActiveCurriculum();
     curriculumMutationEpochRef.current += 1;
     isPublishingLiveRef.current = true;
@@ -1034,6 +1093,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       return;
     }
 
+    const revision = authRevision.current;
+    const owner = getActiveAdminSession();
     const reader = new FileReader();
     reader.onerror = () => {
       setNotification({
@@ -1042,11 +1103,13 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       });
     };
     reader.onload = async (event) => {
-      if (isPublishingLiveRef.current) return;
+      if (isPublishingLiveRef.current || revision !== authRevision.current || !owner ||
+          getActiveAdminSession()?.email !== owner.email || !fileInputRef.current) return;
       const content = event.target?.result as string;
       const res = importCurriculumJson(content, { skipAutoSync: true });
       if (res.success) {
         curriculumMutationEpochRef.current += 1;
+        setCurriculumLoaded(true);
         refreshCurriculum();
         isPublishingLiveRef.current = true;
         setIsPublishingLive(true);
@@ -1074,27 +1137,17 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   // Speech synthesis for Spanish testing (es-ES / es-MX only, never English)
   const [spanishVariant, setSpanishVariant] = useState<'es-ES' | 'es-MX'>('es-ES');
-  const [pronunciationTargetQuestion, setPronunciationTargetQuestion] = useState<Question | null>(null);
   const speakSpanish = (text: string) => {
     if (!text.trim()) return;
     speakSpanishNative(text, { lang: spanishVariant, rate: 0.9 });
   };
 
   // Filtered questions
-  const filteredQuestions = useMemo(() => {
-    if (!selectedLevel) return [];
-    let list = selectedLevel.questions;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      list = list.filter(item => 
-        item.prompt.toLowerCase().includes(q) ||
-        (item.englishPrompt && item.englishPrompt.toLowerCase().includes(q)) ||
-        (typeof item.correctAnswer === 'string' && item.correctAnswer.toLowerCase().includes(q)) ||
-        item.explanation.toLowerCase().includes(q)
-      );
-    }
-    return list;
-  }, [selectedLevel, searchQuery]);
+  const filteredQuestions = useMemo(
+    () => searchQuestions(selectedLevel?.questions || [], searchQuery),
+    [selectedLevel, searchQuery]
+  );
+  const [emptyTitle, emptyHint] = emptyQuestionMessage(Boolean(selectedLevel?.questions.length));
 
   // Save Question Action
   const handleSaveQuestionSubmit = async (e: React.FormEvent) => {
@@ -1159,10 +1212,11 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       return;
     }
 
-    if (isPublishingLiveRef.current) return;
+    if (isPublishingLiveRef.current || !curriculumReady()) return;
     curriculumMutationEpochRef.current += 1;
     const saveRes = saveQuestion(selectedCity.id, selectedLevel.id, preparedQuestion, { skipAutoSync: true });
     if (saveRes.valid) {
+      resetTester();
       refreshCurriculum();
       setEditingQuestion(null);
       keywordsTouchedByTeacherRef.current = false;
@@ -1197,7 +1251,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   // Delete Question Action
   const handleDeleteQuestion = async (questionId: string) => {
-    if (!selectedCity || !selectedLevel || isPublishingLiveRef.current) return;
+    if (!selectedCity || !selectedLevel || isPublishingLiveRef.current || !curriculumReady()) return;
     if (window.confirm('¿Estás seguro de eliminar esta pregunta?')) {
       curriculumMutationEpochRef.current += 1;
       const ok = deleteQuestion(selectedCity.id, selectedLevel.id, questionId, { skipAutoSync: true });
@@ -1223,7 +1277,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   // Save Level Action
   const handleSaveLevelSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingLevel || !selectedCity || isPublishingLiveRef.current) return;
+    if (!editingLevel || !selectedCity || isPublishingLiveRef.current || !curriculumReady()) return;
 
     const validation = validateLevel(editingLevel);
     if (!validation.valid) {
@@ -1258,7 +1312,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   // Delete Level Action
   const handleDeleteLevel = async (levelId: string) => {
-    if (!selectedCity || isPublishingLiveRef.current) return;
+    if (!selectedCity || isPublishingLiveRef.current || !curriculumReady()) return;
     if (selectedCity.levels.length <= 1) {
       alert('Una ciudad debe tener al menos un nivel.');
       return;
@@ -1580,6 +1634,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                 <select
                   value={selectedCityId}
                   onChange={(e) => {
+                    resetTester();
                     setSelectedCityId(e.target.value);
                     const targetCity = cities.find(c => c.id === e.target.value);
                     if (targetCity && targetCity.levels.length > 0) {
@@ -1602,7 +1657,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                 </label>
                 <select
                   value={selectedLevelId}
-                  onChange={(e) => setSelectedLevelId(e.target.value)}
+                  onChange={(e) => { resetTester(); setSelectedLevelId(e.target.value); }}
                   className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-xs font-bold text-[#24140E] focus:outline-none focus:ring-2 focus:ring-[#E05615]"
                 >
                   {selectedCity?.levels.map((lvl) => (
@@ -1621,6 +1676,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
               <div className="sm:col-span-3 flex items-end">
                 <button
                   onClick={() => {
+                    if (!curriculumReady()) return;
                     setIsNewQuestion(true);
                     keywordsTouchedByTeacherRef.current = false;
                     setKeywordsTouchedByTeacher(false);
@@ -1706,8 +1762,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
             <div className="space-y-3">
               {filteredQuestions.length === 0 ? (
                 <div className="text-center py-12 bg-white rounded-2xl border border-dashed border-[#D5C7B5] space-y-2">
-                  <p className="text-sm font-bold text-[#7A6B60]">No hay preguntas en este nivel.</p>
-                  <p className="text-xs text-[#A89A8E]">Pulsa en "Añadir Pregunta" para crear la primera.</p>
+                  <p className="text-sm font-bold text-[#7A6B60]">{emptyTitle}</p>
+                  <p className="text-xs text-[#A89A8E]">{emptyHint}</p>
                 </div>
               ) : (
                 filteredQuestions.map((q, idx) => (
@@ -1775,6 +1831,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
                         <button
                           onClick={() => {
+                            if (!curriculumReady()) return;
                             setIsNewQuestion(false);
                             const cloned: Question = JSON.parse(JSON.stringify(q));
                             if (cloned.type === 'dialogue' && cloned.dialogue?.prompt) {
@@ -1897,7 +1954,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
               <button
                 onClick={() => {
-                  const nextNum = selectedCity.levels.length + 1;
+                  if (!curriculumReady()) return;
+                  const nextNum = nextLevelNumber(selectedCity.id, selectedCity.levels);
                   setIsNewLevel(true);
                   setEditingLevel({
                     id: `${selectedCity.id}-lvl-${nextNum}`,
@@ -1945,6 +2003,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                       <div className="flex items-center space-x-1">
                         <button
                           onClick={() => {
+                            if (!curriculumReady()) return;
                             setIsNewLevel(false);
                             setEditingLevel(JSON.parse(JSON.stringify(lvl)));
                             setLevelFormErrors([]);

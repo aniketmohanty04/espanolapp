@@ -1,3 +1,5 @@
+import { uniqueIds, validQuestionList } from '../../src/utils/curriculumChecks.js';
+import { readPages, readRows } from '../../server/rows.js';
 // Serverless Function: /api/admin/curriculum
 // Student GET uses verified session identity when available; Admin PUT/POST/DELETE protected by requireAdmin.
 // Each instructor's custom curriculum is stored in its own dedicated row (curr_admin::<email>) to prevent cross-admin overwrites.
@@ -53,7 +55,8 @@ async function loadInstructorCurriculum(url: string, serviceKey: string, adminKe
     throw new Error('Failed to load instructor curriculum from database.');
   }
 
-  const rows = await dedicatedRes.json().catch(() => []);
+  const rows = await readRows(dedicatedRes);
+  if (rows.length && !Array.isArray(rows[0].data)) throw new Error('Invalid curriculum record');
   const row = Array.isArray(rows) && rows[0];
   if (row && Array.isArray(row.data) && row.data.length > 0) {
     return { cities: row.data, updatedAt: row.updated_at || null };
@@ -70,7 +73,7 @@ async function loadInstructorCurriculum(url: string, serviceKey: string, adminKe
   if (!legacyRes.ok) {
     throw new Error('Failed to load legacy curriculum from database.');
   }
-  const legacyRows: any = await legacyRes.json().catch(() => []);
+  const legacyRows: any = await readRows(legacyRes);
   const byAdmin = (Array.isArray(legacyRows) && legacyRows[0]?.data && typeof legacyRows[0].data === 'object') ? legacyRows[0].data : {};
   const adminCities = Array.isArray(byAdmin[adminKey]) && byAdmin[adminKey].length > 0 ? byAdmin[adminKey] : null;
   return { cities: adminCities, updatedAt: legacyRows[0]?.updated_at || null };
@@ -91,7 +94,7 @@ export default async function handler(req: any, res: any) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const mode = String(req.query?.mode || '');
 
-      if (!url || !serviceKey) {
+      if (mode !== 'admin' && (!url || !serviceKey)) {
         return res.status(200).json({ success: true, cities: null });
       }
 
@@ -100,6 +103,7 @@ export default async function handler(req: any, res: any) {
         if (mode === 'admin') {
           const admin = await requireAdmin(req, res);
           if (!admin) return;
+          if (!url || !serviceKey) return res.status(503).json({ success: false, error: 'Curriculum service unavailable.' });
           const adminKey = String(admin.email || '').trim().toLowerCase();
           const result = await loadInstructorCurriculum(url, serviceKey, adminKey);
           return res.status(200).json({
@@ -120,29 +124,25 @@ export default async function handler(req: any, res: any) {
           return res.status(403).json({ success: false, error: 'Cannot access another student’s curriculum.' });
         }
 
-        const [legacyRosterRes, isolatedRosterRes] = await Promise.all([
+        const [legacyRosterRes, isolatedRows] = await Promise.all([
           fetch(
             `${url}/rest/v1/curriculum_content?id=eq.admin_teachership_rosters&select=data`,
             { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
           ),
-          fetch(
-            `${url}/rest/v1/curriculum_content?id=like.roster_admin::*&select=id,data`,
-            { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
-          )
+          readPages(`${url}/rest/v1/curriculum_content?id=like.roster_admin::*&select=id,data`, serviceKey)
         ]);
 
-        if (!legacyRosterRes.ok || !isolatedRosterRes.ok) {
+        if (!legacyRosterRes.ok) {
           return res.status(502).json({ success: false, error: 'Failed to load teachership rosters.' });
         }
 
-        const rosterRows = await legacyRosterRes.json().catch(() => []);
+        const rosterRows = await readRows(legacyRosterRes);
         const rosters: Record<string, any> = {};
         if (Array.isArray(rosterRows) && rosterRows[0]?.data && typeof rosterRows[0].data === 'object') {
           for (const [k, v] of Object.entries(rosterRows[0].data)) {
             if (Array.isArray(v)) rosters[k.trim().toLowerCase()] = v;
           }
         }
-        const isolatedRows = await isolatedRosterRes.json().catch(() => []);
         if (Array.isArray(isolatedRows)) {
           for (const row of isolatedRows) {
             const adminKey = String(row?.id || '').replace(/^roster_admin::/, '').trim().toLowerCase();
@@ -227,7 +227,7 @@ export default async function handler(req: any, res: any) {
             { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
           );
           if (legacyRes.ok) {
-            const rows = await legacyRes.json().catch(() => []);
+            const rows = await readRows(legacyRes);
             const legacyMap =
               Array.isArray(rows) && rows[0]?.data && typeof rows[0].data === 'object' && !Array.isArray(rows[0].data)
                 ? { ...rows[0].data }
@@ -276,7 +276,7 @@ export default async function handler(req: any, res: any) {
         }
       }
 
-      if (!body || typeof body !== 'object' || !Array.isArray(body.cities) || body.cities.length === 0 || body.cities.length > 30) {
+      if (!body || typeof body !== 'object' || !Array.isArray(body.cities) || body.cities.length === 0 || body.cities.length > 30 || !uniqueIds(body.cities)) {
         return res.status(400).json({ error: 'Invalid curriculum payload: cities array required.' });
       }
 
@@ -289,7 +289,7 @@ export default async function handler(req: any, res: any) {
           typeof city.name !== 'string' ||
           !city.name.trim() ||
           !Array.isArray(city.levels) ||
-          city.levels.length > 25
+          city.levels.length > 25 || !uniqueIds(city.levels)
         ) {
           return res.status(400).json({ error: 'Invalid city schema in curriculum payload.' });
         }
@@ -300,7 +300,7 @@ export default async function handler(req: any, res: any) {
             typeof lvl.id !== 'string' ||
             !lvl.id.trim() ||
             typeof lvl.title !== 'string' ||
-            !Array.isArray(lvl.questions)
+            !validQuestionList(lvl.questions)
           ) {
             return res.status(400).json({ error: 'Invalid level schema in curriculum payload.' });
           }

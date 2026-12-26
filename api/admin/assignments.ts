@@ -1,3 +1,4 @@
+import { readPages, readRows } from '../../server/rows.js';
 // Serverless Function: /api/admin/assignments
 // Student GET & POST require verified student credentials / HttpOnly session cookie + roster check + server grading.
 // Individual student submissions & per-instructor assignments are stored in separate DB rows (no shared blob race/overwrites).
@@ -55,20 +56,18 @@ function makeAdminRosterRowId(adminEmail: string): string {
 
 async function getAllRosters(url: string, serviceKey: string): Promise<Record<string, string[]>> {
   const merged: Record<string, string[]> = {};
-  const [legacyRes, isolatedRes] = await Promise.all([
+  const [legacyRes, isolatedRows] = await Promise.all([
     fetch(`${url}/rest/v1/curriculum_content?id=eq.admin_teachership_rosters&select=data`, {
       headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` }
     }),
-    fetch(`${url}/rest/v1/curriculum_content?id=like.roster_admin::*&select=id,data`, {
-      headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` }
-    })
+    readPages(`${url}/rest/v1/curriculum_content?id=like.roster_admin::*&select=id,data`, serviceKey)
   ]);
 
-  if (!legacyRes.ok || !isolatedRes.ok) {
+  if (!legacyRes.ok) {
     throw new Error('Failed to read teachership rosters from database.');
   }
 
-  const legacyRows = await legacyRes.json().catch(() => null);
+  const legacyRows = await readRows(legacyRes);
   if (Array.isArray(legacyRows) && legacyRows[0]?.data && typeof legacyRows[0].data === 'object') {
     for (const [k, v] of Object.entries(legacyRows[0].data)) {
       if (Array.isArray(v)) {
@@ -77,7 +76,6 @@ async function getAllRosters(url: string, serviceKey: string): Promise<Record<st
     }
   }
 
-  const isolatedRows = await isolatedRes.json().catch(() => null);
   if (Array.isArray(isolatedRows)) {
     for (const r of isolatedRows) {
       const adm = String(r?.id || '').replace(/^roster_admin::/, '').trim().toLowerCase();
@@ -107,10 +105,8 @@ async function getAdminsForStudent(url: string, serviceKey: string, studentEmail
  * plus legacy active_assignments fallback without duplicates.
  */
 async function loadAllAssignmentsMerged(url: string, serviceKey: string): Promise<{ assignments: any[]; updatedAt: string | null }> {
-  const [perAdminRes, legacyRes] = await Promise.all([
-    fetch(`${url}/rest/v1/curriculum_content?id=like.asg_admin::*&select=id,data,updated_at`, {
-      headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` }
-    }),
+  const [perAdminRows, legacyRes] = await Promise.all([
+    readPages(`${url}/rest/v1/curriculum_content?id=like.asg_admin::*&select=id,data,updated_at`, serviceKey),
     fetch(`${url}/rest/v1/curriculum_content?id=eq.active_assignments&select=data,updated_at`, {
       headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` }
     })
@@ -120,11 +116,10 @@ async function loadAllAssignmentsMerged(url: string, serviceKey: string): Promis
   let latestUpdatedAt: string | null = null;
   const adminsWithDedicatedRows = new Set<string>();
 
-  if (!perAdminRes.ok || !legacyRes.ok) {
+  if (!legacyRes.ok) {
     throw new Error('Failed to load assignments from database.');
   }
 
-  const perAdminRows = await perAdminRes.json().catch(() => null);
   if (Array.isArray(perAdminRows)) {
     for (const r of perAdminRows) {
       const owner = String(r?.id || '').replace(/^asg_admin::/, '').trim().toLowerCase();
@@ -142,7 +137,7 @@ async function loadAllAssignmentsMerged(url: string, serviceKey: string): Promis
     }
   }
 
-  const legacyRows = await legacyRes.json().catch(() => null);
+  const legacyRows = await readRows(legacyRes);
   const row = Array.isArray(legacyRows) && legacyRows[0];
   if (row?.updated_at && (!latestUpdatedAt || row.updated_at > latestUpdatedAt)) {
     latestUpdatedAt = row.updated_at;
@@ -175,7 +170,10 @@ async function loadSingleAdminAssignments(url: string, serviceKey: string, admin
     throw new Error('Failed to load instructor assignments from database.');
   }
 
-  const dedicatedRows = await dedicatedRes.json().catch(() => null);
+  const dedicatedRows = await readRows(dedicatedRes);
+  if (dedicatedRows.length && !Array.isArray(dedicatedRows[0].data)) {
+    throw new Error('Invalid assignment record');
+  }
   const dedicatedRow = Array.isArray(dedicatedRows) && dedicatedRows[0];
   if (dedicatedRow && Array.isArray(dedicatedRow.data)) {
     return {
@@ -184,7 +182,7 @@ async function loadSingleAdminAssignments(url: string, serviceKey: string, admin
     };
   }
 
-  const legacyRows = await legacyRes.json().catch(() => null);
+  const legacyRows = await readRows(legacyRes);
   const legacyRow = Array.isArray(legacyRows) && legacyRows[0];
   if (legacyRow && Array.isArray(legacyRow.data)) {
     const mine = legacyRow.data.filter(
@@ -235,7 +233,7 @@ async function cleanupRemovedAssignmentsAndSubmissions(
           { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
         );
         if (!legacyRes.ok) return;
-        const rows = await legacyRes.json().catch(() => []);
+        const rows = await readRows(legacyRes);
         const current = Array.isArray(rows) && Array.isArray(rows[0]?.data) ? rows[0].data : null;
         if (!current) return;
         const filtered = current.filter((a: any) => {
@@ -279,7 +277,7 @@ async function cleanupRemovedAssignmentsAndSubmissions(
             { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
           );
           if (!legacySubRes.ok) return;
-          const rows = await legacySubRes.json().catch(() => []);
+          const rows = await readRows(legacySubRes);
           const current =
             Array.isArray(rows) && rows[0]?.data && typeof rows[0].data === 'object' && !Array.isArray(rows[0].data)
               ? { ...rows[0].data }
@@ -383,7 +381,7 @@ async function cleanupLegacyRosterEntry(
       { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
     );
     if (!legacyRes.ok) return;
-    const rows = await legacyRes.json().catch(() => []);
+    const rows = await readRows(legacyRes);
     const current =
       Array.isArray(rows) && rows[0]?.data && typeof rows[0].data === 'object' && !Array.isArray(rows[0].data)
         ? { ...rows[0].data }
@@ -500,17 +498,15 @@ export default async function handler(req: any, res: any) {
           return res.status(503).json({ success: false, error: 'Database configuration missing on server.' });
         }
         try {
-          const [mineAsgs, rowSubsRes, legacySubsRes] = await Promise.all([
+          const [mineAsgs, subRows, legacySubsRes] = await Promise.all([
             loadSingleAdminAssignments(url, serviceKey, adminKey),
-            fetch(`${url}/rest/v1/curriculum_content?id=like.asg_sub::*&select=id,data`, {
-              headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` }
-            }),
+            readPages(`${url}/rest/v1/curriculum_content?id=like.asg_sub::*&select=id,data`, serviceKey),
             fetch(`${url}/rest/v1/curriculum_content?id=eq.assignment_submissions&select=data`, {
               headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` }
             })
           ]);
 
-          if (!rowSubsRes.ok || !legacySubsRes.ok) {
+          if (!legacySubsRes.ok) {
             return res.status(502).json({ success: false, error: 'Failed to load student submissions.' });
           }
 
@@ -518,7 +514,7 @@ export default async function handler(req: any, res: any) {
           const filteredSubs: Record<string, Record<string, any>> = {};
 
           // 1. Legacy shared object (older submissions before row migration, lowercased keys)
-          const legacyRows = await legacySubsRes.json().catch(() => []);
+          const legacyRows = await readRows(legacySubsRes);
           const legacyAll = (Array.isArray(legacyRows) && legacyRows[0]?.data && typeof legacyRows[0].data === 'object') ? legacyRows[0].data : {};
           for (const [asgId, subsByStudent] of Object.entries(legacyAll)) {
             if (myAsgIds.has(asgId) && subsByStudent && typeof subsByStudent === 'object') {
@@ -534,7 +530,6 @@ export default async function handler(req: any, res: any) {
           }
 
           // 2. Individual submission rows (authoritative, race-free)
-          const subRows = await rowSubsRes.json().catch(() => []);
           if (Array.isArray(subRows)) {
             for (const row of subRows) {
               const sData = row?.data;
@@ -657,18 +652,15 @@ export default async function handler(req: any, res: any) {
         // Also return this student's own cloud submissions for visible assignments
         const studentSubmissions: Record<string, any> = {};
         try {
-          const [rowSubsRes, legacySubsRes] = await Promise.all([
-            fetch(
-              `${url}/rest/v1/curriculum_content?id=like.${encodeURIComponent(`asg_sub::*::${session.email}`)}&select=id,data`,
-              { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
-            ),
+          const [subRows, legacySubsRes] = await Promise.all([
+            readPages(`${url}/rest/v1/curriculum_content?id=like.${encodeURIComponent(`asg_sub::*::${session.email}`)}&select=id,data`, serviceKey),
             fetch(
               `${url}/rest/v1/curriculum_content?id=eq.assignment_submissions&select=data`,
               { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
             )
           ]);
 
-          const legacyRows = legacySubsRes.ok ? await legacySubsRes.json().catch(() => []) : [];
+          const legacyRows = await readRows(legacySubsRes);
           const legacyAll =
             Array.isArray(legacyRows) && legacyRows[0]?.data && typeof legacyRows[0].data === 'object'
               ? legacyRows[0].data
@@ -683,18 +675,18 @@ export default async function handler(req: any, res: any) {
             }
           }
 
-          const subRows = rowSubsRes.ok ? await rowSubsRes.json().catch(() => []) : [];
           if (Array.isArray(subRows)) {
             for (const r of subRows) {
               const sData = r?.data;
               const asgId = String(sData?.assignmentId || '');
-              if (asgId && visibleIds.has(asgId) && sData && typeof sData === 'object') {
+              const owner = String(sData?.studentEmail || '').trim().toLowerCase();
+              if (asgId && visibleIds.has(asgId) && owner === session.email) {
                 studentSubmissions[asgId] = sData;
               }
             }
           }
         } catch {
-          // fallback cleanly
+          return res.status(502).json({ success: false, error: 'Failed to load submissions.' });
         }
 
         return res.status(200).json({

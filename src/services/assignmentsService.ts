@@ -50,6 +50,10 @@ export type AssignmentCacheScope = 'admin' | 'student';
 const STORAGE_ASSIGNMENTS_KEY = 'aventura_assignments_v1';
 const STORAGE_SUBMISSIONS_KEY = 'aventura_assignment_submissions_v1';
 
+// Ignore delayed responses after a cache clear, local edit or newer read.
+let assignmentRead = 0;
+let rosterRead = 0;
+let rosterSession = 0;
 let lastCloudUpdatedAt: string | null = null;
 
 function getScopedAssignmentsKey(scope?: AssignmentCacheScope, accountEmail?: string): string {
@@ -88,6 +92,7 @@ export function saveLocalAssignments(
 ): void {
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
+      if (scope === 'admin') assignmentRead += 1;
       window.localStorage.setItem(getScopedAssignmentsKey(scope, accountEmail), JSON.stringify(items));
     } catch {
       // ignore quota errors
@@ -97,6 +102,7 @@ export function saveLocalAssignments(
 }
 
 export function clearLocalAssignmentsCache(scope?: AssignmentCacheScope, accountEmail?: string): void {
+  if (scope !== 'student') assignmentRead += 1;
   lastCloudUpdatedAt = null;
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
@@ -153,12 +159,12 @@ export async function syncAssignmentsToCloud(
       credentials: 'include',
       body: JSON.stringify({ assignments })
     });
-    if (res.ok) {
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success === true) {
       broadcastCurriculumSyncSignal('assignments');
       return { success: true };
     }
-    const data = await res.json().catch(() => ({}));
-    return { success: false, error: data.message || data.error || `HTTP ${res.status}` };
+    return { success: false, error: data?.message || data?.error || 'Assignment save was not confirmed.' };
   } catch {
     return { success: false, error: 'Network error syncing assignments' };
   }
@@ -267,6 +273,7 @@ export async function fetchAdminOwnAssignments(
   adminEmail?: string
 ): Promise<{ success: boolean; assignments: AssignmentItem[]; updatedAt?: string | null }> {
   const cleanEmail = (adminEmail || '').trim().toLowerCase();
+  const request = ++assignmentRead;
   const cached = cleanEmail ? getLocalAssignments('admin', cleanEmail) : [];
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return { success: false, assignments: cached };
@@ -279,6 +286,7 @@ export async function fetchAdminOwnAssignments(
     });
     if (!res.ok) return { success: false, assignments: cached };
     const data = await res.json().catch(() => ({}));
+    if (request !== assignmentRead) return { success: false, assignments: [] };
     if (data?.success && Array.isArray(data.assignments)) {
       if (cleanEmail) {
         saveLocalAssignments(data.assignments, 'admin', cleanEmail);
@@ -396,6 +404,8 @@ export async function loadAdminSubmissions(): Promise<Record<string, Record<stri
 const STORAGE_ROSTER_PREFIX = 'aventura_admin_roster_v1_';
 
 export function clearAdminRosterCache(adminEmail?: string): void {
+  rosterSession += 1;
+  rosterRead += 1;
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     if (adminEmail) {
@@ -419,6 +429,7 @@ export async function fetchAdminRoster(
   adminEmail: string
 ): Promise<{ success: boolean; students: string[] }> {
   const key = `${STORAGE_ROSTER_PREFIX}${(adminEmail || 'admin').trim().toLowerCase()}`;
+  const request = ++rosterRead;
   const getLocal = (): string[] => {
     try {
       const raw = window.localStorage.getItem(key);
@@ -439,6 +450,7 @@ export async function fetchAdminRoster(
     });
     if (!res.ok) return { success: false, students: getLocal() };
     const data = await res.json().catch(() => ({}));
+    if (request !== rosterRead) return { success: false, students: [] };
     if (data?.success && Array.isArray(data.students)) {
       const cleaned = data.students.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean);
       try {
@@ -584,6 +596,8 @@ export async function saveAdminRoster(
     return { success: false, students: cleaned, error: 'Fetch unavailable' };
   }
   try {
+    const session = rosterSession;
+    rosterRead += 1;
     const res = await fetch('/api/admin/assignments', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -591,8 +605,10 @@ export async function saveAdminRoster(
       body: JSON.stringify({ action: 'save_roster', students: cleaned })
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      const serverStudents = Array.isArray(data.students) ? data.students : cleaned;
+    if (res.ok && data?.success === true && Array.isArray(data.students)) {
+      if (session !== rosterSession) return { success: false, students: [], error: 'Session changed.' };
+      rosterRead += 1;
+      const serverStudents = data.students;
       if (typeof window !== 'undefined' && window.localStorage) {
         try {
           window.localStorage.setItem(key, JSON.stringify(serverStudents));
@@ -607,7 +623,7 @@ export async function saveAdminRoster(
         alreadyAssigned: Array.isArray(data.alreadyAssigned) ? data.alreadyAssigned : []
       };
     }
-    return { success: false, students: cleaned, error: data.message || data.error || `HTTP ${res.status}` };
+    return { success: false, students: cleaned, error: data?.message || data?.error || 'Roster save was not confirmed.' };
   } catch {
     return { success: false, students: cleaned, error: 'Network error saving roster' };
   }
