@@ -14,6 +14,7 @@ import { reconcileProgression } from '../data/citiesData';
 import {
   areJsonValuesEqual,
   getActiveCurriculum,
+  importCurriculumJson,
   saveCustomCurriculum,
   saveQuestion,
   validateQuestion,
@@ -2305,6 +2306,172 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401, json: async () => ({}) }) as any));
     expect(await checkAdminSessionServer()).toBe('unauthorized');
     } finally {
+      vi.stubGlobal('window', origWindow);
+    }
+  });
+
+  it('16. Button & sync audit regressions: error status ignored, MCQ validation, full JSON import validation & skipAutoSync', async () => {
+    // A. subscribeSubAdminChanges ignores transient backend 'error' instead of firing false 'revoked'
+    const events: string[] = [];
+    const origBC = (globalThis as any).BroadcastChannel;
+    const listeners: Array<(e: { data: any }) => void> = [];
+    class FakeBC {
+      onmessage: ((e: { data: any }) => void) | null = null;
+      constructor(_name: string) {
+        listeners.push((evt) => this.onmessage?.(evt));
+      }
+      postMessage(data: any) {
+        listeners.forEach((fn) => fn({ data }));
+      }
+      close() {}
+    }
+    vi.stubGlobal('BroadcastChannel', FakeBC);
+    const origWindow = (globalThis as any).window;
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {}
+      },
+      dispatchEvent: () => true
+    });
+    const fetchSpy = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }) as any);
+    vi.stubGlobal('fetch', fetchSpy);
+
+    try {
+      const unsub = subscribeSubAdminChanges(
+        'teacher@edu.es',
+        (evt) => events.push(evt.action),
+        async () => 'error'
+      );
+      const bc = new FakeBC('aventura_admin_control');
+      bc.postMessage({ email: 'teacher@edu.es', action: 'updated', ts: Date.now() });
+      bc.postMessage({ email: 'teacher@edu.es', action: 'revoked', ts: Date.now() });
+      await new Promise((r) => setTimeout(r, 20));
+      unsub();
+      bc.close();
+      expect(events).toEqual([]);
+
+      // B. validateQuestion rejects MCQ whose correctAnswer is not in options
+      const badMcq = validateQuestion({
+        id: 'mcq-bad-1',
+        type: 'multiple-choice',
+        prompt: '¿Cómo estás?',
+        options: ['Bien', 'Mal'],
+        correctAnswer: 'Excelente',
+        explanation: 'Prueba',
+        syllabusRef: 'M1',
+        difficulty: 'easy'
+      });
+      expect(badMcq.valid).toBe(false);
+
+      const goodMcq = validateQuestion({
+        id: 'mcq-good-1',
+        type: 'multiple-choice',
+        prompt: '¿Cómo estás?',
+        options: ['Bien', 'Mal'],
+        correctAnswer: 'Bien',
+        explanation: 'Prueba',
+        syllabusRef: 'M1',
+        difficulty: 'easy'
+      });
+      expect(goodMcq.valid).toBe(true);
+
+      // C. importCurriculumJson validates every city and honors { skipAutoSync: true }
+      const badSecondCity = importCurriculumJson(
+        JSON.stringify({
+          cities: [
+            { id: 'c1', name: 'Madrid', levels: [{ id: 'l1', title: 'L1', questions: [] }] },
+            { id: '', name: 'Broken', levels: [] }
+          ]
+        }),
+        { skipAutoSync: true }
+      );
+      expect(badSecondCity.success).toBe(false);
+
+      const badLevel = importCurriculumJson(
+        JSON.stringify({
+          cities: [
+            { id: 'c1', name: 'Madrid', levels: [{ id: 'l1', title: 'L1', questions: 'not-array' }] }
+          ]
+        }),
+        { skipAutoSync: true }
+      );
+      expect(badLevel.success).toBe(false);
+
+      const validCities = JSON.parse(JSON.stringify(getActiveCurriculum()));
+      fetchSpy.mockClear();
+      const okImport = importCurriculumJson(JSON.stringify({ cities: validCities }), { skipAutoSync: true });
+      expect(okImport.success).toBe(true);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // D. getOtherAdminsStudentOwners ignores legacy roster entries for deleted/inactive admins
+      const adminToken = signAdminToken({
+        sessionId: 'adm-16',
+        userId: 'adm-16',
+        email: 'active-teacher@edu.es',
+        role: 'admin',
+        issuedAt: Date.now(),
+        expiresAt: Date.now() + 60_000
+      });
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        const u = String(url);
+        if (u.includes('/rest/v1/player_progress') && u.includes('select=role')) {
+          return {
+            ok: true,
+            json: async () => [{ role: 'admin' }]
+          } as any;
+        }
+        if (u.includes('/rest/v1/player_progress') && u.includes('role=eq.admin')) {
+          return {
+            ok: true,
+            json: async () => [{ id: 'a1', email: 'active-teacher@edu.es', display_name: 'Active Teacher', role: 'admin' }]
+          } as any;
+        }
+        if (u.includes('/rest/v1/player_progress')) {
+          return {
+            ok: true,
+            json: async () => [
+              { id: 'a1', email: 'active-teacher@edu.es', display_name: 'Active Teacher', role: 'admin' },
+              { id: 's1', email: 'free-stu@edu.es', display_name: 'Free Student', role: 'user' }
+            ]
+          } as any;
+        }
+        if (u.includes('/rest/v1/curriculum_content')) {
+          if (u.includes('id=like.roster_admin')) {
+            return { ok: true, json: async () => [] } as any;
+          }
+          if (u.includes('id=eq.admin_teachership_rosters')) {
+            return {
+              ok: true,
+              json: async () => [
+                {
+                  id: 'admin_teachership_rosters',
+                  data: { 'removed-admin@edu.es': ['free-stu@edu.es'] }
+                }
+              ]
+            } as any;
+          }
+        }
+        return { ok: true, json: async () => [] } as any;
+      }));
+
+      const regRes = createMockRes();
+      await assignmentsHandler(
+        {
+          method: 'GET',
+          url: '/api/admin/assignments?mode=registered_students',
+          query: { mode: 'registered_students' },
+          headers: { cookie: `aventura_admin_token=${encodeURIComponent(adminToken)}` }
+        },
+        regRes
+      );
+      expect(regRes.statusCode).toBe(200);
+      expect(regRes.jsonBody.students[0].email).toBe('free-stu@edu.es');
+      expect(regRes.jsonBody.students[0].assignedToAdminEmail).toBeFalsy();
+    } finally {
+      resetLocalCurriculumCache();
+      vi.stubGlobal('BroadcastChannel', origBC);
       vi.stubGlobal('window', origWindow);
     }
   });

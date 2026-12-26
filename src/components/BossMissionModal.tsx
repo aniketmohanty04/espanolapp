@@ -28,6 +28,7 @@ interface BossMissionModalProps {
   bossMission: BossMission;
   cityName: string;
   totalCityLevels?: number;
+  levelIds?: string[];
   onClose: () => void;
   onSuccess: (unlockedNextCityId?: string) => void;
 }
@@ -36,6 +37,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   bossMission,
   cityName,
   totalCityLevels = 10,
+  levelIds,
   onClose,
   onSuccess
 }) => {
@@ -74,15 +76,29 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   const [showPronunciationModal, setShowPronunciationModal] = useState<boolean>(false);
 
   const safeIndex = bossMission.questions.length > 0 ? Math.min(currentIndex, bossMission.questions.length - 1) : 0;
-  const currentQuestion: Question = bossMission.questions[safeIndex];
+  const currentQuestion: Question | undefined = bossMission.questions[safeIndex];
   const currentVocabHints = useMemo(() => currentQuestion ? getQuestionVocabHints(currentQuestion) : [], [currentQuestion]);
 
   // Safeguard: Boss is only unlocked after completion of all levels of that city
   const isBossPassed = Boolean(progress.completedBosses[bossMission.cityId]?.passed);
-  const cityCompletedLevelsCount = Object.keys(progress.completedLevels).filter(
-    id => id.startsWith(`${bossMission.cityId}-`)
-  ).length;
-  const isBossUnlocked = cityCompletedLevelsCount >= Math.max(1, totalCityLevels) || isBossPassed;
+  const cityCompletedLevelsCount = Array.isArray(levelIds) && levelIds.length > 0
+    ? levelIds.filter(id => Boolean(progress.completedLevels[id])).length
+    : Object.keys(progress.completedLevels).filter(
+        id => id.startsWith(`${bossMission.cityId}-`)
+      ).length;
+  const requiredLevelCount = Array.isArray(levelIds) && levelIds.length > 0
+    ? levelIds.length
+    : Math.max(1, totalCityLevels);
+  const isBossUnlocked = cityCompletedLevelsCount >= requiredLevelCount || isBossPassed;
+
+  const isAnswerMatch = (candidate: string, expected: string | string[]): boolean => {
+    const norm = candidate.toLowerCase().trim();
+    if (!norm) return false;
+    if (Array.isArray(expected)) {
+      return expected.some(ans => ans.toLowerCase().trim() === norm);
+    }
+    return expected.toLowerCase().trim() === norm;
+  };
 
   const shuffledOptions = useMemo(() => {
     return currentQuestion?.options ? shuffleArray(currentQuestion.options) : [];
@@ -121,7 +137,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
         syllabusTopic: 'Misión del Jefe de Ciudad'
       });
     }
-  }, [safeIndex, currentQuestion?.id, currentQuestion?.prompt, currentQuestion?.type, hasStarted, bossMission.cityId, cityName, setActiveQuizState]);
+  }, [safeIndex, currentQuestion?.id, hasStarted, bossMission.cityId, cityName, setActiveQuizState]);
 
   // Clamp index if live sync trims boss questions
   useEffect(() => {
@@ -190,27 +206,20 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   };
 
   const handleCheck = () => {
-    if (hasSubmitted) return;
+    if (hasSubmitted || !currentQuestion) return;
 
     let userVal = '';
-    if (currentQuestion.type === 'multiple-choice') {
+    if (currentQuestion.type === 'multiple-choice' || currentQuestion.type === 'dialogue' || currentQuestion.type === 'true-false') {
       userVal = selectedOption;
-    } else if (currentQuestion.type === 'fill-blank') {
-      userVal = fillBlankInput.trim();
     } else if (currentQuestion.type === 'word-order') {
       userVal = constructedWords.join(' ').trim();
+    } else {
+      userVal = fillBlankInput.trim();
     }
 
     if (!userVal) return;
 
-    let correct = false;
-    if (Array.isArray(currentQuestion.correctAnswer)) {
-      correct = currentQuestion.correctAnswer.some(
-        ans => ans.toLowerCase().trim() === userVal.toLowerCase().trim()
-      );
-    } else {
-      correct = currentQuestion.correctAnswer.toLowerCase().trim() === userVal.toLowerCase().trim();
-    }
+    const correct = isAnswerMatch(userVal, currentQuestion.correctAnswer);
 
     setIsCorrect(correct);
     setHasSubmitted(true);
@@ -250,10 +259,10 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
       setCurrentIndex(safeIndex + 1);
     } else {
       setActiveQuizState(null);
-      // Evaluate Boss Mastery
+      // Evaluate Boss Mastery (final question is already included in correctCount by handleCheck)
       const total = bossMission.questions.length;
-      const finalCorrect = correctCount + (isCorrect ? 1 : 0);
-      const scorePercent = Math.round((finalCorrect / total) * 100);
+      const finalCorrect = correctCount;
+      const scorePercent = total > 0 ? Math.round((finalCorrect / total) * 100) : 0;
       const res = recordBossCompleted(bossMission.cityId, scorePercent);
       setResultSummary({
         passed: res.passed,
@@ -275,6 +284,23 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
     setResultSummary(null);
     setHasStarted(false);
   };
+
+  if (!currentQuestion) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div className="max-w-md w-full bg-[#FAF7F2] border-2 border-[#EADFCF] rounded-3xl p-6 text-center space-y-4">
+          <p className="text-sm font-bold text-[#24140E]">No questions available in this boss mission right now.</p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2.5 rounded-full bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-black cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
@@ -576,10 +602,27 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                   {shuffledOptions.map((opt, idx) => {
                     const letter = String.fromCharCode(65 + idx);
                     const isSelected = selectedOption === opt;
-                    const isAnswer = hasSubmitted && opt === currentQuestion.correctAnswer;
+                    const isAnswer = hasSubmitted && isAnswerMatch(opt, currentQuestion.correctAnswer);
                     const isWrongSelection = hasSubmitted && isSelected && !isCorrect;
 
-                    return (
+                    if (!currentQuestion) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div className="max-w-md w-full bg-[#FAF7F2] border-2 border-[#EADFCF] rounded-3xl p-6 text-center space-y-4">
+          <p className="text-sm font-bold text-[#24140E]">No questions available in this boss mission right now.</p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2.5 rounded-full bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-black cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
                       <button
                         key={idx}
                         disabled={hasSubmitted}
@@ -798,8 +841,16 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
               <div className="pt-3 border-t border-[#EADFCF] flex justify-end items-center space-x-2.5">
                 {!hasSubmitted ? (
                   <button
+                    type="button"
                     onClick={handleCheck}
-                    className="px-7 py-2.5 rounded-full bg-[#E05615] hover:bg-[#C2410C] text-white font-black text-sm shadow-md transition-all"
+                    disabled={
+                      (currentQuestion.type === 'multiple-choice' || currentQuestion.type === 'dialogue' || currentQuestion.type === 'true-false')
+                        ? !selectedOption
+                        : currentQuestion.type === 'word-order'
+                        ? constructedWords.length === 0
+                        : !fillBlankInput.trim()
+                    }
+                    className="px-7 py-2.5 rounded-full bg-[#E05615] hover:bg-[#C2410C] disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-sm shadow-md transition-all cursor-pointer"
                   >
                     Confirmar al Jefe
                   </button>
@@ -971,7 +1022,24 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                   <ul className="divide-y divide-amber-100 text-sm">
                     {currentVocabHints.map((hint, idx) => {
                       const cleanTranslation = formatVocabHintTranslation(currentQuestion, hint);
-                      return (
+                      if (!currentQuestion) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div className="max-w-md w-full bg-[#FAF7F2] border-2 border-[#EADFCF] rounded-3xl p-6 text-center space-y-4">
+          <p className="text-sm font-bold text-[#24140E]">No questions available in this boss mission right now.</p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2.5 rounded-full bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-black cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
                         <li key={idx} className="py-2 flex items-center justify-between gap-2">
                           <span className="font-bold text-slate-950 font-mono text-base">{hint.word}</span>
                           {cleanTranslation && (

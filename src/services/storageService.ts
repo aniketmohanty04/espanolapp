@@ -257,7 +257,7 @@ export const storageService = {
         coins: Math.max(0, Math.min(1_000_000, Math.floor(parsed.stats.coins))),
         xp: Number.isFinite(parsed.stats.xp) ? Math.max(0, Math.floor(parsed.stats.xp)) : INITIAL_PROGRESS.stats.xp,
         streak: Number.isFinite(parsed.stats.streak) ? Math.max(0, Math.floor(parsed.stats.streak)) : INITIAL_PROGRESS.stats.streak,
-        lives: Number.isFinite(parsed.stats.lives) ? Math.max(0, Math.min(5, Math.floor(parsed.stats.lives))) : INITIAL_PROGRESS.stats.lives
+        lives: Number.isFinite(parsed.stats.lives) ? Math.max(0, Math.min(3, Math.floor(parsed.stats.lives))) : INITIAL_PROGRESS.stats.lives
       },
       profile: {
         ...DEFAULT_PROFILE,

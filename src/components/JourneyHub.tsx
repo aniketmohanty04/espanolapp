@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Postcards } from './Postcards';
 import { useGame } from '../context/GameContext';
 import { ALL_CITIES, getCityById } from '../data/citiesData';
 import { City, Level } from '../types';
@@ -189,39 +190,48 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
     }
   }, [messages, isCaminoLoading]);
 
-  const selectedCity = getCityById(selectedCityId) || ALL_CITIES[0];
-  const activeLevel = selectedCity.levels[selectedLevelIdx] || selectedCity.levels[0];
+  const lessonCount = ALL_CITIES.reduce((sum, city) => sum + city.levels.length, 0);
+  const doneCount = ALL_CITIES.reduce((sum, city) =>
+    sum + city.levels.filter(level => progress.completedLevels[level.id]).length, 0);
 
-  const isLevelCompleted = Boolean(progress.completedLevels[activeLevel.id]);
+  const selectedCity = getCityById(selectedCityId) || ALL_CITIES[0];
+  const activeLevel = selectedCity?.levels?.[selectedLevelIdx] || selectedCity?.levels?.[0] || null;
+
+  const isLevelCompleted = activeLevel ? Boolean(progress.completedLevels[activeLevel.id]) : false;
   const isCityUnlocked = progress.unlockedCityIds.includes(selectedCity.id);
   const isCityBossDone = Boolean(progress.completedBosses[selectedCity.id]?.passed);
-  const isCityAllLevelsDone = selectedCity.levels.every(l => Boolean(progress.completedLevels[l.id]));
+  const isCityAllLevelsDone = selectedCity.levels.length > 0 && selectedCity.levels.every(l => Boolean(progress.completedLevels[l.id]));
 
-  // When all 10 levels of the selected city are finished and boss is not yet passed, auto-select Boss
+  const prevLatestUnlockedRef = useRef<string | null>(
+    (progress.unlockedCityIds && progress.unlockedCityIds.length > 0)
+      ? progress.unlockedCityIds[progress.unlockedCityIds.length - 1]
+      : 'madrid'
+  );
+
+  // When all levels of the selected city are finished and boss is not yet passed, auto-select Boss
   useEffect(() => {
-    const cityAllDone = selectedCity.levels.every(l => Boolean(progress.completedLevels[l.id]));
+    const cityAllDone = selectedCity.levels.length > 0 && selectedCity.levels.every(l => Boolean(progress.completedLevels[l.id]));
     const cityBossDone = Boolean(progress.completedBosses[selectedCity.id]?.passed);
     if (cityAllDone && !cityBossDone) {
       setIsBossSelected(true);
     }
   }, [selectedCity.id, selectedCity.levels, progress.completedLevels, progress.completedBosses]);
 
-  // Keep selected city synced with newly unlocked cities if current city's boss is defeated
+  // Auto-advance only when a NEW city is unlocked (never override manual selection of completed cities)
   useEffect(() => {
     const unlocked = progress.unlockedCityIds || ['madrid'];
     const latestUnlockedId = unlocked[unlocked.length - 1];
-    if (latestUnlockedId && latestUnlockedId !== selectedCityId) {
-      if (progress.completedBosses[selectedCityId]?.passed) {
-        setSelectedCityId(latestUnlockedId);
-        const latestCity = getCityById(latestUnlockedId);
-        if (latestCity) {
-          const firstUnfinished = latestCity.levels.findIndex(lvl => !progress.completedLevels[lvl.id]);
-          setSelectedLevelIdx(firstUnfinished !== -1 ? firstUnfinished : 0);
-          setIsBossSelected(false);
-        }
+    if (latestUnlockedId && latestUnlockedId !== prevLatestUnlockedRef.current) {
+      prevLatestUnlockedRef.current = latestUnlockedId;
+      setSelectedCityId(latestUnlockedId);
+      const latestCity = getCityById(latestUnlockedId);
+      if (latestCity) {
+        const firstUnfinished = latestCity.levels.findIndex(lvl => !progress.completedLevels[lvl.id]);
+        setSelectedLevelIdx(firstUnfinished !== -1 ? firstUnfinished : 0);
+        setIsBossSelected(false);
       }
     }
-  }, [progress.unlockedCityIds, progress.completedBosses, progress.completedLevels, selectedCityId]);
+  }, [progress.unlockedCityIds, progress.completedLevels]);
 
   // Scroll Stepper left/right
   const handleScrollStepper = (direction: 'left' | 'right') => {
@@ -259,7 +269,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
         chatHistory,
         cityName: selectedCity.name,
         cityId: selectedCity.id,
-        levelNumber: activeLevel.levelNumber,
+        levelNumber: activeLevel?.levelNumber ?? 1,
         streak: progress.stats.streak || 1,
         playerName: (progress.profile?.displayName && progress.profile.displayName !== 'Viajero' && progress.profile.displayName !== 'years')
           ? progress.profile.displayName
@@ -453,150 +463,31 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
         </div>
       </header>
 
-      {/* ========================================================
-          2. HERO SECTION (Exact match to Image 1)
-          ======================================================== */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-8 pt-8 sm:pt-14 pb-12 sm:pb-16">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          
-          {/* Left Column: Headline and Call-to-Actions */}
-          <div className="lg:col-span-7 flex flex-col items-start">
-            
-            {/* Day / Journey Begins Badge */}
-            <div className="hidden" aria-hidden="true">
-              <span className="w-8 h-[2px] bg-[#8C7A6B] inline-block" />
-              {null}
-            </div>
-
-            {/* Giant Display Headline */}
-            <h2 className="text-5xl sm:text-6xl md:text-7xl font-black font-serif tracking-tight leading-[0.95] text-[#24140E]">
-              Spain is
-              <br />
-              <span className="text-[#E05615]">calling.</span>
-            </h2>
-
-            {/* Supporting Subtitle */}
-            <p className="text-base sm:text-lg md:text-xl text-[#6B584D] font-normal leading-relaxed mt-5 max-w-lg">
-              Learn the Spanish you need to find your train, meet your people, and make it to the fiesta.
-            </p>
-
-            {/* CTA Buttons */}
-            <div className="flex flex-wrap items-center gap-3 sm:gap-4 mt-8">
-              <button
-                onClick={() => onStartJourney()}
-                className="px-7 py-4 rounded-2xl bg-[#E05615] hover:bg-[#C9470C] text-white font-black text-sm sm:text-base shadow-xl shadow-orange-600/25 transition-all hover:scale-105 active:scale-95 flex items-center space-x-2 cursor-pointer"
-              >
-                <span>Start your journey</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-
-              <button
-                onClick={onOpenMap}
-                className="px-6 py-4 rounded-2xl bg-white hover:bg-[#FAF7F2] text-[#24140E] border-2 border-[#E0D5C7] font-bold text-sm sm:text-base transition-all hover:border-[#D0C2B0] shadow-xs flex items-center space-x-2"
-              >
-                <MapPin className="w-4 h-4 text-[#E05615]" />
-                <span>View the map</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Right Column: Editorial Postcard Artwork with Geometric Overlays */}
-          <div className="lg:col-span-5 flex justify-center lg:justify-end">
-            <div 
-              className="relative w-full max-w-[460px] aspect-[4/3.5] rounded-[2.5rem] bg-gradient-to-br from-[#F5DDD2] to-[#E8C2B3] p-4 sm:p-5 shadow-2xl border-8 border-white overflow-hidden group"
-              style={{
-                backgroundImage: 'linear-gradient(rgba(195, 115, 95, 0.16) 1px, transparent 1px), linear-gradient(90deg, rgba(195, 115, 95, 0.16) 1px, transparent 1px)',
-                backgroundSize: '22px 22px'
-              }}
-            >
-              {/* Inner Photographic Card */}
-              <div 
-                className="w-full h-full rounded-2xl overflow-hidden relative shadow-lg group-hover:shadow-xl transition-all duration-500"
-                style={{
-                  backgroundImage: 'url(https://images.unsplash.com/photo-1543783207-ec64e4d95325?auto=format&fit=crop&w=1000&q=80)',
-                  backgroundSize: 'cover',
-                  backgroundPosition: 'center 35%'
-                }}
-              >
-                {/* Luminous Warm Mediterranean Sunlight Overlays */}
-                <div className="absolute inset-0 bg-gradient-to-t from-[#24140E]/85 via-[#24140E]/20 to-transparent pointer-events-none" />
-                <div className="absolute inset-0 bg-gradient-to-tr from-orange-950/20 via-transparent to-amber-200/15 pointer-events-none" />
-
-                {/* Soft Golden Sun Disc (Upper Right) - Natural Spanish Sunlight */}
-                <div className="absolute -top-4 right-12 w-32 h-32 rounded-full bg-gradient-to-br from-amber-300/35 via-orange-400/20 to-transparent blur-md pointer-events-none" />
-                <div className="absolute top-4 right-14 w-20 h-20 rounded-full bg-gradient-to-tr from-amber-400/70 via-yellow-200/80 to-white/70 shadow-lg shadow-amber-500/25 border border-white/60 pointer-events-none flex items-center justify-center">
-                  <div className="w-14 h-14 rounded-full bg-white/30 backdrop-blur-xs" />
-                </div>
-
-                {/* Floating Badge 1: Level Up (Top Right) */}
-                <div className="absolute top-4 right-4 z-20 px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur-md text-[#24140E] text-xs font-black shadow-lg border border-white/90 flex items-center space-x-1.5 select-none hover:scale-105 transition-transform">
-                  <span className="text-amber-500 font-bold">★</span>
-                  <span>Level up</span>
-                </div>
-
-                {/* Floating Badge 2: hola -> hello (Middle Right) */}
-                <div 
-                  translate="no" 
-                  className="notranslate absolute bottom-20 right-4 z-20 px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur-md text-[#24140E] text-xs font-black shadow-lg border border-white/90 flex items-center space-x-1.5 select-none hover:scale-105 transition-transform"
-                >
-                  <span className="text-[#E05615] font-black">hola</span>
-                  <span className="text-slate-400 font-bold mx-1">→</span>
-                  <span className="text-[#24140E] font-black">hello</span>
-                </div>
-
-                {/* Floating Badge 3: Madrid, España • Cap. de España (Bottom Left) */}
-                <div 
-                  translate="no" 
-                  className="notranslate absolute bottom-4 left-4 z-20 px-3.5 py-2 rounded-2xl bg-white/95 backdrop-blur-md text-[#24140E] shadow-xl border border-white/90 flex items-center space-x-2.5 select-none hover:scale-[1.02] transition-transform"
-                >
-                  <div className="w-7 h-7 rounded-xl bg-orange-100 text-[#E05615] flex items-center justify-center shrink-0 shadow-2xs">
-                    <MapPin className="w-4 h-4 text-[#E05615]" />
-                  </div>
-                  <div>
-                    <div className="flex items-center space-x-1.5">
-                      <span className="text-xs sm:text-sm font-black text-[#24140E] font-serif">
-                        Madrid, España
-                      </span>
-                      <span 
-                        title="Capital de España"
-                        className="px-1.5 py-0.5 rounded-full bg-gradient-to-r from-amber-500 to-[#E05615] text-white text-[9px] font-black uppercase tracking-wider shadow-2xs"
-                      >
-                        Cap. España
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-[#7A6B60] font-semibold block mt-0.5">
-                      Cap. de España • Spain&apos;s Capital 🇪🇸
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
+      <section className="trip-intro">
+        <div>
+          <p className="course-label"><BookOpen size={16} /> Spanish A1 <span /> BAESP101</p>
+          <h1>Spain is <em>calling.</em></h1>
+          <p className="trip-copy">Learn to find your train, meet new people and order a meal as you travel across Spain.</p>
+          <label className="trip-progress">
+            <span>Course progress</span>
+            <span>{doneCount} of {lessonCount} lessons</span>
+            <progress value={doneCount} max={lessonCount || 1} />
+          </label>
+          <div className="trip-actions">
+            <button onClick={() => onStartJourney()} className="aventura-primary">
+              {doneCount ? 'Continue learning' : 'Start your journey'} <ArrowRight size={19} />
+            </button>
+            <button onClick={onOpenMap} className="aventura-secondary"><MapPin size={18} /> View map</button>
           </div>
         </div>
+        <Postcards start={2} />
       </section>
 
-      {/* ========================================================
-          3. CHOOSE YOUR NEXT STOP — HORIZONTAL CITY STEPPER WITH 5 MODULES (3 CITIES PER MODULE)
-          ======================================================== */}
-      <section id="journey-stepper-section" className="max-w-7xl mx-auto px-4 sm:px-8 pt-4 pb-12">
-        
-        {/* Section Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+      <section id="journey-stepper-section" className="max-w-7xl mx-auto px-4 sm:px-8 pb-12">
+        <div className="flex items-center justify-between gap-3 mb-5">
           <div>
-            <div className="flex items-center space-x-2 mb-1">
-              <span className="px-2.5 py-0.5 rounded-full bg-[#E05615] text-white text-[10px] font-black uppercase tracking-wider">
-                SYLLABUS: 5 MODULES (PLAN DE ESTUDIOS)
-              </span>
-              <span className="text-xs font-bold text-[#8C7A6B]">
-                3 Cities per Module • 15 Cities Total
-              </span>
-            </div>
-            <h3 className="text-2xl sm:text-3xl font-black font-serif text-[#24140E]">
-              Choose your next stop
-            </h3>
-            <p className="text-xs sm:text-sm text-[#7D6B5E] mt-0.5">
-              Complete the 3 cities in each module to reach every official syllabus milestone.
-            </p>
+            <h2 className="trip-heading">Choose your next stop</h2>
+            <p className="trip-help">Complete three cities in each module to unlock the next one.</p>
           </div>
 
           {/* Stepper Carousel Controls */}
@@ -604,14 +495,14 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
             <button
               onClick={() => handleScrollStepper('left')}
               className="w-9 h-9 rounded-full bg-white border border-[#E0D5C7] text-[#24140E] hover:bg-[#FAF7F2] flex items-center justify-center shadow-xs transition-colors cursor-pointer"
-              title="Anterior"
+              title="Anterior" aria-label="Previous cities"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <button
               onClick={() => handleScrollStepper('right')}
               className="w-9 h-9 rounded-full bg-white border border-[#E0D5C7] text-[#24140E] hover:bg-[#FAF7F2] flex items-center justify-center shadow-xs transition-colors cursor-pointer"
-              title="Siguiente"
+              title="Siguiente" aria-label="Next cities"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -619,7 +510,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
         </div>
 
         {/* 5 Modules Navigation & Progress Tabs (3 Cities per Module) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 mb-4">
+        <div className="trip-modules">
           {[1, 2, 3, 4, 5].map(modNum => {
             const modCities = ALL_CITIES.filter(c => c.moduleIndex === modNum);
             const completedModCities = modCities.filter(c => Boolean(progress.completedBosses[c.id]?.passed)).length;
@@ -628,16 +519,17 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
             const isCurrentMod = selectedCity.moduleIndex === modNum;
             
             const moduleShortNames = [
-              '1. Basics & SER',
-              '2. Space & ESTAR',
-              '3. Time & GUSTAR',
-              '4. Routines & City',
-              '5. Food & Fiesta'
+              'Basics & SER',
+              'Space & ESTAR',
+              'Time & GUSTAR',
+              'Routines & City',
+              'Food & Fiesta'
             ];
 
             return (
               <button
                 key={modNum}
+                aria-pressed={isCurrentMod}
                 onClick={() => {
                   const targetCity = modCities.find(c => progress.unlockedCityIds.includes(c.id)) || modCities[0];
                   if (targetCity) {
@@ -669,9 +561,9 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
               >
                 <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider mb-0.5">
                   <span className={isCurrentMod ? 'text-amber-400' : 'text-[#8C7A6B]'}>
-                    MODULE {modNum} (MÓDULO {modNum})
+                    Module {modNum}
                   </span>
-                  <span>{isModComplete ? '✅ 3/3' : isModUnlocked ? `${completedModCities}/3` : '🔒'}</span>
+                  <span>{isModUnlocked || isModComplete ? `${completedModCities}/3` : <Lock size={13} aria-label="Locked" />}</span>
                 </div>
                 <div className="font-bold text-xs truncate">
                   {moduleShortNames[modNum - 1]}
@@ -684,13 +576,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
           })}
         </div>
 
-        {/* Sand-Toned Stepper Card Track Container */}
-        <div className="relative rounded-[2rem] bg-[#F2ECE1] border-2 border-[#DDD3C4] p-4 sm:p-6 shadow-inner overflow-hidden">
-          
-          {/* Dashed Transit Guide Line behind cards */}
-          <div className="absolute top-[48%] left-10 right-10 h-0.5 border-t-2 border-dashed border-[#CBBBA8] z-0 pointer-events-none hidden sm:block" />
-
-          {/* Horizontal Scrollable Track */}
+        <div className="relative trip-track">
           <div 
             ref={stepperRef}
             className="flex items-center space-x-4 sm:space-x-5 overflow-x-auto scrollbar-none scroll-smooth relative z-10 py-1"
@@ -736,21 +622,20 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                       }
                     }
                   }}
-                  className={`shrink-0 w-64 sm:w-72 rounded-2xl bg-white overflow-hidden border-2 transition-all duration-300 shadow-md group ${
+                  className={`trip-stop shrink-0 w-64 sm:w-72 rounded-2xl bg-white overflow-hidden border-2 transition-all duration-300 shadow-md group ${
                     isSelected 
                       ? 'border-[#E05615] ring-4 ring-[#E05615]/20 scale-102' 
                       : 'border-transparent hover:border-[#D0C2B0]'
                   } ${!isUnlocked ? 'cursor-pointer opacity-90' : 'cursor-pointer'}`}
                 >
                   {/* Card Photo Header */}
-                  <div 
-                    className="relative h-40 p-3 flex flex-col justify-between"
-                    style={{
-                      backgroundImage: `linear-gradient(180deg, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0.75) 100%), url(${photo})`,
-                      backgroundSize: 'cover',
-                      backgroundPosition: 'center'
-                    }}
-                  >
+                  <div className="relative h-40 p-3 flex flex-col justify-between">
+                    <button type="button" className="trip-select"
+                      aria-label={isSelected && isUnlocked ? `Open ${city.name}` : `Preview ${city.name}`}
+                      aria-pressed={isSelected} />
+                    <img className="trip-photo" src={photo} alt="" loading="lazy"
+                      onError={event => { event.currentTarget.hidden = true; }} />
+                    <div className="trip-shade" />
                     {/* Top Row: City Number Badge + Module Indicator + Status Icon */}
                     <div className="flex items-center justify-between">
                       <div className="flex items-center space-x-1.5">
@@ -800,7 +685,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
 
                     {/* Locked Vignette Overlay */}
                     {!isUnlocked && (
-                      <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                         <div className="px-3 py-1.5 rounded-full bg-slate-900/90 text-slate-200 border border-slate-700 text-xs font-black flex items-center space-x-1.5 shadow-xl">
                           <Lock className="w-3.5 h-3.5 text-amber-400" />
                           <span>BLOQUEADA</span>
@@ -879,7 +764,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
           {/* ======================================================
               LEFT COLUMN: MISSION 01 CARD (Exact match to Image 2)
               ====================================================== */}
-          <div className="lg:col-span-6 rounded-[2.5rem] bg-[#24140E] text-white p-7 sm:p-9 shadow-2xl relative overflow-hidden flex flex-col justify-between border-2 border-[#382318]">
+          <div className="trip-mission lg:col-span-6 rounded-[2.5rem] bg-[#24140E] text-white p-7 sm:p-9 shadow-2xl relative overflow-hidden flex flex-col justify-between border-2 border-[#382318]">
             
             {/* Background Subtle Dot-Grid Pattern in Top Right */}
             <div className="absolute top-0 right-0 w-52 h-52 opacity-15 bg-[radial-gradient(#FAF7F2_1.5px,transparent_1.5px)] [background-size:16px_16px] pointer-events-none" />
@@ -892,13 +777,13 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                     MODULE {selectedCity.moduleIndex} ({((selectedCity.number - 1) % 3) + 1}/3)
                   </span>
                   <span className="text-xs font-black tracking-[0.2em] uppercase text-[#E08A5B]">
-                    {isBossSelected ? 'DESAFÍO DEL JEFE' : `MISSION ${String(activeLevel.levelNumber).padStart(2, '0')}`}
+                    {isBossSelected ? 'DESAFÍO DEL JEFE' : activeLevel ? `MISSION ${String(activeLevel.levelNumber).padStart(2, '0')}` : 'NO MISSIONS YET'}
                   </span>
                 </div>
                 <div className={`w-10 h-10 rounded-full border flex items-center justify-center font-bold text-sm ${
                   isBossSelected ? 'border-amber-400 bg-amber-400/20 text-amber-300' : 'border-white/20 text-slate-300'
                 }`}>
-                  {isBossSelected ? '👑' : String(activeLevel.levelNumber).padStart(2, '0')}
+                  {isBossSelected ? '👑' : activeLevel ? String(activeLevel.levelNumber).padStart(2, '0') : '—'}
                 </div>
               </div>
 
@@ -919,7 +804,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                 ) : (
                   <>
                     <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/30 font-bold">
-                      📖 {activeLevel.syllabusTopic}
+                      📖 {activeLevel?.syllabusTopic || selectedCity.moduleName}
                     </span>
                     {selectedCity.number % 3 === 0 && (
                       <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-black">
@@ -971,14 +856,14 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
 
               {/* Mission / Boss Title */}
               <h3 className="text-3xl sm:text-4xl font-black font-serif tracking-tight leading-tight text-white mb-4">
-                {isBossSelected && selectedCity.bossMission ? selectedCity.bossMission.title : activeLevel.title}
+                {isBossSelected && selectedCity.bossMission ? selectedCity.bossMission.title : (activeLevel?.title || `${selectedCity.name} (No Levels Yet)`)}
               </h3>
 
               {/* Mission / Boss Scenario / Description */}
               <p className="text-sm sm:text-base text-slate-300 font-normal leading-relaxed mb-6">
                 {isBossSelected && selectedCity.bossMission
                   ? (selectedCity.bossMission.scenario || `Evalúa todo lo aprendido en ${selectedCity.name} frente a ${selectedCity.bossMission.characterName}. Obtén al menos un 80% de aciertos para desbloquear la siguiente ciudad.`)
-                  : (activeLevel.description || `A stranger asks you where you are going. Choose the words that will get you through ${selectedCity.name}.`)}
+                  : (activeLevel?.description || `No levels are currently published for ${selectedCity.name}.`)}
               </p>
 
               {/* Level Quick Selector (1 to 10 in current city + Boss) */}
@@ -1063,12 +948,12 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
               <div className="flex items-center space-x-3 text-xs sm:text-sm font-black text-[#F5C296]">
                 <span className="flex items-center space-x-1">
                   <span>🪙</span>
-                  <span>+{isBossSelected && selectedCity.bossMission ? (selectedCity.bossMission.coinReward || 500) : (activeLevel.coinReward || 100)}</span>
+                  <span>+{isBossSelected && selectedCity.bossMission ? (selectedCity.bossMission.coinReward || 500) : (activeLevel?.coinReward || 0)}</span>
                 </span>
                 <span>•</span>
                 <span className="flex items-center space-x-1 text-[#93C5FD]">
                   <span>✨</span>
-                  <span>+{isBossSelected && selectedCity.bossMission ? (selectedCity.bossMission.xpReward || 200) : (activeLevel.xpReward || 80)} XP</span>
+                  <span>+{isBossSelected && selectedCity.bossMission ? (selectedCity.bossMission.xpReward || 200) : (activeLevel?.xpReward || 0)} XP</span>
                 </span>
                 {isBossSelected && selectedCity.bossMission?.badgeName && (
                   <>
@@ -1154,12 +1039,24 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                         <button
                           disabled
                           className="px-6 py-3 rounded-full bg-slate-800/90 text-amber-300 font-bold text-xs sm:text-sm flex items-center space-x-2 cursor-not-allowed border border-amber-500/30 select-none shadow-md"
-                          title={`Completa el nivel anterior para desbloquear el Nivel ${activeLevel.levelNumber}`}
+                          title={`Completa el nivel anterior para desbloquear el Nivel ${activeLevel?.levelNumber ?? 1}`}
                         >
                           <Lock className="w-4 h-4 text-amber-400" />
-                          <span>Nivel {activeLevel.levelNumber} Bloqueado</span>
+                          <span>Nivel {activeLevel?.levelNumber ?? 1} Bloqueado</span>
                         </button>
                       </>
+                    );
+                  }
+
+                  if (!activeLevel) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => onSelectCityPath(selectedCity.id)}
+                        className="px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        Sendero 🛤️
+                      </button>
                     );
                   }
 

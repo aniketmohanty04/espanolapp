@@ -98,6 +98,30 @@ interface AdminScreenProps {
   initialScreen?: 'admin-login' | 'admin-dashboard' | 'admin';
 }
 
+const RLS_SQL = `-- 1. Habilitar RLS en todas las tablas y revocar acceso directo al cliente
+alter table public.player_progress enable row level security;
+alter table public.gemini_rate_limits enable row level security;
+revoke all on public.player_progress from anon, authenticated;
+
+-- 2. Política estricta: solo el backend (service_role) opera sobre player_progress
+drop policy if exists "Aislamiento de Jugador" on public.player_progress;
+create policy "Aislamiento de Jugador" on public.player_progress
+  for all
+  using (auth.role() = 'service_role');
+
+-- 3. Tabla para currículo personalizado y tareas (exclusivo para service_role / Admin)
+create table if not exists public.curriculum_content (
+  id text primary key default 'active_curriculum',
+  data jsonb not null,
+  updated_at timestamptz default now()
+);
+
+alter table public.curriculum_content enable row level security;
+revoke all on public.curriculum_content from anon, authenticated;
+
+create policy "Escritura exclusiva admin" on public.curriculum_content
+  for all to service_role using (true);`;
+
 export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortalLocked, initialScreen }) => {
   // Auth state — verifies Teacher Email & Password after URL ?key= unlocks the portal route
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
@@ -115,8 +139,13 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   // Check server session validity on mount
   useEffect(() => {
     let isMounted = true;
-    verifyAdminSessionServer().then((valid) => {
+    checkAdminSessionServer().then((status) => {
       if (!isMounted) return;
+      if (status === 'error') {
+        setAuthError('Unable to verify your session right now. Please check your connection and try again.');
+        return;
+      }
+      const valid = status === 'valid';
       setIsAuthenticated(valid);
       if (valid) {
         try { window.sessionStorage?.removeItem('aventura_admin_revoked'); } catch {}
@@ -169,14 +198,20 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   const [isNewAssignment, setIsNewAssignment] = useState<boolean>(false);
   const [assignmentErrors, setAssignmentErrors] = useState<string[]>([]);
   const [isSyncingAssignments, setIsSyncingAssignments] = useState<boolean>(false);
+  const isSyncingAssignmentsRef = useRef<boolean>(false);
   const assignmentMutationEpochRef = useRef<number>(0);
   const hasLoadedAssignmentsRef = useRef<boolean>(false);
   const rosterMutationEpochRef = useRef<number>(0);
   const submissionsEpochRef = useRef<number>(0);
   const [adminSubmissions, setAdminSubmissions] = useState<Record<string, Record<string, AssignmentSubmission>>>({});
+  const adminSubmissionsRef = useRef<Record<string, Record<string, AssignmentSubmission>>>(adminSubmissions);
+  adminSubmissionsRef.current = adminSubmissions;
   const [adminRoster, setAdminRoster] = useState<string[]>([]);
+  const adminRosterRef = useRef<string[]>(adminRoster);
+  adminRosterRef.current = adminRoster;
   const [rosterEmailInput, setRosterEmailInput] = useState<string>('');
   const [isSavingRoster, setIsSavingRoster] = useState<boolean>(false);
+  const isSavingRosterRef = useRef<boolean>(false);
   const [viewingAssignmentSubmissions, setViewingAssignmentSubmissions] = useState<AssignmentItem | null>(null);
   const [registeredStudents, setRegisteredStudents] = useState<RegisteredStudent[]>([]);
   const [showRosterDropdown, setShowRosterDropdown] = useState<boolean>(false);
@@ -195,6 +230,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   useEffect(() => {
     if (!isAuthenticated) return;
+    let isMounted = true;
     const adminKey = getCurrentAdminKey();
     const initialAsgEpoch = assignmentMutationEpochRef.current;
     const initialCurrEpoch = curriculumMutationEpochRef.current;
@@ -202,13 +238,14 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     const initialSubEpoch = submissionsEpochRef.current;
 
     fetchAdminOwnAssignments(adminKey).then((res) => {
-      if (assignmentMutationEpochRef.current === initialAsgEpoch && res.success) {
+      if (isMounted && assignmentMutationEpochRef.current === initialAsgEpoch && res.success) {
         hasLoadedAssignmentsRef.current = true;
         setAssignmentsList(res.assignments);
       }
     });
     loadAdminOwnCurriculum().then((ownCities) => {
       if (
+        isMounted &&
         ownCities &&
         curriculumMutationEpochRef.current === initialCurrEpoch &&
         !hasOpenEditModalRef.current
@@ -218,19 +255,26 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       }
     });
     fetchAdminSubmissions().then((res) => {
-      if (submissionsEpochRef.current === initialSubEpoch && res.success) {
+      if (isMounted && submissionsEpochRef.current === initialSubEpoch && res.success) {
         setAdminSubmissions(res.submissions);
       }
     });
     fetchAdminRoster(adminKey).then((res) => {
-      if (rosterMutationEpochRef.current === initialRosterEpoch && res.success) {
+      if (isMounted && rosterMutationEpochRef.current === initialRosterEpoch && res.success) {
+        adminRosterRef.current = res.students;
         setAdminRoster(res.students);
       }
     });
-    loadRegisteredStudents().then(setRegisteredStudents);
+    loadRegisteredStudents().then((students) => {
+      if (isMounted) setRegisteredStudents(students);
+    });
 
     const handleRevokedKickout = () => {
       try { window.sessionStorage?.setItem('aventura_admin_revoked', '1'); } catch {}
+      assignmentMutationEpochRef.current += 1;
+      curriculumMutationEpochRef.current += 1;
+      rosterMutationEpochRef.current += 1;
+      submissionsEpochRef.current += 1;
       const exitingKey = getCurrentAdminKey();
       logoutAdmin();
       clearLocalAssignmentsCache('admin', exitingKey);
@@ -241,7 +285,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       hasLoadedAssignmentsRef.current = false;
       assignmentsListRef.current = [];
       setAssignmentsList([]);
+      adminSubmissionsRef.current = {};
       setAdminSubmissions({});
+      adminRosterRef.current = [];
       setAdminRoster([]);
       setRegisteredStudents([]);
       setEditingAssignment(null);
@@ -258,7 +304,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
     let isSyncingAdmin = false;
     const syncAdminData = async () => {
-      if (isSyncingAdmin) return;
+      if (!isMounted || isSyncingAdmin) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       isSyncingAdmin = true;
       const pollAsgEpoch = assignmentMutationEpochRef.current;
@@ -268,6 +314,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       const activeKey = getCurrentAdminKey();
       try {
         const sessionStatus = await checkAdminSessionServer();
+        if (!isMounted) return;
         if (sessionStatus === 'unauthorized') {
           handleRevokedKickout();
           return;
@@ -277,24 +324,28 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         }
         await Promise.all([
           fetchAdminSubmissions().then((res) => {
-            if (submissionsEpochRef.current === pollSubEpoch && res.success) {
+            if (isMounted && submissionsEpochRef.current === pollSubEpoch && res.success) {
               setAdminSubmissions(res.submissions);
             }
           }),
-          loadRegisteredStudents().then(setRegisteredStudents),
+          loadRegisteredStudents().then((students) => {
+            if (isMounted) setRegisteredStudents(students);
+          }),
           fetchAdminRoster(activeKey).then((res) => {
-            if (rosterMutationEpochRef.current === pollRosterEpoch && res.success) {
+            if (isMounted && rosterMutationEpochRef.current === pollRosterEpoch && res.success) {
+              adminRosterRef.current = res.students;
               setAdminRoster(res.students);
             }
           }),
           fetchAdminOwnAssignments(activeKey).then((res) => {
-            if (assignmentMutationEpochRef.current === pollAsgEpoch && res.success) {
+            if (isMounted && assignmentMutationEpochRef.current === pollAsgEpoch && res.success) {
               hasLoadedAssignmentsRef.current = true;
               setAssignmentsList(res.assignments);
             }
           }),
           loadAdminOwnCurriculum().then((ownCities) => {
             if (
+              isMounted &&
               ownCities &&
               curriculumMutationEpochRef.current === pollCurrEpoch &&
               !hasOpenEditModalRef.current
@@ -313,16 +364,17 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     const unsubscribeAdminControl = subscribeSubAdminChanges(
       getActiveAdminSession()?.email || null,
       async (evt) => {
+        if (!isMounted) return;
         if (evt.action === 'revoked') {
-          const stillValid = await verifyAdminSessionServer();
-          if (!stillValid) {
+          const status = await checkAdminSessionServer();
+          if (isMounted && status === 'unauthorized') {
             handleRevokedKickout();
           }
         } else if (evt.action === 'updated') {
           void syncAdminData();
         }
       },
-      verifyAdminSessionServer
+      checkAdminSessionServer
     );
 
     let syncChannel: BroadcastChannel | null = null;
@@ -345,6 +397,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     document.addEventListener('visibilitychange', syncAdminData);
 
     return () => {
+      isMounted = false;
       unsubscribeAdminControl();
       if (syncChannel) syncChannel.close();
       window.clearInterval(timer);
@@ -355,7 +408,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   const handleSelectSuggestedStudent = async (student: RegisteredStudent) => {
     setShowRosterDropdown(false);
-    if (adminRoster.includes(student.email)) {
+    if (isSavingRosterRef.current) return;
+    if (adminRosterRef.current.includes(student.email)) {
       setRosterEmailInput('');
       setNotification({ message: `${student.displayName} (${student.email}) is already in your roster.`, type: 'info' });
       return;
@@ -369,37 +423,44 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       return;
     }
     const adminKey = getCurrentAdminKey();
-    const nextRoster = [...adminRoster, student.email];
+    const nextRoster = [...adminRosterRef.current, student.email];
     rosterMutationEpochRef.current += 1;
+    isSavingRosterRef.current = true;
     setIsSavingRoster(true);
-    const res = await saveAdminRoster(adminKey, nextRoster);
-    setIsSavingRoster(false);
-    if (res.success) {
-      setAdminRoster(res.students);
-      setRosterEmailInput('');
-      void loadRegisteredStudents().then(setRegisteredStudents);
-      if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
-        const conflict = res.alreadyAssigned[0];
-        setNotification({
-          message: `${conflict.email} is under ${conflict.adminName}.`,
-          type: 'info'
-        });
+    try {
+      const res = await saveAdminRoster(adminKey, nextRoster);
+      if (res.success) {
+        adminRosterRef.current = res.students;
+        setAdminRoster(res.students);
+        setRosterEmailInput('');
+        void loadRegisteredStudents().then(setRegisteredStudents);
+        if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
+          const conflict = res.alreadyAssigned[0];
+          setNotification({
+            message: `${conflict.email} is under ${conflict.adminName}.`,
+            type: 'info'
+          });
+        } else {
+          setNotification({
+            message: `Added ${student.displayName} (${student.email}) to your teachership roster.`,
+            type: 'success'
+          });
+        }
       } else {
         setNotification({
-          message: `Added ${student.displayName} (${student.email}) to your teachership roster.`,
-          type: 'success'
+          message: res.error || 'Failed to add student to roster.',
+          type: 'error'
         });
       }
-    } else {
-      setNotification({
-        message: res.error || 'Failed to add student to roster.',
-        type: 'error'
-      });
+    } finally {
+      isSavingRosterRef.current = false;
+      setIsSavingRoster(false);
     }
   };
 
   const handleAddRosterEmails = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingRosterRef.current) return;
     const parts = rosterEmailInput
       .split(/[\s,;]+/)
       .map(s => s.trim().toLowerCase())
@@ -409,56 +470,69 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       return;
     }
     const adminKey = getCurrentAdminKey();
-    const nextRoster = Array.from(new Set([...adminRoster, ...parts]));
+    const nextRoster = Array.from(new Set([...adminRosterRef.current, ...parts]));
     rosterMutationEpochRef.current += 1;
+    isSavingRosterRef.current = true;
     setIsSavingRoster(true);
-    const res = await saveAdminRoster(adminKey, nextRoster);
-    setIsSavingRoster(false);
-    if (res.success) {
-      setAdminRoster(res.students);
-      setRosterEmailInput('');
-      void loadRegisteredStudents().then(setRegisteredStudents);
-      if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
-        const listText = res.alreadyAssigned
-          .map(c => `${c.email} (under ${c.adminName})`)
-          .join(', ');
-        setNotification({
-          message: `Already assigned to another instructor: ${listText}.`,
-          type: 'info'
-        });
+    try {
+      const res = await saveAdminRoster(adminKey, nextRoster);
+      if (res.success) {
+        adminRosterRef.current = res.students;
+        setAdminRoster(res.students);
+        setRosterEmailInput('');
+        void loadRegisteredStudents().then(setRegisteredStudents);
+        if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
+          const listText = res.alreadyAssigned
+            .map(c => `${c.email} (under ${c.adminName})`)
+            .join(', ');
+          setNotification({
+            message: `Already assigned to another instructor: ${listText}.`,
+            type: 'info'
+          });
+        } else {
+          setNotification({
+            message: `Saved ${res.students.length} registered student(s) in your teachership roster.`,
+            type: 'success'
+          });
+        }
       } else {
         setNotification({
-          message: `Saved ${res.students.length} registered student(s) in your teachership roster.`,
-          type: 'success'
+          message: res.error || 'Failed to add student(s) to roster.',
+          type: 'error'
         });
       }
-    } else {
-      setNotification({
-        message: res.error || 'Failed to add student(s) to roster.',
-        type: 'error'
-      });
+    } finally {
+      isSavingRosterRef.current = false;
+      setIsSavingRoster(false);
     }
   };
 
   const handleRemoveRosterEmail = async (emailToRemove: string) => {
+    if (isSavingRosterRef.current) return;
     const adminKey = getCurrentAdminKey();
-    const nextRoster = adminRoster.filter(e => e !== emailToRemove);
+    const nextRoster = adminRosterRef.current.filter(e => e !== emailToRemove);
     rosterMutationEpochRef.current += 1;
+    isSavingRosterRef.current = true;
     setIsSavingRoster(true);
-    const res = await saveAdminRoster(adminKey, nextRoster);
-    setIsSavingRoster(false);
-    if (res.success) {
-      setAdminRoster(res.students);
-      void loadRegisteredStudents().then(setRegisteredStudents);
-      setNotification({
-        message: `Removed ${emailToRemove} from your teachership roster.`,
-        type: 'info'
-      });
-    } else {
-      setNotification({
-        message: res.error || `Failed to remove ${emailToRemove} from roster.`,
-        type: 'error'
-      });
+    try {
+      const res = await saveAdminRoster(adminKey, nextRoster);
+      if (res.success) {
+        adminRosterRef.current = res.students;
+        setAdminRoster(res.students);
+        void loadRegisteredStudents().then(setRegisteredStudents);
+        setNotification({
+          message: `Removed ${emailToRemove} from your teachership roster.`,
+          type: 'info'
+        });
+      } else {
+        setNotification({
+          message: res.error || `Failed to remove ${emailToRemove} from roster.`,
+          type: 'error'
+        });
+      }
+    } finally {
+      isSavingRosterRef.current = false;
+      setIsSavingRoster(false);
     }
   };
 
@@ -507,26 +581,40 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   };
 
   const handleSaveAssignment = async () => {
-    if (!editingAssignment) return;
+    if (!editingAssignment || isSyncingAssignmentsRef.current) return;
+    if (!hasLoadedAssignmentsRef.current) {
+      setAssignmentErrors(['Assignments have not finished loading from the server. Please wait before saving.']);
+      return;
+    }
+
+    const cleaned = sanitizeAssignment({
+      ...editingAssignment,
+      questions: editingAssignment.questions.map(q => ({
+        ...q,
+        options: q.type === 'mcq' ? (q.options || []).map(o => o.trim()).filter(Boolean) : undefined,
+        correctAnswer: q.type === 'written' ? undefined : (q.correctAnswer || '').trim()
+      }))
+    });
+
     const errs: string[] = [];
-    if (!editingAssignment.title.trim()) errs.push('Title is required.');
-    if (!editingAssignment.startDate || isNaN(new Date(editingAssignment.startDate).getTime())) {
+    if (!cleaned.title.trim()) errs.push('Title is required.');
+    if (!cleaned.startDate || isNaN(new Date(cleaned.startDate).getTime())) {
       errs.push('Valid start date & time is required.');
     }
-    if (!editingAssignment.deadline || isNaN(new Date(editingAssignment.deadline).getTime())) {
+    if (!cleaned.deadline || isNaN(new Date(cleaned.deadline).getTime())) {
       errs.push('Valid deadline date & time is required.');
     }
     if (
-      editingAssignment.startDate &&
-      editingAssignment.deadline &&
-      new Date(editingAssignment.deadline).getTime() <= new Date(editingAssignment.startDate).getTime()
+      cleaned.startDate &&
+      cleaned.deadline &&
+      new Date(cleaned.deadline).getTime() <= new Date(cleaned.startDate).getTime()
     ) {
       errs.push('Deadline must be after the Start Date.');
     }
-    if (editingAssignment.questions.length === 0) {
+    if (cleaned.questions.length === 0) {
       errs.push('Add at least one question or prompt.');
     }
-    editingAssignment.questions.forEach((q, idx) => {
+    cleaned.questions.forEach((q, idx) => {
       if (!q.prompt.trim()) errs.push(`Question #${idx + 1} prompt is required.`);
       if (q.type === 'mcq') {
         const validOpts = (q.options || []).map(o => o.trim()).filter(Boolean);
@@ -545,18 +633,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       return;
     }
 
-    const cleaned = sanitizeAssignment({
-      ...editingAssignment,
-      questions: editingAssignment.questions.map(q => ({
-        ...q,
-        options: q.type === 'mcq' ? (q.options || []).map(o => o.trim()).filter(Boolean) : undefined,
-        correctAnswer: q.type === 'written' ? undefined : (q.correctAnswer || '').trim()
-      }))
-    });
-
     const adminKey = getCurrentAdminKey();
     assignmentMutationEpochRef.current += 1;
-    hasLoadedAssignmentsRef.current = true;
     const prevList = assignmentsListRef.current;
     const nextList = isNewAssignment
       ? [cleaned, ...prevList]
@@ -567,22 +645,33 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     setEditingAssignment(null);
     setAssignmentErrors([]);
 
+    isSyncingAssignmentsRef.current = true;
     setIsSyncingAssignments(true);
-    const syncRes = await syncAssignmentsToCloud(nextList);
-    setIsSyncingAssignments(false);
-    if (syncRes.success) {
-      setNotification({ message: 'Assignment saved & published live to students!', type: 'success' });
-    } else {
-      setNotification({ message: `Saved locally, but cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' });
+    try {
+      const syncRes = await syncAssignmentsToCloud(nextList);
+      if (syncRes.success) {
+        setNotification({ message: 'Assignment saved & published live to students!', type: 'success' });
+      } else {
+        setNotification({ message: `Saved locally, but cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' });
+      }
+    } finally {
+      isSyncingAssignmentsRef.current = false;
+      setIsSyncingAssignments(false);
     }
   };
 
   const handleDeleteAssignment = async (id: string) => {
+    if (isSyncingAssignmentsRef.current) return;
+    if (typeof window !== 'undefined' && !window.confirm('Delete this assignment and its student submissions?')) {
+      return;
+    }
     const adminKey = getCurrentAdminKey();
-    assignmentMutationEpochRef.current += 1;
+    const deleteEpoch = (assignmentMutationEpochRef.current += 1);
     submissionsEpochRef.current += 1;
     const prevList = assignmentsListRef.current;
-    const prevSubmissions = adminSubmissions;
+    const deletedIndex = prevList.findIndex(a => a.id === id);
+    const deletedItem = deletedIndex >= 0 ? prevList[deletedIndex] : null;
+    const deletedSub = adminSubmissionsRef.current[id];
     const nextList = prevList.filter(a => a.id !== id);
     assignmentsListRef.current = nextList;
     setAssignmentsList(nextList);
@@ -591,47 +680,74 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       if (!(id in prev)) return prev;
       const copy = { ...prev };
       delete copy[id];
+      adminSubmissionsRef.current = copy;
       return copy;
     });
     if (viewingAssignmentSubmissions?.id === id) {
       setViewingAssignmentSubmissions(null);
     }
 
+    isSyncingAssignmentsRef.current = true;
     setIsSyncingAssignments(true);
-    const delRes = await deleteAssignmentFromCloud(id);
-    setIsSyncingAssignments(false);
-    if (delRes.success) {
-      if (Array.isArray(delRes.assignments)) {
-        assignmentsListRef.current = delRes.assignments;
-        saveLocalAssignments(delRes.assignments, 'admin', adminKey);
-        setAssignmentsList(delRes.assignments);
+    try {
+      const delRes = await deleteAssignmentFromCloud(id);
+      if (delRes.success) {
+        if (Array.isArray(delRes.assignments) && assignmentMutationEpochRef.current === deleteEpoch) {
+          assignmentsListRef.current = delRes.assignments;
+          saveLocalAssignments(delRes.assignments, 'admin', adminKey);
+          setAssignmentsList(delRes.assignments);
+        }
+        setNotification({ message: 'Assignment deleted and synced to cloud.', type: 'info' });
+      } else {
+        if (deletedItem) {
+          const currentList = assignmentsListRef.current;
+          if (!currentList.some(a => a.id === deletedItem.id)) {
+            const restored = [...currentList];
+            const insertAt = Math.min(Math.max(deletedIndex, 0), restored.length);
+            restored.splice(insertAt, 0, deletedItem);
+            assignmentsListRef.current = restored;
+            setAssignmentsList(restored);
+            saveLocalAssignments(restored, 'admin', adminKey);
+          }
+        }
+        if (deletedSub) {
+          setAdminSubmissions(prev => {
+            if (id in prev) return prev;
+            const next = { ...prev, [id]: deletedSub };
+            adminSubmissionsRef.current = next;
+            return next;
+          });
+        }
+        setNotification({ message: `Failed to delete assignment in cloud: ${delRes.error || 'Unknown error'}`, type: 'error' });
       }
-      setNotification({ message: 'Assignment deleted and synced to cloud.', type: 'info' });
-    } else {
-      assignmentsListRef.current = prevList;
-      setAssignmentsList(prevList);
-      saveLocalAssignments(prevList, 'admin', adminKey);
-      setAdminSubmissions(prevSubmissions);
-      setNotification({ message: `Failed to delete assignment in cloud: ${delRes.error || 'Unknown error'}`, type: 'error' });
+    } finally {
+      isSyncingAssignmentsRef.current = false;
+      setIsSyncingAssignments(false);
     }
   };
 
   const handleSyncAssignmentsToCloud = async () => {
-    const current = assignmentsListRef.current;
-    if (!hasLoadedAssignmentsRef.current && current.length === 0) {
+    if (isSyncingAssignmentsRef.current) return;
+    if (!hasLoadedAssignmentsRef.current) {
       setNotification({
         message: 'Assignments are still loading from the server. Please wait before publishing.',
         type: 'info'
       });
       return;
     }
+    const current = assignmentsListRef.current;
+    isSyncingAssignmentsRef.current = true;
     setIsSyncingAssignments(true);
-    const res = await syncAssignmentsToCloud(current);
-    setIsSyncingAssignments(false);
-    if (res.success) {
-      setNotification({ message: 'All assignments synced live to Supabase!', type: 'success' });
-    } else {
-      setNotification({ message: `Cloud sync failed: ${res.error || 'Unknown error'}`, type: 'error' });
+    try {
+      const res = await syncAssignmentsToCloud(current);
+      if (res.success) {
+        setNotification({ message: 'All assignments synced live to Supabase!', type: 'success' });
+      } else {
+        setNotification({ message: `Cloud sync failed: ${res.error || 'Unknown error'}`, type: 'error' });
+      }
+    } finally {
+      isSyncingAssignmentsRef.current = false;
+      setIsSyncingAssignments(false);
     }
   };
 
@@ -654,6 +770,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   const [confirmResetOpen, setConfirmResetOpen] = useState<boolean>(false);
   const [isPublishingLive, setIsPublishingLive] = useState<boolean>(false);
+  const isPublishingLiveRef = useRef<boolean>(false);
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   // Question Tester state
@@ -669,20 +786,22 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   hasOpenEditModalRef.current = Boolean(editingQuestion || editingLevel || editingAssignment || confirmResetOpen);
 
   // Lockout countdown timer
+  const wasLockedOutRef = useRef<boolean>(lockoutSeconds > 0);
+  const isLockedOut = lockoutSeconds > 0;
   useEffect(() => {
-    if (lockoutSeconds <= 0) return;
+    if (!isLockedOut) {
+      if (wasLockedOutRef.current) {
+        wasLockedOutRef.current = false;
+        setAuthError(null);
+      }
+      return;
+    }
+    wasLockedOutRef.current = true;
     const interval = setInterval(() => {
-      setLockoutSeconds(prev => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          setAuthError(null);
-          return 0;
-        }
-        return prev - 1;
-      });
+      setLockoutSeconds(prev => Math.max(0, prev - 1));
     }, 1000);
     return () => clearInterval(interval);
-  }, [lockoutSeconds]);
+  }, [isLockedOut]);
 
   // Flash notification timer
   useEffect(() => {
@@ -767,6 +886,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         window.history.replaceState(null, '', '/admin/dashboard');
       }
       refreshCurriculum();
+    } else if (result.portalRequired) {
+      onPortalLocked?.();
+      return;
     } else {
       setAuthError(result.error || 'Invalid credentials or insufficient privileges.');
       if (result.remainingSeconds) {
@@ -787,6 +909,10 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     } catch {
       // ignore
     }
+    assignmentMutationEpochRef.current += 1;
+    curriculumMutationEpochRef.current += 1;
+    rosterMutationEpochRef.current += 1;
+    submissionsEpochRef.current += 1;
     const exitingKey = getCurrentAdminKey();
     clearAdminSession();
     clearLocalAssignmentsCache('admin', exitingKey);
@@ -797,7 +923,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     hasLoadedAssignmentsRef.current = false;
     assignmentsListRef.current = [];
     setAssignmentsList([]);
+    adminSubmissionsRef.current = {};
     setAdminSubmissions({});
+    adminRosterRef.current = [];
     setAdminRoster([]);
     setRegisteredStudents([]);
     setEditingAssignment(null);
@@ -824,48 +952,58 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   // Handle Revert to Factory Defaults
   const handleResetToDefaults = async () => {
+    if (isPublishingLiveRef.current) return;
     curriculumMutationEpochRef.current += 1;
     setConfirmResetOpen(false);
+    isPublishingLiveRef.current = true;
     setIsPublishingLive(true);
-    const cloudRes = await resetCurriculumToDefaultCloud();
-    setIsPublishingLive(false);
-    refreshCurriculum();
-    setNotification(
-      cloudRes.success
-        ? { message: '✓ Currículo restablecido a los valores oficiales de fábrica y sincronizado.', type: 'success' }
-        : { message: `Reset locally, cloud sync failed: ${cloudRes.error || 'Unknown error'}`, type: 'error' }
-    );
+    try {
+      const cloudRes = await resetCurriculumToDefaultCloud();
+      refreshCurriculum();
+      setNotification(
+        cloudRes.success
+          ? { message: '✓ Currículo restablecido a los valores oficiales de fábrica y sincronizado.', type: 'success' }
+          : { message: `Cloud reset failed: ${cloudRes.error || 'Unknown error'}`, type: 'error' }
+      );
+    } finally {
+      isPublishingLiveRef.current = false;
+      setIsPublishingLive(false);
+    }
   };
 
   // Handle Publish Live to Cloud
   const handlePublishLive = async () => {
+    if (isPublishingLiveRef.current) return;
     const active = getActiveCurriculum();
-    if (areJsonValuesEqual(active, getFactoryDefaultCities())) {
-      curriculumMutationEpochRef.current += 1;
-      setIsPublishingLive(true);
-      const resetRes = await resetCurriculumToDefaultCloud();
-      setIsPublishingLive(false);
-      refreshCurriculum();
-      setNotification(
-        resetRes.success
-          ? { message: '✓ Curriculum matches factory defaults and cloud overrides were cleared.', type: 'success' }
-          : { message: `Reset locally, cloud sync failed: ${resetRes.error || 'Unknown error'}`, type: 'error' }
-      );
-      return;
-    }
+    curriculumMutationEpochRef.current += 1;
+    isPublishingLiveRef.current = true;
     setIsPublishingLive(true);
-    const res = await syncCurriculumToCloud(active);
-    setIsPublishingLive(false);
-    if (res.success) {
-      setNotification({
-        message: '✓ Published live! All users will now see your updated curriculum.',
-        type: 'success'
-      });
-    } else {
-      setNotification({
-        message: `Cloud sync failed: ${res.error || 'Unknown error'}`,
-        type: 'error'
-      });
+    try {
+      if (areJsonValuesEqual(active, getFactoryDefaultCities())) {
+        const resetRes = await resetCurriculumToDefaultCloud();
+        refreshCurriculum();
+        setNotification(
+          resetRes.success
+            ? { message: '✓ Curriculum matches factory defaults and cloud overrides were cleared.', type: 'success' }
+            : { message: `Cloud reset failed: ${resetRes.error || 'Unknown error'}`, type: 'error' }
+        );
+        return;
+      }
+      const res = await syncCurriculumToCloud(active);
+      if (res.success) {
+        setNotification({
+          message: '✓ Published live! All users will now see your updated curriculum.',
+          type: 'success'
+        });
+      } else {
+        setNotification({
+          message: `Cloud sync failed: ${res.error || 'Unknown error'}`,
+          type: 'error'
+        });
+      }
+    } finally {
+      isPublishingLiveRef.current = false;
+      setIsPublishingLive(false);
     }
   };
 
@@ -891,22 +1029,38 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (isPublishingLiveRef.current) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
 
     const reader = new FileReader();
+    reader.onerror = () => {
+      setNotification({
+        message: 'Failed to read the selected JSON file.',
+        type: 'error'
+      });
+    };
     reader.onload = async (event) => {
+      if (isPublishingLiveRef.current) return;
       const content = event.target?.result as string;
-      const res = importCurriculumJson(content);
+      const res = importCurriculumJson(content, { skipAutoSync: true });
       if (res.success) {
         curriculumMutationEpochRef.current += 1;
         refreshCurriculum();
+        isPublishingLiveRef.current = true;
         setIsPublishingLive(true);
-        const cloudRes = await syncCurriculumToCloud(getActiveCurriculum());
-        setIsPublishingLive(false);
-        setNotification(
-          cloudRes.success
-            ? { message: '✓ Currículo importado y publicado en vivo.', type: 'success' }
-            : { message: `Imported locally, cloud sync failed: ${cloudRes.error || 'Unknown error'}`, type: 'error' }
-        );
+        try {
+          const cloudRes = await syncCurriculumToCloud(getActiveCurriculum());
+          setNotification(
+            cloudRes.success
+              ? { message: '✓ Currículo importado y publicado en vivo.', type: 'success' }
+              : { message: `Imported locally, cloud sync failed: ${cloudRes.error || 'Unknown error'}`, type: 'error' }
+          );
+        } finally {
+          isPublishingLiveRef.current = false;
+          setIsPublishingLive(false);
+        }
       } else {
         setNotification({
           message: res.error || 'Error al importar currículo.',
@@ -1005,6 +1159,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       return;
     }
 
+    if (isPublishingLiveRef.current) return;
     curriculumMutationEpochRef.current += 1;
     const saveRes = saveQuestion(selectedCity.id, selectedLevel.id, preparedQuestion, { skipAutoSync: true });
     if (saveRes.valid) {
@@ -1013,21 +1168,26 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       keywordsTouchedByTeacherRef.current = false;
       setKeywordsTouchedByTeacher(false);
       setQuestionFormErrors([]);
+      isPublishingLiveRef.current = true;
       setIsPublishingLive(true);
-      const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
-      setIsPublishingLive(false);
-      if (syncRes.success) {
-        setNotification({
-          message: isNewQuestion
-            ? '✓ Nueva pregunta añadida y publicada en vivo.'
-            : '✓ Pregunta actualizada y sincronizada en vivo.',
-          type: 'success'
-        });
-      } else {
-        setNotification({
-          message: `Saved locally, but cloud sync failed: ${syncRes.error || 'Unknown error'}`,
-          type: 'error'
-        });
+      try {
+        const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
+        if (syncRes.success) {
+          setNotification({
+            message: isNewQuestion
+              ? '✓ Nueva pregunta añadida y publicada en vivo.'
+              : '✓ Pregunta actualizada y sincronizada en vivo.',
+            type: 'success'
+          });
+        } else {
+          setNotification({
+            message: `Saved locally, but cloud sync failed: ${syncRes.error || 'Unknown error'}`,
+            type: 'error'
+          });
+        }
+      } finally {
+        isPublishingLiveRef.current = false;
+        setIsPublishingLive(false);
       }
     } else {
       setQuestionFormErrors(saveRes.errors);
@@ -1037,20 +1197,25 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   // Delete Question Action
   const handleDeleteQuestion = async (questionId: string) => {
-    if (!selectedCity || !selectedLevel) return;
+    if (!selectedCity || !selectedLevel || isPublishingLiveRef.current) return;
     if (window.confirm('¿Estás seguro de eliminar esta pregunta?')) {
       curriculumMutationEpochRef.current += 1;
       const ok = deleteQuestion(selectedCity.id, selectedLevel.id, questionId, { skipAutoSync: true });
       if (ok) {
         refreshCurriculum();
+        isPublishingLiveRef.current = true;
         setIsPublishingLive(true);
-        const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
-        setIsPublishingLive(false);
-        setNotification(
-          syncRes.success
-            ? { message: '✓ Pregunta eliminada y sincronizada en vivo.', type: 'info' }
-            : { message: `Deleted locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
-        );
+        try {
+          const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
+          setNotification(
+            syncRes.success
+              ? { message: '✓ Pregunta eliminada y sincronizada en vivo.', type: 'info' }
+              : { message: `Deleted locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
+          );
+        } finally {
+          isPublishingLiveRef.current = false;
+          setIsPublishingLive(false);
+        }
       }
     }
   };
@@ -1058,7 +1223,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   // Save Level Action
   const handleSaveLevelSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingLevel || !selectedCity) return;
+    if (!editingLevel || !selectedCity || isPublishingLiveRef.current) return;
 
     const validation = validateLevel(editingLevel);
     if (!validation.valid) {
@@ -1073,14 +1238,19 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       setSelectedLevelId(editingLevel.id);
       setEditingLevel(null);
       setLevelFormErrors([]);
+      isPublishingLiveRef.current = true;
       setIsPublishingLive(true);
-      const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
-      setIsPublishingLive(false);
-      setNotification(
-        syncRes.success
-          ? { message: isNewLevel ? '✓ Nuevo nivel creado y publicado en vivo.' : '✓ Nivel actualizado y publicado en vivo.', type: 'success' }
-          : { message: `Level saved locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
-      );
+      try {
+        const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
+        setNotification(
+          syncRes.success
+            ? { message: isNewLevel ? '✓ Nuevo nivel creado y publicado en vivo.' : '✓ Nivel actualizado y publicado en vivo.', type: 'success' }
+            : { message: `Level saved locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
+        );
+      } finally {
+        isPublishingLiveRef.current = false;
+        setIsPublishingLive(false);
+      }
     } else {
       setLevelFormErrors(saveRes.errors);
     }
@@ -1088,7 +1258,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   // Delete Level Action
   const handleDeleteLevel = async (levelId: string) => {
-    if (!selectedCity) return;
+    if (!selectedCity || isPublishingLiveRef.current) return;
     if (selectedCity.levels.length <= 1) {
       alert('Una ciudad debe tener al menos un nivel.');
       return;
@@ -1100,14 +1270,19 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         refreshCurriculum();
         const firstRemaining = selectedCity.levels.find(l => l.id !== levelId);
         if (firstRemaining) setSelectedLevelId(firstRemaining.id);
+        isPublishingLiveRef.current = true;
         setIsPublishingLive(true);
-        const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
-        setIsPublishingLive(false);
-        setNotification(
-          syncRes.success
-            ? { message: '✓ Nivel eliminado y sincronizado en vivo.', type: 'info' }
-            : { message: `Deleted locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
-        );
+        try {
+          const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
+          setNotification(
+            syncRes.success
+              ? { message: '✓ Nivel eliminado y sincronizado en vivo.', type: 'info' }
+              : { message: `Deleted locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
+          );
+        } finally {
+          isPublishingLiveRef.current = false;
+          setIsPublishingLive(false);
+        }
       }
     }
   };
@@ -1278,7 +1453,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
             <button
               onClick={() => setConfirmResetOpen(true)}
-              className="px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-800 text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer"
+              disabled={isPublishingLive}
+              className="px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-800 text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer disabled:opacity-50"
               title="Reset all curriculum to factory defaults"
             >
               <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
@@ -1296,7 +1472,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#F2ECE1] text-[#24140E] text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer"
+              disabled={isPublishingLive}
+              className="px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#F2ECE1] text-[#24140E] text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer disabled:opacity-50"
               title="Upload JSON backup"
             >
               <Upload className="w-3.5 h-3.5 text-blue-600" />
@@ -1623,8 +1800,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                         </button>
 
                         <button
+                          disabled={isPublishingLive}
                           onClick={() => handleDeleteQuestion(q.id)}
-                          className="p-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 transition cursor-pointer"
+                          className="p-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 transition cursor-pointer disabled:opacity-50"
                           title="Eliminar pregunta"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1778,8 +1956,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                         </button>
 
                         <button
+                          disabled={isPublishingLive}
                           onClick={() => handleDeleteLevel(lvl.id)}
-                          className="p-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 transition cursor-pointer"
+                          className="p-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 transition cursor-pointer disabled:opacity-50"
                           title="Eliminar nivel"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -2041,15 +2220,14 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                   </h4>
                 </div>
                 <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(`-- Enforce RLS on Player Progress (Backend Service Role Only)
-alter table public.player_progress enable row level security;
-revoke all on public.player_progress from anon, authenticated;
-
-drop policy if exists "Users own progress" on public.player_progress;
-create policy "Users own progress" on public.player_progress
-  for all using (auth.role() = 'service_role');`);
-                    setNotification({ message: '✓ SQL copiado al portapapeles', type: 'success' });
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(RLS_SQL);
+                      setNotification({ message: '✓ SQL copiado al portapapeles', type: 'success' });
+                    } catch {
+                      setNotification({ message: 'Could not copy SQL to clipboard. Please copy it manually.', type: 'error' });
+                    }
                   }}
                   className="px-3 py-1 bg-white/10 hover:bg-white/20 rounded-xl text-xs font-mono font-bold transition cursor-pointer"
                 >
@@ -2058,29 +2236,7 @@ create policy "Users own progress" on public.player_progress
               </div>
 
               <pre className="text-xs font-mono bg-black/40 p-4 rounded-xl overflow-x-auto text-[#EADFCF] leading-relaxed">
-{`-- 1. Habilitar RLS en todas las tablas y revocar acceso directo al cliente
-alter table public.player_progress enable row level security;
-alter table public.gemini_rate_limits enable row level security;
-revoke all on public.player_progress from anon, authenticated;
-
--- 2. Política estricta: solo el backend (service_role) opera sobre player_progress
-drop policy if exists "Aislamiento de Jugador" on public.player_progress;
-create policy "Aislamiento de Jugador" on public.player_progress
-  for all
-  using (auth.role() = 'service_role');
-
--- 3. Tabla para currículo personalizado y tareas (exclusivo para service_role / Admin)
-create table if not exists public.curriculum_content (
-  id text primary key default 'active_curriculum',
-  data jsonb not null,
-  updated_at timestamptz default now()
-);
-
-alter table public.curriculum_content enable row level security;
-revoke all on public.curriculum_content from anon, authenticated;
-
-create policy "Escritura exclusiva admin" on public.curriculum_content
-  for all to service_role using (true);`}
+                {RLS_SQL}
               </pre>
             </div>
           </div>
@@ -2119,7 +2275,8 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                 </button>
                 <button
                   onClick={handleOpenNewAssignment}
-                  className="px-4 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  disabled={isSyncingAssignments}
+                  className="px-4 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   <Plus className="w-4 h-4" />
                   <span>New Assignment / Test</span>
@@ -2162,11 +2319,14 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                           <button
                             key={s.email}
                             type="button"
+                            disabled={isSavingRoster}
                             onMouseDown={(e) => {
                               e.preventDefault();
+                            }}
+                            onClick={() => {
                               void handleSelectSuggestedStudent(s);
                             }}
-                            className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#FAF7F2] flex items-center justify-between gap-2 cursor-pointer"
+                            className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#FAF7F2] flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50"
                           >
                             <span className="truncate">
                               <strong className="text-[#24140E]">{s.displayName}</strong>
@@ -2206,8 +2366,9 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                       <span>{email}</span>
                       <button
                         type="button"
+                        disabled={isSavingRoster}
                         onClick={() => handleRemoveRosterEmail(email)}
-                        className="text-[#8C7A6B] hover:text-rose-600 cursor-pointer"
+                        className="text-[#8C7A6B] hover:text-rose-600 cursor-pointer disabled:opacity-50"
                         title="Remove from roster"
                       >
                         <X className="w-3 h-3" />
@@ -2251,15 +2412,17 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                           </div>
                           <div className="flex items-center gap-1">
                             <button
+                              disabled={isSyncingAssignments}
                               onClick={() => handleEditAssignment(item)}
-                              className="p-1.5 rounded-lg text-[#6B584D] hover:bg-[#FAF7F2] hover:text-[#E05615] cursor-pointer"
+                              className="p-1.5 rounded-lg text-[#6B584D] hover:bg-[#FAF7F2] hover:text-[#E05615] cursor-pointer disabled:opacity-50"
                               title="Edit assignment"
                             >
                               <Edit3 className="w-4 h-4" />
                             </button>
                             <button
+                              disabled={isSyncingAssignments}
                               onClick={() => handleDeleteAssignment(item.id)}
-                              className="p-1.5 rounded-lg text-[#6B584D] hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                              className="p-1.5 rounded-lg text-[#6B584D] hover:bg-rose-50 hover:text-rose-600 cursor-pointer disabled:opacity-50"
                               title="Delete assignment"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -2782,12 +2945,14 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                   <input
                     type="text"
                     required
+                    readOnly={!isNewQuestion}
                     value={editingQuestion.id}
                     onChange={(e) => {
+                      if (!isNewQuestion) return;
                       const val = e.target.value;
                       setEditingQuestion(prev => (prev ? { ...prev, id: val } : prev));
                     }}
-                    className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-xs font-mono"
+                    className={`w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-xs font-mono ${!isNewQuestion ? 'opacity-70 cursor-not-allowed' : ''}`}
                   />
                 </div>
 
@@ -2797,16 +2962,25 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                     value={editingQuestion.type}
                     onChange={(e) => {
                       const nextType = e.target.value as QuestionType;
-                      updateEditingQuestionCore((prev) => ({
-                        ...prev,
-                        type: nextType,
-                        dialogue: nextType === 'dialogue' ? prev.dialogue : undefined,
-                        sentencePieces: nextType === 'word-order' ? prev.sentencePieces : undefined,
-                        options:
+                      updateEditingQuestionCore((prev) => {
+                        const nextOptions =
                           nextType === 'multiple-choice' && (!prev.options || prev.options.length < 2)
                             ? ['', '', '', '']
-                            : prev.options
-                      }));
+                            : prev.options;
+                        const hasValidMcqAnswer =
+                          nextType !== 'multiple-choice' ||
+                          (Array.isArray(prev.correctAnswer)
+                            ? prev.correctAnswer.some(a => Boolean(a.trim()) && (nextOptions || []).includes(a))
+                            : Boolean(prev.correctAnswer?.trim()) && (nextOptions || []).includes(prev.correctAnswer));
+                        return {
+                          ...prev,
+                          type: nextType,
+                          dialogue: nextType === 'dialogue' ? prev.dialogue : undefined,
+                          sentencePieces: nextType === 'word-order' ? prev.sentencePieces : undefined,
+                          options: nextOptions,
+                          correctAnswer: hasValidMcqAnswer ? prev.correctAnswer : ''
+                        };
+                      });
                     }}
                     className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-xs font-bold"
                   >
@@ -2914,10 +3088,21 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                           <button
                             type="button"
                             onClick={() => {
-                              updateEditingQuestionCore(prev => ({
-                                ...prev,
-                                options: (prev.options || []).filter((_, i) => i !== idx)
-                              }));
+                              updateEditingQuestionCore(prev => {
+                                const opts = prev.options || [];
+                                const removed = opts[idx];
+                                const nextOpts = opts.filter((_, i) => i !== idx);
+                                const nextCorrect = Array.isArray(prev.correctAnswer)
+                                  ? prev.correctAnswer.filter(a => a !== removed)
+                                  : prev.correctAnswer === removed
+                                    ? ''
+                                    : prev.correctAnswer;
+                                return {
+                                  ...prev,
+                                  options: nextOpts,
+                                  correctAnswer: Array.isArray(nextCorrect) && nextCorrect.length === 0 ? '' : nextCorrect
+                                };
+                              });
                             }}
                             className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
                           >
@@ -3131,9 +3316,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                  disabled={isPublishingLive}
+                  className="px-5 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50"
                 >
-                  Save Changes
+                  {isPublishingLive ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>
             </form>
@@ -3175,9 +3361,13 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                   <input
                     type="text"
                     required
+                    readOnly={!isNewLevel}
                     value={editingLevel.id}
-                    onChange={(e) => setEditingLevel({ ...editingLevel, id: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-xs font-mono"
+                    onChange={(e) => {
+                      if (!isNewLevel) return;
+                      setEditingLevel({ ...editingLevel, id: e.target.value });
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-xs font-mono ${!isNewLevel ? 'opacity-70 cursor-not-allowed' : ''}`}
                   />
                 </div>
 
@@ -3276,9 +3466,10 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                  disabled={isPublishingLive}
+                  className="px-5 py-2 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50"
                 >
-                  Save Level
+                  {isPublishingLive ? 'Saving...' : 'Save Level'}
                 </button>
               </div>
             </form>
@@ -3313,10 +3504,11 @@ create policy "Escritura exclusiva admin" on public.curriculum_content
                 Cancel
               </button>
               <button
+                disabled={isPublishingLive}
                 onClick={handleResetToDefaults}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50"
               >
-                Yes, Reset All
+                {isPublishingLive ? 'Resetting...' : 'Yes, Reset All'}
               </button>
             </div>
           </div>

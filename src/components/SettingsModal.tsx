@@ -50,8 +50,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       await importSaveFile(file);
       setImportStatus('¡Progreso importado con éxito!');
       setTimeout(() => setImportStatus(null), 3000);
-    } catch (err) {
+    } catch {
       setImportStatus('Error: El archivo no es un progreso válido.');
+    } finally {
+      e.target.value = '';
     }
   };
 

@@ -213,8 +213,10 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
 
               <div className="flex justify-end space-x-2 pt-2">
                 <button
+                  type="button"
                   onClick={handleCheckPractice}
-                  className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#E05615] via-[#EA580C] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] text-white font-black text-xs sm:text-sm shadow-md transition-all"
+                  disabled={!practiceAnswer.trim() || (practiceFeedback.show && practiceFeedback.isCorrect)}
+                  className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#E05615] via-[#EA580C] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-xs sm:text-sm shadow-md transition-all cursor-pointer"
                 >
                   Comprobar Repaso
                 </button>

@@ -22,18 +22,20 @@ function parseValidatedEvent(raw: any, targetEmail: string): AdminControlEvent |
   return { email, action, ts };
 }
 
-async function verifySessionWithServer(): Promise<boolean> {
-  if (typeof fetch !== 'function') return false;
+async function verifySessionWithServer(): Promise<'valid' | 'unauthorized' | 'error'> {
+  if (typeof fetch !== 'function') return 'unauthorized';
   try {
     const res = await fetch('/api/admin/session', {
       method: 'GET',
-      credentials: 'include'
+      credentials: 'include',
+      cache: 'no-store'
     });
-    if (!res.ok) return false;
+    if (res.status === 401 || res.status === 403) return 'unauthorized';
+    if (!res.ok) return 'error';
     const data = await res.json().catch(() => null);
-    return data?.authenticated === true;
+    return data?.authenticated === true ? 'valid' : 'unauthorized';
   } catch {
-    return false;
+    return 'error';
   }
 }
 
@@ -68,7 +70,7 @@ export async function notifySubAdminChange(email: string, action: AdminControlAc
 export function subscribeSubAdminChanges(
   currentAdminEmail: string | null,
   onEvent: (event: AdminControlEvent) => void,
-  verifyServerFn: () => Promise<boolean> = verifySessionWithServer
+  verifyServerFn: () => Promise<boolean | 'valid' | 'unauthorized' | 'error'> = verifySessionWithServer
 ): () => void {
   const targetEmail = (currentAdminEmail || '').trim().toLowerCase();
 
@@ -78,13 +80,23 @@ export function subscribeSubAdminChanges(
 
     const isVitest = typeof process !== 'undefined' && Boolean(process?.env?.VITEST);
     if (!isVitest || verifyServerFn !== verifySessionWithServer) {
-      const stillValid = await verifyServerFn().catch(() => false);
-      // Drop spoofed 'revoked' notifications when the authoritative backend says session is active,
-      // and convert forged 'updated' notifications when session is actually invalid.
-      if (evt.action === 'revoked' && stillValid) {
+      const checkResult = await verifyServerFn().catch(() => 'error' as const);
+      const status: 'valid' | 'unauthorized' | 'error' =
+        checkResult === true
+          ? 'valid'
+          : checkResult === false
+            ? 'unauthorized'
+            : checkResult;
+      if (status === 'error') {
+        // Ignore transient backend/network errors instead of triggering a false revocation kickout
         return;
       }
-      if (evt.action === 'updated' && !stillValid) {
+      // Drop spoofed 'revoked' notifications when the authoritative backend says session is active,
+      // and convert forged 'updated' notifications when session is actually unauthorized.
+      if (evt.action === 'revoked' && status === 'valid') {
+        return;
+      }
+      if (evt.action === 'updated' && status === 'unauthorized') {
         onEvent({ email: evt.email, action: 'revoked', ts: Date.now() });
         return;
       }

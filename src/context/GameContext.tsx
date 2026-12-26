@@ -299,7 +299,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Spend 500 coins to get 1 life immediately (up to max 3)
   const refillLivesWithCoins = useCallback((): { success: boolean; error?: string } => {
-    const currentLives = typeof progress.stats.lives === 'number' ? progress.stats.lives : 3;
+    const snap = progressRef.current;
+    const currentLives = typeof snap.stats.lives === 'number' ? snap.stats.lives : 3;
     if (currentLives >= 3) {
       return {
         success: false,
@@ -307,15 +308,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    if (progress.stats.coins < LIFE_REFILL_COIN_COST) {
+    if (snap.stats.coins < LIFE_REFILL_COIN_COST) {
       return {
         success: false,
-        error: `No tienes suficientes monedas (necesitas ${LIFE_REFILL_COIN_COST} 🪙, tienes ${progress.stats.coins} 🪙).`
+        error: `No tienes suficientes monedas (necesitas ${LIFE_REFILL_COIN_COST} 🪙, tienes ${snap.stats.coins} 🪙).`
       };
     }
 
     setProgress(prev => {
       const cur = typeof prev.stats.lives === 'number' ? prev.stats.lives : 3;
+      if (cur >= 3 || prev.stats.coins < LIFE_REFILL_COIN_COST) {
+        return prev;
+      }
       const nextLives = Math.min(3, cur + 1);
       return {
         ...prev,
@@ -331,7 +335,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     soundService.playLevelComplete();
     return { success: true };
-  }, [progress.stats.coins, progress.stats.lives]);
+  }, []);
 
   // Save progress whenever it updates (immediate to local storage, debounced 800ms to Supabase cloud)
   const lastLocalWriteAtRef = useRef(0);
@@ -780,8 +784,26 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     scorePercent: number
   ): { passed: boolean; unlockedNextCityId?: string; bonusCoins: number } => {
     const passed = scorePercent >= REWARD_CONFIG.BOSS_MASTERY_THRESHOLD_PERCENT;
+    const snap = progressRef.current;
     let unlockedNextCityId: string | undefined;
     let bonusCoins = 0;
+
+    if (passed) {
+      const cityObj = getCityById(cityId);
+      const cityCompletedCount = cityObj ? cityObj.levels.filter(l => Boolean(snap.completedLevels[l.id])).length : 0;
+      const requiredLevelsCount = cityObj && cityObj.levels.length > 0 ? cityObj.levels.length : 10;
+      const previouslyPassed = Boolean(snap.completedBosses[cityId]?.passed);
+
+      if (cityCompletedCount >= requiredLevelsCount || previouslyPassed) {
+        const nextCity = getNextCity(cityId);
+        if (nextCity && !snap.unlockedCityIds.includes(nextCity.id)) {
+          unlockedNextCityId = nextCity.id;
+        }
+        if (!snap.rewardedCityCompletionIds.includes(cityId)) {
+          bonusCoins = REWARD_CONFIG.CITY_COMPLETION_BONUS_COINS;
+        }
+      }
+    }
 
     setProgress(prev => {
       const completedBosses = {
@@ -799,24 +821,19 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let newXp = prev.stats.xp;
 
       if (passed) {
-        // Enforce that all levels of this city are completed before unlocking next city
         const cityObj = getCityById(cityId);
         const cityCompletedCount = cityObj ? cityObj.levels.filter(l => Boolean(prev.completedLevels[l.id])).length : 0;
         const requiredLevelsCount = cityObj && cityObj.levels.length > 0 ? cityObj.levels.length : 10;
         const previouslyPassed = Boolean(prev.completedBosses[cityId]?.passed);
 
         if (cityCompletedCount >= requiredLevelsCount || previouslyPassed) {
-          // Unlock next city if exists
           const nextCity = getNextCity(cityId);
           if (nextCity && !unlockedCityIds.includes(nextCity.id)) {
             unlockedCityIds.push(nextCity.id);
-            unlockedNextCityId = nextCity.id;
           }
 
-          // City completion bonus (500 coins)
           if (!rewardedCities.includes(cityId)) {
-            bonusCoins = REWARD_CONFIG.CITY_COMPLETION_BONUS_COINS;
-            newCoins += bonusCoins;
+            newCoins += REWARD_CONFIG.CITY_COMPLETION_BONUS_COINS;
             rewardedCities.push(cityId);
           }
 
@@ -824,7 +841,6 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      // Check achievements
       const achievements = { ...prev.achievements };
       if (passed) {
         achievements[`boss_${cityId}`] = new Date().toISOString();
@@ -869,16 +885,22 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { passed, unlockedNextCityId, bonusCoins };
   }, []);
 
-  // Mark mistake as mastered in spaced review notebook
+  // Mark mistake as mastered in spaced review notebook (awards +25 XP only once per mistake)
   const markMistakeMastered = useCallback((questionId: string) => {
+    let newlyMastered = false;
     setProgress(prev => {
-      const incorrectMap = { ...prev.incorrectQuestions };
-      if (incorrectMap[questionId]) {
-        incorrectMap[questionId] = {
-          ...incorrectMap[questionId],
-          mastered: true
-        };
+      const existing = prev.incorrectQuestions[questionId];
+      if (!existing || existing.mastered) {
+        return prev;
       }
+      newlyMastered = true;
+      const incorrectMap = {
+        ...prev.incorrectQuestions,
+        [questionId]: {
+          ...existing,
+          mastered: true
+        }
+      };
       return {
         ...prev,
         stats: {
@@ -888,7 +910,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         incorrectQuestions: incorrectMap
       };
     });
-    soundService.playCorrect();
+    if (newlyMastered || !progressRef.current.incorrectQuestions[questionId]?.mastered) {
+      soundService.playCorrect();
+    }
   }, []);
 
   // Visit festival stall
@@ -995,16 +1019,31 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, []);
 
-  // Reset all progress
+  // Reset all progress while preserving authenticated student identity
   const resetAllProgress = useCallback(() => {
     const fresh = storageService.resetProgress();
-    setProgress(fresh);
-    setCurrentScreen('welcome');
+    const prevProfile = progressRef.current?.profile;
+    const preserved = currentUserEmail
+      ? {
+          ...fresh,
+          profile: {
+            ...fresh.profile,
+            id: prevProfile?.id || '',
+            email: currentUserEmail,
+            displayName: prevProfile?.displayName || currentUserEmail.split('@')[0] || 'Viajero',
+            isGuest: false,
+            tutorialCompleted: true,
+            onboardingStep: 5
+          }
+        }
+      : fresh;
+    setProgress(reconcileProgression(preserved));
+    setCurrentScreen(currentUserEmail ? 'world-map' : 'welcome');
     setActiveCityId(null);
     setActiveLevelId(null);
     setActiveBossCityId(null);
     setIsFestivalOpen(false);
-  }, []);
+  }, [currentUserEmail]);
 
   // Export progress
   const exportSaveFile = useCallback(() => {
@@ -1014,7 +1053,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Import progress
   const importSaveFile = useCallback(async (file: File) => {
     const loaded = await storageService.importProgress(file);
-    setProgress(loaded);
+    setProgress(reconcileProgression(loaded));
   }, []);
 
   return (

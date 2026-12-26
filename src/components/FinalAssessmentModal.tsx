@@ -69,7 +69,12 @@ export const FinalAssessmentModal: React.FC<FinalAssessmentModalProps> = ({ onCl
       } else {
         const parts = answers[currentQ.id].split(' ');
         setConstructedWords(parts);
-        setAvailableWords(currentQ.sentencePieces.filter(w => !parts.includes(w)));
+        const remaining = [...currentQ.sentencePieces];
+        for (const p of parts) {
+          const idx = remaining.indexOf(p);
+          if (idx !== -1) remaining.splice(idx, 1);
+        }
+        setAvailableWords(remaining);
       }
     }
   }, [currentIndex, currentQ.id]);

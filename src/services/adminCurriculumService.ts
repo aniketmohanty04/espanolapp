@@ -192,6 +192,12 @@ export function validateQuestion(q: Partial<Question>): ValidationResult {
       const emptyOption = q.options.some(opt => !opt || !opt.trim());
       if (emptyOption) {
         errors.push('Todas las opciones de respuesta deben tener texto.');
+      } else if (q.correctAnswer) {
+        const trimmedOpts = new Set(q.options.map(o => o.trim()));
+        const answers = Array.isArray(q.correctAnswer) ? q.correctAnswer : [q.correctAnswer];
+        if (answers.some(a => !trimmedOpts.has(String(a || '').trim()))) {
+          errors.push('La respuesta correcta debe coincidir con una de las opciones.');
+        }
       }
     }
   }
@@ -584,13 +590,13 @@ export function resetCurriculumToDefault(options?: { skipAutoSync?: boolean }): 
 }
 
 export async function resetCurriculumToDefaultCloud(): Promise<{ success: boolean; error?: string }> {
-  resetCurriculumToDefault({ skipAutoSync: true });
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return { success: false, error: 'Browser fetch unavailable' };
   }
   try {
     const res = await fetch('/api/admin/curriculum', { method: 'DELETE', credentials: 'include' });
     if (res.ok) {
+      resetCurriculumToDefault({ skipAutoSync: true });
       broadcastCurriculumSyncSignal('curriculum');
       return { success: true };
     }
@@ -618,7 +624,10 @@ export function exportCurriculumJson(): string {
 /**
  * Imports a curriculum snapshot JSON string with strict structural and schema verification.
  */
-export function importCurriculumJson(jsonString: string): { success: boolean; error?: string } {
+export function importCurriculumJson(
+  jsonString: string,
+  options?: { skipAutoSync?: boolean }
+): { success: boolean; error?: string } {
   try {
     const parsed = JSON.parse(jsonString);
     if (!parsed || typeof parsed !== 'object') {
@@ -626,17 +635,22 @@ export function importCurriculumJson(jsonString: string): { success: boolean; er
     }
 
     const cities = Array.isArray(parsed) ? parsed : parsed.cities;
-    if (!Array.isArray(cities) || cities.length === 0) {
+    if (!Array.isArray(cities) || cities.length === 0 || cities.length > 30) {
       return { success: false, error: 'El archivo no contiene un catálogo de ciudades válido.' };
     }
 
-    // Verify key fields in at least the first city
-    const first = cities[0];
-    if (!first.id || !first.name || !Array.isArray(first.levels)) {
-      return { success: false, error: 'La estructura de ciudades y niveles no coincide con el esquema de ¡Aventura Española!.' };
+    for (const c of cities) {
+      if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !c.id.trim() || typeof c.name !== 'string' || !c.name.trim() || !Array.isArray(c.levels)) {
+        return { success: false, error: 'La estructura de ciudades y niveles no coincide con el esquema de ¡Aventura Española!.' };
+      }
+      for (const lvl of c.levels) {
+        if (!lvl || typeof lvl !== 'object' || typeof lvl.id !== 'string' || !lvl.id.trim() || typeof lvl.title !== 'string' || !Array.isArray(lvl.questions)) {
+          return { success: false, error: `Estructura de nivel no válida en ${c.name}.` };
+        }
+      }
     }
 
-    saveCustomCurriculum(cities, 'imported_json');
+    saveCustomCurriculum(cities, 'imported_json', options);
     return { success: true };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Error desconocido al procesar el archivo.';

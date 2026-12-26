@@ -184,6 +184,9 @@ describe('Admin Portal & Security Test Suite', () => {
       const updatedQ: Question = {
         ...firstQ,
         prompt: '¡Enunciado modificado por el profesor admin!',
+        options: firstQ.type === 'multiple-choice' && firstQ.options
+          ? [...firstQ.options.slice(0, -1), 'Respuesta nueva']
+          : firstQ.options,
         correctAnswer: 'Respuesta nueva'
       };
 

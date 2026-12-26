@@ -59,7 +59,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
   const [activeAssignmentId, setActiveAssignmentId] = useState<string | null>(null);
   const [draftAnswers, setDraftAnswers] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<{ assignmentId: string; message: string } | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -217,6 +217,12 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
       autoTotal: autoTotal > 0 ? autoTotal : undefined
     };
 
+    const submittedId = activeAssignment.id;
+    if (getStatus(activeAssignment) !== 'open') {
+      setSubmitError({ assignmentId: submittedId, message: 'This assignment is not currently open for submission.' });
+      return;
+    }
+
     setIsSubmitting(true);
     const res = await submitAssignmentToCloud(sub);
     setIsSubmitting(false);
@@ -224,16 +230,25 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
     if (res.success) {
       const finalSub = res.submission || sub;
       saveStudentSubmission(userKey, finalSub);
-      setSubmissions(prev => ({ ...prev, [activeAssignment.id]: finalSub }));
+      setSubmissions(prev => ({ ...prev, [submittedId]: finalSub }));
+      setSubmitError(prev => (prev?.assignmentId === submittedId ? null : prev));
     } else {
-      setSubmitError(res.error || 'Could not submit assignment. Please try again.');
+      setSubmitError({
+        assignmentId: submittedId,
+        message: res.error || 'Could not submit assignment. Please try again.'
+      });
       void loadStudentAssignmentsBundle(effectiveEmail || undefined).then((bundle) => {
         setAssignments(bundle.assignments);
         setSubmissions(bundle.submissions);
-        if (!bundle.assignments.some((a) => a.id === activeAssignment.id)) {
-          setActiveAssignmentId(null);
-          setDraftAnswers({});
-        }
+        setActiveAssignmentId((prev) => {
+          if (!prev) return null;
+          const stillExists = bundle.assignments.some((a) => a.id === prev);
+          if (!stillExists) {
+            setDraftAnswers({});
+            return null;
+          }
+          return prev;
+        });
       });
     }
   };
@@ -389,9 +404,9 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
             </p>
           </div>
 
-          {submitError && (
+          {submitError && submitError.assignmentId === activeAssignment.id && (
             <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">
-              {submitError}
+              {submitError.message}
             </div>
           )}
 
@@ -409,10 +424,11 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
           <form onSubmit={handleSubmit} className="space-y-5">
             {activeAssignment.questions.map((q, idx) => {
               const currentSub = submissions[activeAssignment.id];
-              const isLocked = getStatus(activeAssignment) === 'closed' || Boolean(currentSub);
+              const isLocked = isSubmitting || getStatus(activeAssignment) === 'closed' || Boolean(currentSub);
+              const displayedValue = currentSub?.answers?.[q.id] ?? draftAnswers[q.id] ?? '';
               const qResult = currentSub?.questionResults?.[q.id];
               const isAutoGraded = Boolean(currentSub && (q.type === 'mcq' || q.type === 'fill') && q.correctAnswer);
-              const givenVal = (currentSub?.answers?.[q.id] ?? draftAnswers[q.id] ?? '').trim();
+              const givenVal = displayedValue.trim();
               const isCorrect = qResult
                 ? qResult.isCorrect
                 : isAutoGraded
@@ -451,7 +467,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
                   {q.type === 'mcq' && Array.isArray(q.options) && q.options.length > 0 ? (
                     <div className="space-y-2">
                       {q.options.map((opt, optIdx) => {
-                        const isSelected = draftAnswers[q.id] === opt;
+                        const isSelected = displayedValue === opt;
                         const isExpectedOpt = Boolean(
                           currentSub &&
                           q.correctAnswer &&
@@ -496,7 +512,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
                     <input
                       type="text"
                       disabled={isLocked}
-                      value={draftAnswers[q.id] || ''}
+                      value={displayedValue}
                       onChange={e => setDraftAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
                       placeholder="Type your answer..."
                       className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5C7B5] bg-white text-sm"
@@ -505,7 +521,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
                     <textarea
                       rows={3}
                       disabled={isLocked}
-                      value={draftAnswers[q.id] || ''}
+                      value={displayedValue}
                       onChange={e => setDraftAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
                       placeholder="Write your response..."
                       className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5C7B5] bg-white text-sm"

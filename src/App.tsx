@@ -92,6 +92,8 @@ const GameMain: React.FC = () => {
   );
   const unlockedCityIdsRef = useRef<string[]>(progress.unlockedCityIds);
   unlockedCityIdsRef.current = progress.unlockedCityIds;
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
 
   // Home view mode: editorial Journey Hub or Spain World Map
   const [homeViewMode, setHomeViewMode] = useState<'journey-hub' | 'world-map'>(() => {
@@ -102,22 +104,23 @@ const GameMain: React.FC = () => {
   });
 
   const openNextLearnTarget = () => {
-    if ((progress.stats.lives ?? 3) <= 0) {
+    const p = progressRef.current;
+    if ((p.stats.lives ?? 3) <= 0) {
       setShowOutOfLivesModal(true);
       return;
     }
-    const unlockedSet = new Set(progress.unlockedCityIds || ['madrid']);
+    const unlockedSet = new Set(p.unlockedCityIds || ['madrid']);
     const unlockedCitiesInOrder = ALL_CITIES.filter(c => unlockedSet.has(c.id));
     const fallbackCity = unlockedCitiesInOrder[unlockedCitiesInOrder.length - 1] || ALL_CITIES[0];
 
     for (const city of unlockedCitiesInOrder) {
-      const unfinished = city.levels.find(l => !progress.completedLevels[l.id]);
+      const unfinished = city.levels.find(l => !p.completedLevels[l.id]);
       if (unfinished) {
         setActiveCityId(city.id);
         setActiveLevelId(unfinished.id);
         return;
       }
-      const isBossDone = Boolean(progress.completedBosses[city.id]?.passed);
+      const isBossDone = Boolean(p.completedBosses[city.id]?.passed);
       if (!isBossDone && city.bossMission) {
         setActiveCityId(city.id);
         setActiveBossCityId(city.id);
@@ -176,6 +179,13 @@ const GameMain: React.FC = () => {
     window.addEventListener('popstate', handleAnyPopState);
     return () => window.removeEventListener('popstate', handleAnyPopState);
   }, []);
+
+  // Redirect deprecated welcome/character-creator screens via effect (never setState during render)
+  useEffect(() => {
+    if (currentUserEmail && (currentScreen === 'welcome' || currentScreen === 'character-creator')) {
+      setCurrentScreen('world-map');
+    }
+  }, [currentUserEmail, currentScreen, setCurrentScreen]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !currentUserEmail) return;
@@ -489,13 +499,14 @@ const GameMain: React.FC = () => {
   if (currentScreen === 'auth' || !currentUserEmail) {
     if (normalizedPathname === '/map' || normalizedPathname === '/verbs' || normalizedPathname === '/vocabulary' || normalizedPathname === '/quiz') {
       return (
-        <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] flex flex-col">
-          <header className="bg-white border-b border-[#E0D5C7] sticky top-0 z-30">
+        <div className="learner min-h-screen flex flex-col">
+          <header className="trip-nav sticky top-0 z-30">
             <div className="max-w-7xl mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-4">
-              <a href="/" className="font-serif font-black text-base sm:text-lg text-[#E05615]">
-                ¡Aventura Española!
+              <a href="/" className="aventura-brand" translate="no">
+                <img src="/favicon.svg" width="40" height="38" alt="" />
+                Aventura Española
               </a>
-              <nav aria-label="Public Navigation" className="hidden md:flex items-center gap-4 text-xs font-bold text-[#4A3B32]">
+              <nav aria-label="Public Navigation" className="trip-nav-links hidden lg:flex items-center">
                 <a href="/map" className="hover:text-[#E05615]">Map</a>
                 <a href="/verbs" className="hover:text-[#E05615]">Verbs</a>
                 <a href="/vocabulary" className="hover:text-[#E05615]">Vocabulary</a>
@@ -504,9 +515,9 @@ const GameMain: React.FC = () => {
               </nav>
               <a
                 href="/"
-                className="px-4 py-1.5 rounded-full bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold shadow-xs transition"
+                className="trip-login"
               >
-                Sign In / Register
+                Sign in / Register
               </a>
             </div>
           </header>
@@ -557,7 +568,6 @@ const GameMain: React.FC = () => {
      Bypasses personalization so players go straight to progress
      ======================================================== */
   if (currentScreen === 'welcome' || currentScreen === 'character-creator') {
-    setCurrentScreen('world-map');
     return null;
   }
 
@@ -584,7 +594,7 @@ const GameMain: React.FC = () => {
      Where logged in clients resume their progress
      ======================================================== */
   return (
-    <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] flex flex-col font-sans selection:bg-[#E05615] selection:text-white">
+    <div className="learner min-h-screen flex flex-col font-sans selection:bg-[#E05615] selection:text-white">
       {/* Top Navbar */}
       <Navbar
         onOpenHub={() => {
@@ -791,6 +801,7 @@ const GameMain: React.FC = () => {
           bossMission={activeBossCity.bossMission}
           cityName={activeBossCity.name}
           totalCityLevels={activeBossCity.levels.length}
+          levelIds={activeBossCity.levels.map(l => l.id)}
           onClose={() => setActiveBossCityId(null)}
           onSuccess={(unlockedNextCityId) => {
             const completedName = activeBossCity.name;

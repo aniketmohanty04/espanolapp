@@ -5,7 +5,7 @@
  * Structured master-detail layout matching the ¡Aventura Española! editorial design system.
  */
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
 import {
   areJsonValuesEqual,
@@ -102,17 +102,26 @@ async function saLogin(username: string, password: string): Promise<{ success: b
   }
 }
 
-async function saSession(): Promise<boolean> {
+async function saSession(): Promise<'valid' | 'unauthorized' | 'error'> {
   try {
-    const res = await fetch(`${BASE}?action=session`, { credentials: 'include' });
-    return res.ok;
+    const res = await fetch(`${BASE}?action=session`, {
+      credentials: 'include',
+      cache: 'no-store'
+    });
+    if (res.ok) return 'valid';
+    if (res.status === 401 || res.status === 403) return 'unauthorized';
+    return 'error';
   } catch {
-    return false;
+    return 'error';
   }
 }
 
 async function saLogout(): Promise<void> {
-  await fetch(`${BASE}?action=logout`, { method: 'POST', credentials: 'include' });
+  try {
+    await fetch(`${BASE}?action=logout`, { method: 'POST', credentials: 'include' });
+  } catch {
+    // Best-effort server cookie clear; always clear client state
+  }
 }
 
 async function saDashboard(): Promise<
@@ -261,17 +270,40 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     setShowResetStudentModal(true);
   };
 
+  const dashboardEpochRef = useRef<number>(0);
+
   useEffect(() => {
-    saSession().then((ok) => setPhase(ok ? 'dashboard' : 'login'));
+    let active = true;
+    saSession().then((status) => {
+      if (!active) return;
+      if (status === 'valid') {
+        setPhase('dashboard');
+      } else {
+        if (status === 'error') {
+          setLoginError('Unable to reach server to verify session. Please sign in or try again.');
+        }
+        setPhase('login');
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const loadDashboard = useCallback(async (silent = false) => {
+    const reqEpoch = dashboardEpochRef.current;
     if (!silent) setDataLoading(true);
     const result = await saDashboard();
+    if (dashboardEpochRef.current !== reqEpoch) {
+      if (!silent) setDataLoading(false);
+      return;
+    }
     if (result.ok) {
       setDataError('');
       setData(result.data);
     } else if (result.unauthorized) {
+      setData(null);
+      setSelectedAdminEmail(null);
       setDataError('Session expired or unauthorized. Please sign in again.');
       setPhase('login');
     } else {
@@ -332,9 +364,12 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     e.preventDefault();
     setLoginError('');
     setLoginLoading(true);
+    const submittedPass = loginPassword;
+    setLoginPassword('');
     try {
-      const result = await saLogin(loginUsername.trim(), loginPassword);
+      const result = await saLogin(loginUsername.trim(), submittedPass);
       if (result.success) {
+        dashboardEpochRef.current += 1;
         setPhase('dashboard');
       } else {
         setLoginError(result.error || 'Authentication failed');
@@ -345,10 +380,25 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
   };
 
   const handleLogout = async () => {
-    await saLogout();
-    setData(null);
-    setSelectedAdminEmail(null);
-    setPhase('login');
+    dashboardEpochRef.current += 1;
+    try {
+      await saLogout();
+    } finally {
+      setData(null);
+      setDataError('');
+      setAdminActionMessage('');
+      setSelectedAdminEmail(null);
+      setSearchQuery('');
+      setMainTab('instructors');
+      setDetailTab('assignments');
+      setShowAddAdminModal(false);
+      setNewAdminPassword('');
+      setShowResetStudentModal(false);
+      setResetNewPassword('');
+      setLoginUsername('');
+      setLoginPassword('');
+      setPhase('login');
+    }
   };
 
   // Expire super-admin session after 4 minutes of inactivity
@@ -642,9 +692,36 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
 
       <main className="max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 space-y-6 flex-1">
         {dataError && (
-          <div className="p-3.5 bg-rose-50 rounded-xl border border-rose-200 text-xs font-medium text-rose-800 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>{dataError}</span>
+          <div className="p-3.5 bg-rose-50 rounded-xl border border-rose-200 text-xs font-medium text-rose-800 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{dataError}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setDataError('')}
+              className="text-rose-700 hover:text-rose-900 cursor-pointer"
+              aria-label="Dismiss error"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {adminActionMessage && (
+          <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-xs font-medium text-emerald-900 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              {adminActionMessage}
+            </span>
+            <button
+              type="button"
+              onClick={() => setAdminActionMessage('')}
+              className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+              aria-label="Dismiss message"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
@@ -694,22 +771,6 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                 </button>
               </div>
             </div>
-
-            {adminActionMessage && (
-              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-xs font-medium text-emerald-900 flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  {adminActionMessage}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setAdminActionMessage('')}
-                  className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
 
             {/* Unified KPI Strip */}
             <div className="bg-white rounded-xl border border-[#E0D5C7] grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-[#EFE5D8]">
@@ -955,15 +1016,17 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                   type="button"
                   disabled={revokingAdmin}
                   onClick={async () => {
-                    if (!window.confirm(`Revoke access and permanently remove ${selectedAdmin.email} from the system?`)) return;
+                    const targetEmail = selectedAdmin.email;
+                    if (!window.confirm(`Revoke access and permanently remove ${targetEmail} from the system?`)) return;
+                    dashboardEpochRef.current += 1;
                     setRevokingAdmin(true);
-                    const res = await saRemoveAdmin(selectedAdmin.email);
+                    const res = await saRemoveAdmin(targetEmail);
                     setRevokingAdmin(false);
                     if (res.success) {
-                      void notifySubAdminChange(selectedAdmin.email, 'revoked');
+                      void notifySubAdminChange(targetEmail, 'revoked');
                       broadcastCurriculumSyncSignal('subadmin');
-                      setAdminActionMessage(`Sub-admin ${selectedAdmin.email} has been removed from the system.`);
-                      setSelectedAdminEmail(null);
+                      setAdminActionMessage(`Sub-admin ${targetEmail} has been removed from the system.`);
+                      setSelectedAdminEmail((prev) => (prev === targetEmail ? null : prev));
                       void loadDashboard(false);
                     } else {
                       setDataError(res.error || 'Failed to remove sub-admin.');
@@ -1072,8 +1135,11 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                                     : rawResults && typeof rawResults === 'object'
                                     ? Object.values(rawResults)
                                     : [];
-                                  const correct = results.filter((r: any) => Boolean(r?.isCorrect)).length;
-                                  const total = results.length;
+                                  const gradedResults = results.filter((r: any) => r?.isCorrect !== null && r?.isCorrect !== undefined);
+                                  const total = typeof sub?.autoTotal === 'number' ? sub.autoTotal : gradedResults.length;
+                                  const correct = typeof sub?.autoScore === 'number'
+                                    ? sub.autoScore
+                                    : gradedResults.filter((r: any) => Boolean(r?.isCorrect)).length;
                                   return (
                                     <tr key={studentEmail}>
                                       <td className="py-2.5 px-4 font-mono text-[#24140E]">{studentEmail}</td>
@@ -1208,7 +1274,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
       {showAddAdminModal && (
         <div
           className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setShowAddAdminModal(false)}
+          onClick={() => { if (!addAdminSaving) setShowAddAdminModal(false); }}
         >
           <div
             className="max-w-md w-full bg-white rounded-2xl border border-[#E0D5C7] shadow-xl p-6 space-y-5"
@@ -1230,8 +1296,9 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
               </div>
               <button
                 type="button"
+                disabled={addAdminSaving}
                 onClick={() => setShowAddAdminModal(false)}
-                className="p-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#7A6B60] cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#7A6B60] cursor-pointer disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1247,18 +1314,24 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (addAdminSaving) return;
+                const submittedEmail = newAdminEmail.trim().toLowerCase();
+                const submittedName = newAdminName;
+                const submittedPassword = newAdminPassword;
                 setAddAdminError('');
                 setAddAdminSaving(true);
-                const res = await saCreateAdmin(newAdminEmail, newAdminPassword, newAdminName);
+                dashboardEpochRef.current += 1;
+                const res = await saCreateAdmin(submittedEmail, submittedPassword, submittedName);
                 setAddAdminSaving(false);
                 if (res.success) {
-                  void notifySubAdminChange(newAdminEmail.trim().toLowerCase(), 'updated');
+                  void notifySubAdminChange(submittedEmail, 'updated');
                   broadcastCurriculumSyncSignal('subadmin');
+                  setNewAdminPassword('');
                   setShowAddAdminModal(false);
                   setAdminActionMessage(
                     res.updated
-                      ? `Sub-admin credentials updated for ${newAdminEmail.trim().toLowerCase()}.`
-                      : `Sub-admin account created for ${newAdminEmail.trim().toLowerCase()}.`
+                      ? `Sub-admin credentials updated for ${submittedEmail}.`
+                      : `Sub-admin account created for ${submittedEmail}.`
                   );
                   void loadDashboard(true);
                 } else {
@@ -1303,6 +1376,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                     type={showNewAdminPassword ? 'text' : 'password'}
                     required
                     minLength={8}
+                    maxLength={128}
                     value={newAdminPassword}
                     onChange={(e) => setNewAdminPassword(e.target.value)}
                     placeholder="Minimum 8 characters"
@@ -1322,8 +1396,9 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={addAdminSaving}
                   onClick={() => setShowAddAdminModal(false)}
-                  className="px-4 py-2 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#4A3B32] cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#4A3B32] cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
@@ -1343,7 +1418,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
       {showResetStudentModal && (
         <div
           className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setShowResetStudentModal(false)}
+          onClick={() => { if (!resetStudentSaving) setShowResetStudentModal(false); }}
         >
           <div
             className="max-w-md w-full bg-white rounded-2xl border border-[#E0D5C7] shadow-xl p-6 space-y-4"
@@ -1365,8 +1440,9 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
               </div>
               <button
                 type="button"
+                disabled={resetStudentSaving}
                 onClick={() => setShowResetStudentModal(false)}
-                className="p-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#7A6B60] cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#7A6B60] cursor-pointer disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1382,23 +1458,28 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (resetStudentSaving) return;
                 setResetStudentError('');
                 if (!resetIdentityConfirmed) {
                   setResetStudentError('Please confirm that you verified the student’s identity.');
                   return;
                 }
+                const targetEmail = resetStudentEmail.trim().toLowerCase();
+                const verifiedName = resetVerifiedName;
+                const nextPass = resetNewPassword;
                 setResetStudentSaving(true);
                 const res = await saResetStudentPassword({
-                  studentEmail: resetStudentEmail,
-                  verifiedStudentName: resetVerifiedName,
-                  newPassword: resetNewPassword,
+                  studentEmail: targetEmail,
+                  verifiedStudentName: verifiedName,
+                  newPassword: nextPass,
                   identityVerified: true
                 });
                 setResetStudentSaving(false);
                 if (res.success) {
+                  setResetNewPassword('');
                   setShowResetStudentModal(false);
                   setAdminActionMessage(
-                    `Password reset completed for student ${res.studentEmail || resetStudentEmail}. Progress was preserved.`
+                    `Password reset completed for student ${res.studentEmail || targetEmail}. Progress was preserved.`
                   );
                 } else {
                   setResetStudentError(res.error || 'Failed to reset student password.');
@@ -1485,8 +1566,9 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={resetStudentSaving}
                   onClick={() => setShowResetStudentModal(false)}
-                  className="px-4 py-2 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#4A3B32] cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#4A3B32] cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>

@@ -346,11 +346,17 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   // Shuffled dialogue choices so Option A is not always the correct one
   const shuffledDialogueChoices = useMemo(() => {
     if (!currentQuestion) return [];
+    const isMatch = (candidate: string, expected: string | string[]): boolean => {
+      const norm = candidate.toLowerCase().trim();
+      return Array.isArray(expected)
+        ? expected.some(ans => ans.toLowerCase().trim() === norm)
+        : expected.toLowerCase().trim() === norm;
+    };
     const rawChoices = currentQuestion.dialogue?.choices || (currentQuestion.options ? currentQuestion.options.map((opt, i): DialogueChoice => ({
       id: `choice-${i}`,
       text: opt,
-      isCorrect: opt === currentQuestion.correctAnswer,
-      npcResponse: opt === currentQuestion.correctAnswer ? '¡Excelente!' : 'Respuesta incorrecta.',
+      isCorrect: isMatch(opt, currentQuestion.correctAnswer),
+      npcResponse: isMatch(opt, currentQuestion.correctAnswer) ? '¡Excelente!' : 'Respuesta incorrecta.',
       explanation: currentQuestion.explanation
     })) : []);
     return shuffleArray(rawChoices);
@@ -734,7 +740,13 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                   {shuffledOptions.map((option, idx) => {
                     const letter = String.fromCharCode(65 + idx); // A, B, C, D
                     const isSelected = selectedOption === option;
-                    const isAnswer = hasSubmitted && option === currentQuestion.correctAnswer;
+                    const isAnswer =
+                      hasSubmitted &&
+                      (Array.isArray(currentQuestion.correctAnswer)
+                        ? currentQuestion.correctAnswer.some(
+                            ans => ans.toLowerCase().trim() === option.toLowerCase().trim()
+                          )
+                        : currentQuestion.correctAnswer.toLowerCase().trim() === option.toLowerCase().trim());
                     const isWrongSelection = hasSubmitted && isSelected && !isCorrect;
 
                     return (

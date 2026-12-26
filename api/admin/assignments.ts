@@ -359,6 +359,8 @@ async function getOtherAdminsStudentOwners(
   for (const [adm, students] of Object.entries(rosters)) {
     const admKey = adm.trim().toLowerCase();
     if (!admKey || admKey === currentKey || !Array.isArray(students)) continue;
+    // Ignore stale legacy roster entries for admins who have been removed (prevents concurrent cleanup race)
+    if (adminNames.size > 0 && !adminNames.has(admKey)) continue;
     const admName = adminNames.get(admKey) || admKey.split('@')[0] || admKey;
     for (const s of students) {
       const stEmail = String(s || '').trim().toLowerCase();

@@ -246,10 +246,11 @@ export const CityScreen: React.FC<CityScreenProps> = ({
   // Group levels into the 5 tiers (2 levels per tier)
   const tiersOrder: DifficultyTier[] = ['easy', 'medium', 'tough', 'hard', 'hot'];
 
-  // Check if a level is unlocked (sequential progression: level 1 is always unlocked; level N is unlocked if level N-1 is completed)
+  // Check if a level is unlocked (sequential progression: index 0 is always unlocked; index N is unlocked if index N-1 is completed)
   const isLevelUnlocked = useCallback((levelIndex: number): boolean => {
-    if (levelIndex === 0) return true;
+    if (levelIndex <= 0) return true;
     const prevLevel = city.levels[levelIndex - 1];
+    if (!prevLevel) return false;
     return Boolean(progress.completedLevels[prevLevel.id]);
   }, [city.levels, progress.completedLevels]);
 
@@ -349,7 +350,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
   return (
     <div className="min-h-[calc(100vh-68px)] p-4 sm:p-6 max-w-6xl mx-auto flex flex-col gap-6">
       {/* Back button and breadcrumb */}
-      <div className="flex items-center justify-between">
+      <div className="city-tools">
         <button
           onClick={onBackToMap}
           className="flex items-center space-x-2 px-4 py-2 rounded-full bg-white hover:bg-[#F2ECE1] text-[#24140E] text-sm font-bold border border-[#E0D5C7] shadow-xs transition-colors"
@@ -358,7 +359,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
           <span>Back to Spain Map</span>
         </button>
 
-        <div className="flex items-center space-x-3 text-xs">
+        <div className="flex flex-wrap gap-3 items-center text-xs">
           <div className="flex items-center space-x-1 px-3 py-1.5 rounded-full bg-white border border-[#E8DFD5] text-[#524136] shadow-xs">
             <span>{city.region}</span>
             <span>•</span>
@@ -366,8 +367,9 @@ export const CityScreen: React.FC<CityScreenProps> = ({
           </div>
 
           {/* View Mode Toggle */}
-          <div className="flex items-center bg-[#EFE7DC] rounded-full p-1 border border-[#E0D5C7]">
+          <div className="city-views" role="group" aria-label="City view">
             <button
+              aria-pressed={viewMode === '3d'}
               onClick={() => setViewMode('3d')}
               className={`flex items-center space-x-1 px-3 py-1 rounded-full text-xs font-bold transition-all ${
                 viewMode === '3d'
@@ -379,6 +381,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
               <span>3D Adventure</span>
             </button>
             <button
+              aria-pressed={viewMode === 'path'}
               onClick={() => setViewMode('path')}
               className={`flex items-center space-x-1 px-3 py-1 rounded-full text-xs font-bold transition-all ${
                 viewMode === 'path'
@@ -390,6 +393,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
               <span>Path</span>
             </button>
             <button
+              aria-pressed={viewMode === 'grid'}
               onClick={() => setViewMode('grid')}
               className={`flex items-center space-x-1 px-3 py-1 rounded-full text-xs font-bold transition-all ${
                 viewMode === 'grid'
@@ -405,17 +409,11 @@ export const CityScreen: React.FC<CityScreenProps> = ({
       </div>
 
       {/* Atmospheric City Header Card */}
-      <div className="relative overflow-hidden rounded-3xl border-2 border-amber-300 shadow-md p-6 sm:p-8" style={{ backgroundImage: `linear-gradient(90deg, rgba(255,248,238,0.96), rgba(254,243,199,0.92) 60%, rgba(255,248,238,0.85)), url(/game-art/madrid-plaza.webp)`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
-        {/* Decorative architectural silhouettes */}
-        <div 
-          className="absolute -right-10 -bottom-10 w-80 h-80 rounded-full blur-3xl opacity-20 pointer-events-none"
-          style={{ backgroundColor: city.accentColor }}
-        />
-        
+      <div className="city-intro">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="max-w-2xl text-left">
             {/* City Tag Ribbon */}
-            <div className="inline-flex items-center space-x-2 px-3.5 py-1 rounded-full bg-amber-500/15 border border-amber-300 text-[#B45309] text-xs font-black mb-3">
+            <div className="course-label flex-wrap mb-3">
               <span>City {city.number} of 15</span>
               <span>•</span>
               <span>{city.landmark}</span>
@@ -433,18 +431,18 @@ export const CityScreen: React.FC<CityScreenProps> = ({
           </div>
 
           {/* Quick city progress summary badge */}
-          <div className="bg-white/95 border-2 border-[#EADFCF] rounded-2xl p-4 flex flex-col items-center justify-center min-w-[210px] text-center shrink-0 shadow-sm text-[#24140E]">
+          <div className="city-progress rounded-2xl p-5 flex flex-col items-center justify-center min-w-[210px] text-center shrink-0">
             <span className="text-xs text-[#7A6B60] uppercase tracking-wider font-bold mb-1">
               Progress in {city.name}
             </span>
-            <div className="text-3xl font-black text-[#B45309]">
+            <div className="text-3xl font-serif">
               {completedLevels.length} / {city.levels.length}
             </div>
             <span className="text-xs text-[#7A6B60]">Levels Completed</span>
 
             <div className="w-full bg-[#EADFCF] h-2.5 rounded-full mt-3 overflow-hidden border border-[#E0D5C7]">
               <div 
-                className="h-full bg-gradient-to-r from-[#E05615] to-[#F3B33D] transition-all duration-500 rounded-full"
+                className="h-full bg-[#07699e] transition-all duration-500 rounded-full"
                 style={{ width: `${(completedLevels.length / totalLevelsInCity) * 100}%` }}
               />
             </div>
@@ -501,10 +499,10 @@ export const CityScreen: React.FC<CityScreenProps> = ({
           </div>
 
           <div className="relative pl-6 sm:pl-8 space-y-3 before:content-[''] before:absolute before:left-[15px] sm:before:left-[19px] before:top-4 before:bottom-4 before:w-0.5 before:bg-[#EADFCF]">
-            {city.levels.map((level) => {
+            {city.levels.map((level, levelIdx) => {
               const record = progress.completedLevels[level.id];
               const isCompleted = Boolean(record);
-              const isUnlocked = isLevelUnlocked(level.levelNumber - 1);
+              const isUnlocked = isLevelUnlocked(levelIdx);
               return (
                 <div
                   key={level.id}
@@ -607,7 +605,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                   {tierLevels.map(level => {
                     const record = progress.completedLevels[level.id];
                     const isCompleted = Boolean(record);
-                    const isUnlocked = isLevelUnlocked(level.levelNumber - 1);
+                    const isUnlocked = isLevelUnlocked(city.levels.findIndex(l => l.id === level.id));
 
                     return (
                       <div
@@ -682,6 +680,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
       )}
 
       {/* Boss Mission Encounter Banner Gate (Warm Editorial Theme) */}
+      {city.bossMission && (
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#FFF8EE] via-[#FFF4E6] to-[#FFF1EB] border-2 border-amber-300 p-6 sm:p-8 shadow-sm text-[#24140E]">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="max-w-2xl">
@@ -745,6 +744,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Level Details Modal (Screen 7 Preview) */}
       {activePreviewLevel && (

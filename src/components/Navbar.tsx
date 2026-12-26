@@ -18,7 +18,7 @@ import {
   X,
   ChevronRight,
   UserCog,
-  Compass,
+  MessagesSquare,
   Home,
   LogOut,
   Cloud,
@@ -83,34 +83,22 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <>
       {/* Top Game HUD in Warm Editorial Cream Palette */}
-      <header className="sticky top-0 z-40 bg-[#FAF7F2]/95 backdrop-blur-md border-b border-[#EADFCF] shadow-xs px-3 sm:px-6 py-2.5">
+      <header className="trip-nav sticky top-0 z-40 px-3 sm:px-6 py-3">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 sm:gap-4">
           
           {/* Left: Brand Logo & Compass */}
           <div className="flex items-center space-x-2 sm:space-x-3">
             <button
               onClick={onOpenHub || onOpenMap}
-              className="flex items-center space-x-2.5 text-left group focus:outline-none"
+              className="aventura-brand" aria-label="Aventura Española home"
               title="Go to Home"
             >
-              {/* Compass Icon Badge */}
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-tr from-[#E05615] to-[#EA580C] flex items-center justify-center text-white shadow-md shadow-orange-500/20 group-hover:scale-105 transition-transform">
-                <Compass className="w-5 h-5" />
-              </div>
-              <div className="block">
-                <div className="flex items-center space-x-1.5">
-                  <span className="font-black text-base sm:text-lg tracking-tight text-[#24140E] group-hover:text-[#E05615] transition-colors font-serif leading-none">
-                    ¡Aventura Española!
-                  </span>
-                </div>
-                <span className="text-[9px] tracking-[0.2em] font-extrabold text-[#8C7A6B] uppercase block mt-0.5">
-                  LEARN BY GOING
-                </span>
-              </div>
+              <img src="/favicon.svg" width="42" height="40" alt="" />
+              <span translate="no">Aventura Española</span>
             </button>
 
             {/* Quick Navigation Buttons */}
-            <div className="hidden md:flex items-center space-x-1.5 pl-2">
+            <div className="trip-nav-links hidden xl:flex items-center pl-2">
               {onOpenHub && (
                 <>
                   <button
@@ -119,7 +107,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     title="Home / Journey Hub (Inicio)"
                   >
                     <Home className="w-3.5 h-3.5 text-[#E05615]" />
-                    <span>Home <span className="text-[10px] text-[#A89A8E] font-normal">(Inicio)</span></span>
+                    <span>Home</span>
                   </button>
 
                   <button
@@ -127,9 +115,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                     className="flex items-center space-x-1.5 px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold transition-all shadow-xs cursor-pointer"
                     title="Ask Camino AI (Your Spanish Teacher / Profesor de Español)"
                   >
-                    <span className="text-xs">🤖</span>
+                    <MessagesSquare size={16} />
                     <span>Camino AI</span>
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   </button>
                 </>
               )}
@@ -144,7 +131,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 title="Spain Map (Mapa de España)"
               >
                 <MapIcon className="w-3.5 h-3.5 text-[#E05615]" />
-                <span>Map <span className="text-[10px] text-[#A89A8E] font-normal">(Mapa)</span></span>
+                <span>Map</span>
               </a>
 
               <a
@@ -157,7 +144,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 title="Assignments, Worksheets & Surprise Tests (Tareas)"
               >
                 <ClipboardList className="w-3.5 h-3.5 text-amber-200" />
-                <span>Assignments <span className="text-[10px] text-amber-200 font-normal">(Tareas)</span></span>
+                <span>Assignments</span>
               </a>
 
               <a
@@ -176,11 +163,11 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* Right: Stats and User Profile */}
-          <div className="flex items-center space-x-2 sm:space-x-3 text-xs sm:text-sm font-black">
+          <div className="trip-stats">
             
             {/* Coins Badge */}
             <div className="flex items-center space-x-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E8DFD5] shadow-xs text-[#24140E]" title="Coins (Monedas de oro)">
-              <span className="text-base">🪙</span>
+              <Coins size={17} color="#b87503" />
               <span>{progress.stats.coins.toLocaleString()}</span>
               <span className="text-[10px] text-[#8C7A6B] hidden sm:inline font-bold">Coins</span>
             </div>
@@ -224,8 +211,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             {/* Menu / Drawer Toggle */}
             <button
               onClick={() => setDrawerOpen(true)}
-              className="relative flex items-center justify-center p-2.5 rounded-full bg-[#24140E] hover:bg-[#3D251A] text-white font-black text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer"
-              title="Open tools & drawer"
+              className="trip-menu relative flex items-center justify-center p-3 rounded-full text-white transition-all active:scale-95"
+              aria-label="Open tools and menu" title="Open tools & drawer"
             >
               <Menu className="w-4 h-4" />
               {mistakeCount > 0 && (
@@ -341,7 +328,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               {/* Camino AI Chatbot */}
               {onOpenHub && (
                 <button
-                  onClick={() => handleNavClick(onOpenHub)}
+                  type="button"
+                  onClick={() => handleNavClick(() => setIsChatbotOpen(true))}
                   className="w-full flex items-center justify-between p-3 rounded-2xl bg-emerald-50/80 hover:bg-emerald-100/80 border-2 border-emerald-300 hover:border-emerald-400 transition-all group text-left shadow-xs"
                 >
                   <div className="flex items-center space-x-3">

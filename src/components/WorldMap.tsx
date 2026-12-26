@@ -124,47 +124,23 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
 
   return (
     <div className="min-h-[calc(100vh-68px)] p-4 sm:p-6 max-w-7xl mx-auto flex flex-col gap-6 text-[#24140E]">
-      {/* Intro banner with high-contrast readable text */}
-      <div className="world-intro relative overflow-hidden rounded-3xl border-2 border-amber-400/80 p-6 sm:p-9 shadow-xl text-white">
-        {/* Deep contrast gradient overlay on left side ensuring text is 100% crystal-clear and readable */}
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/92 via-slate-950/78 to-slate-900/25 z-0 pointer-events-none" />
-
-        <div className="relative z-10 max-w-3xl">
-          <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-amber-400 text-slate-950 text-xs font-black uppercase tracking-wider mb-3.5 shadow-md border border-amber-300">
-            <Compass className="w-3.5 h-3.5 text-[#E05615]" />
-            <span>BAESP101 Learning Path • 15 Cities + La Gran Fiesta</span>
-          </div>
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-white font-serif tracking-tight leading-tight drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]">
-            Spain Traveler&apos;s Map (Mapa de España)
-          </h1>
-          <p className="mt-3 text-slate-100 text-sm sm:text-base leading-relaxed font-medium drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
-            Explore the real geography of Spain in anime style. Start your route in <strong className="text-amber-300 font-black">Madrid</strong>, complete the 10 levels and boss mission of each region, and unlock the journey to <strong className="text-amber-300 font-black">La Gran Fiesta</strong> on the Mediterranean.
-          </p>
-
-          {/* Live User Progress & Economy Highlights */}
-          <div className="flex flex-wrap items-center gap-2 mt-4 pt-1">
-            <span className="px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-amber-200 border border-white/20 text-xs font-bold flex items-center space-x-1.5 shadow-sm">
-              <Zap className="w-3.5 h-3.5 text-amber-300" />
-              <span>{progress.stats.xp.toLocaleString()} XP</span>
-            </span>
-            <span className="px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-yellow-200 border border-white/20 text-xs font-bold flex items-center space-x-1.5 shadow-sm">
-              <Coins className="w-3.5 h-3.5 text-yellow-300" />
-              <span>{progress.stats.coins.toLocaleString()} Coins (Monedas)</span>
-            </span>
-            <span className="px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-emerald-200 border border-white/20 text-xs font-bold flex items-center space-x-1.5 shadow-sm">
-              <Trophy className="w-3.5 h-3.5 text-emerald-300" />
-              <span>{completedBossesCount} / 15 Bosses (Jefes)</span>
-            </span>
-            <span className="px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-sky-200 border border-white/20 text-xs font-bold flex items-center space-x-1.5 shadow-sm">
-              <Flag className="w-3.5 h-3.5 text-sky-300" />
-              <span>{progress.unlockedCityIds.length} / 15 Cities (Ciudades)</span>
-            </span>
-          </div>
+      <section className="map-intro" aria-labelledby="map-title">
+        <div>
+          <p className="course-label"><Compass size={17} /> Spanish A1 <span /> 15 cities</p>
+          <h1 id="map-title">Explore Spain</h1>
+          <p className="trip-copy">Start in Madrid. Finish each city’s lessons and boss mission to unlock the next stop on your way to <strong>La Gran Fiesta</strong>.</p>
+          <ul className="map-totals">
+            <li><Zap />{progress.stats.xp.toLocaleString()} XP</li>
+            <li><Coins />{progress.stats.coins.toLocaleString()} Coins (Monedas)</li>
+            <li><Trophy />{completedBossesCount} / 15 Bosses (Jefes)</li>
+            <li><Flag />{progress.unlockedCityIds.length} / 15 Cities (Ciudades)</li>
+          </ul>
         </div>
-      </div>
+        <img src="/game-art/postcard-barcelona.webp" alt="" />
+      </section>
 
       {/* Main Map Presentation */}
-      <div className="rounded-3xl bg-white border-2 border-[#EADFCF] p-4 sm:p-6 shadow-sm relative overflow-hidden flex flex-col gap-4">
+      <div className="map-board relative flex flex-col gap-4">
         {/* Map Header & Legend */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EADFCF]">
           <div className="flex items-center space-x-2.5">
@@ -203,13 +179,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
         </div>
 
         {/* 5-Module Progression Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        <div className="map-modules grid gap-2">
           {moduleSummaries.map(mod => {
             const isModuleComplete = mod.completed === mod.cities.length;
             const isModuleStarted = mod.unlocked > 0;
             return (
               <button
                 key={mod.moduleIndex}
+                aria-pressed={selectedModuleFilter === mod.moduleIndex}
                 type="button"
                 onClick={() => {
                   const nextFilter = selectedModuleFilter === mod.moduleIndex ? 'all' : mod.moduleIndex;
@@ -246,8 +223,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
           })}
         </div>
 
-        {/* 16:9 Realistic Anime RPG Map of Spain */}
-        <div className="world-map-scene relative w-full aspect-[16/9] rounded-2xl border-4 border-amber-300/80 overflow-hidden shadow-2xl flex items-center justify-center select-none bg-sky-950">
+        <div className="map-scroll" role="region" aria-label="Spain map" tabIndex={0}>
+        <div className="world-map-scene relative w-full aspect-[16/9] rounded-2xl overflow-hidden flex items-center justify-center select-none bg-sky-950">
           <img 
             src="/game-art/spain-anime-map.webp" 
             alt="Interactive adventure map of Spain showing 15 A1 Spanish learning cities" 
@@ -431,8 +408,9 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
           </div>
         </div>
 
+        </div>
         {/* Selected City Quick Inspector Card */}
-        <div className="p-5 rounded-3xl bg-[#FFF8EE] border-2 border-amber-300 shadow-sm flex flex-wrap items-center justify-between gap-4 text-[#24140E]">
+        <div className="p-5 rounded-2xl bg-[#eef6fa] flex flex-wrap items-center justify-between gap-4 text-[#24140E]">
           <div className="flex items-center space-x-4">
             <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-xl font-black shadow-xs border-2 shrink-0 ${
               activeStatus.bossCompleted
