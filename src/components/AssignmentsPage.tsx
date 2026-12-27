@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import { subscribeCloudSync } from '../services/cloudSync';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -52,6 +53,8 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
   const userKey = effectiveEmail || 'guest';
   const studentDisplayName = progress?.profile?.displayName || effectiveEmail || 'Guest Student';
 
+  const accountRevision = useRef(0);
+  const submitting = useRef(false);
   const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
   const [submissions, setSubmissions] = useState<Record<string, AssignmentSubmission>>(() =>
     getStudentSubmissions(userKey)
@@ -63,6 +66,8 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
+    setIsSubmitting(false);
+    submitting.current = false;
     setSubmissions(getStudentSubmissions(userKey));
     setAssignments(effectiveEmail ? getLocalAssignments('student', effectiveEmail) : []);
     setActiveAssignmentId(null);
@@ -71,89 +76,21 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
   }, [userKey, effectiveEmail]);
 
   useEffect(() => {
-    let mounted = true;
-    const syncAll = () => {
+    const revision = ++accountRevision.current;
+    const syncAll = async () => {
       setNowMs(Date.now());
-      void loadStudentAssignmentsBundle(effectiveEmail || undefined).then((bundle) => {
-        if (!mounted) return;
-        setAssignments(bundle.assignments);
-        setSubmissions(bundle.submissions);
-        setActiveAssignmentId((prev) => {
-          if (!prev) return null;
-          const stillExists = bundle.assignments.some((a) => a.id === prev);
-          if (!stillExists) {
-            setDraftAnswers({});
-            setSubmitError(null);
-            return null;
-          }
-          return prev;
-        });
-      });
+      if (submitting.current) return;
+      const bundle = await loadStudentAssignmentsBundle(effectiveEmail || undefined);
+      if (revision !== accountRevision.current || submitting.current || bundle.stale) return;
+      setAssignments(bundle.assignments);
+      setSubmissions(bundle.submissions);
+      setActiveAssignmentId(prev => prev && bundle.assignments.some(a => a.id === prev) ? prev : null);
     };
-
-    syncAll();
-
-    const onUpdated = (evt: Event) => {
-      const detail = (evt as CustomEvent<{ sync?: boolean }>)?.detail;
-      if (detail?.sync) {
-        syncAll();
-        return;
-      }
-      const latest = effectiveEmail ? getLocalAssignments('student', effectiveEmail) : [];
-      setAssignments(latest);
-      setActiveAssignmentId((prev) => {
-        if (!prev) return null;
-        if (!latest.some((a) => a.id === prev)) {
-          setDraftAnswers({});
-          return null;
-        }
-        return prev;
-      });
-    };
-    const onVisibleOrFocus = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      syncAll();
-    };
-    let syncChannel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        syncChannel = new BroadcastChannel('aventura_curriculum_sync');
-        syncChannel.onmessage = (evt) => {
-          const kind = evt?.data?.kind;
-          if (kind === 'assignments' || kind === 'roster' || kind === 'subadmin') {
-            syncAll();
-          }
-        };
-      } catch {
-        // ignore
-      }
-    }
-    const onStorageSync = (e: StorageEvent) => {
-      if (
-        e.key === 'aventura_assignments_v1' ||
-        Boolean(e.key?.startsWith('aventura_assignments_v1::')) ||
-        Boolean(e.key?.startsWith('aventura_admin_roster_v1_'))
-      ) {
-        syncAll();
-      }
-    };
-    const timer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      syncAll();
-    }, 30_000);
-
-    window.addEventListener('aventura-assignments-updated', onUpdated);
-    window.addEventListener('storage', onStorageSync);
-    window.addEventListener('focus', onVisibleOrFocus);
-    document.addEventListener('visibilitychange', onVisibleOrFocus);
+    void syncAll();
+    const stop = subscribeCloudSync(syncAll, ['assignments', 'roster', 'submissions', 'subadmin'], effectiveEmail);
     return () => {
-      mounted = false;
-      if (syncChannel) syncChannel.close();
-      window.clearInterval(timer);
-      window.removeEventListener('aventura-assignments-updated', onUpdated);
-      window.removeEventListener('storage', onStorageSync);
-      window.removeEventListener('focus', onVisibleOrFocus);
-      document.removeEventListener('visibilitychange', onVisibleOrFocus);
+      accountRevision.current += 1;
+      stop();
     };
   }, [effectiveEmail]);
 
@@ -223,8 +160,13 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
       return;
     }
 
+    if (submitting.current) return;
+    submitting.current = true;
+    const revision = accountRevision.current;
     setIsSubmitting(true);
     const res = await submitAssignmentToCloud(sub);
+    if (revision !== accountRevision.current) return;
+    submitting.current = false;
     setIsSubmitting(false);
 
     if (res.success) {
@@ -237,19 +179,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
         assignmentId: submittedId,
         message: res.error || 'Could not submit assignment. Please try again.'
       });
-      void loadStudentAssignmentsBundle(effectiveEmail || undefined).then((bundle) => {
-        setAssignments(bundle.assignments);
-        setSubmissions(bundle.submissions);
-        setActiveAssignmentId((prev) => {
-          if (!prev) return null;
-          const stillExists = bundle.assignments.some((a) => a.id === prev);
-          if (!stillExists) {
-            setDraftAnswers({});
-            return null;
-          }
-          return prev;
-        });
-      });
+      window.dispatchEvent(new CustomEvent('aventura-assignments-updated', { detail: { sync: true } }));
     }
   };
 

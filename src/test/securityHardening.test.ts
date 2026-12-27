@@ -171,6 +171,9 @@ describe('Security Hardening Suite (Requirements 1-9)', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
       const u = String(url);
       if (u.includes('/rest/v1/player_progress')) {
+        if (u.includes('role=eq.admin')) {
+          return Response.json([{ email: 'profesor@aventura.es', role: 'admin' }]);
+        }
         if (u.includes('aniket%40college.edu') || u.includes('aniket@college.edu')) {
           return {
             ok: true,

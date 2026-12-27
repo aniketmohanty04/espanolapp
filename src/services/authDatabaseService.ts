@@ -728,8 +728,8 @@ export const authDatabaseService = {
   /**
    * Save user progress to database under their account email (syncs to both local and cloud)
    */
-  saveUserProgress(email: string, progress: PlayerProgress): void {
-    if (!email) return;
+  async saveUserProgress(email: string, progress: PlayerProgress): Promise<boolean> {
+    if (!email) return false;
     const normEmail = email.trim().toLowerCase();
     saveStoredProgress(normEmail, progress);
 
@@ -745,18 +745,18 @@ export const authDatabaseService = {
         ? progress.profile.character.name
         : undefined;
 
-      fetch('/api/player', {
-        method: 'PUT',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ progress, displayName: validDisplayName })
-      }).then(res => {
-        if (!res.ok) {
-          console.warn(`Server progress save failed with HTTP ${res.status}`);
-        }
-      }).catch(err => {
-        console.warn('Async cloud save error:', err);
-      });
+      try {
+        const res = await fetch('/api/player', {
+          method: 'PUT',
+          credentials: 'include',
+          signal: AbortSignal.timeout(15000),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expectedEmail: normEmail, progress, displayName: validDisplayName })
+        });
+        return res.ok && (await res.json())?.success === true;
+      } catch {
+        return false;
+      }
     } else if (supabaseService.getConfig().isConfigured) {
       // Test environment fallback when /api/player isn't mounted
       const validDisplayName = (progress.profile?.displayName && progress.profile.displayName !== 'Viajero' && progress.profile.displayName !== 'years')
@@ -766,6 +766,20 @@ export const authDatabaseService = {
         console.warn('Async cloud save error:', err);
       });
     }
+    return true;
+  },
+
+  // Polling must never restore or clear the login session, or mutate another account's cache.
+  async readRemoteProgress(email: string): Promise<PlayerProgress | null> {
+    const res = await fetch('/api/player', {
+      credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(15000)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data?.authenticated !== true || typeof data.user?.email !== 'string' ||
+        data.user.email.trim().toLowerCase() !== email.trim().toLowerCase() ||
+        !data.progress?.profile || !data.progress?.stats) return null;
+    return reconcileProgression(data.progress);
   },
 
   /**

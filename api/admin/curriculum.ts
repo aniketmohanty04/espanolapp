@@ -1,5 +1,6 @@
+import { getAllRosters } from '../../server/rosters.js';
 import { uniqueIds, validQuestionList } from '../../src/utils/curriculumChecks.js';
-import { readPages, readRows } from '../../server/rows.js';
+import { readRows } from '../../server/rows.js';
 // Serverless Function: /api/admin/curriculum
 // Student GET uses verified session identity when available; Admin PUT/POST/DELETE protected by requireAdmin.
 // Each instructor's custom curriculum is stored in its own dedicated row (curr_admin::<email>) to prevent cross-admin overwrites.
@@ -74,8 +75,13 @@ async function loadInstructorCurriculum(url: string, serviceKey: string, adminKe
     throw new Error('Failed to load legacy curriculum from database.');
   }
   const legacyRows: any = await readRows(legacyRes);
-  const byAdmin = (Array.isArray(legacyRows) && legacyRows[0]?.data && typeof legacyRows[0].data === 'object') ? legacyRows[0].data : {};
-  const adminCities = Array.isArray(byAdmin[adminKey]) && byAdmin[adminKey].length > 0 ? byAdmin[adminKey] : null;
+  const byAdmin = legacyRows[0]?.data;
+  if (legacyRows.length && (!byAdmin || typeof byAdmin !== 'object' || Array.isArray(byAdmin))) {
+    throw new Error('Invalid legacy curriculum');
+  }
+  const owner = Object.keys(byAdmin || {}).find(key => key.trim().toLowerCase() === adminKey);
+  if (owner && !Array.isArray(byAdmin[owner])) throw new Error('Invalid instructor curriculum');
+  const adminCities = owner && byAdmin[owner].length ? byAdmin[owner] : null;
   return { cities: adminCities, updatedAt: legacyRows[0]?.updated_at || null };
 }
 
@@ -94,9 +100,7 @@ export default async function handler(req: any, res: any) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const mode = String(req.query?.mode || '');
 
-      if (mode !== 'admin' && (!url || !serviceKey)) {
-        return res.status(200).json({ success: true, cities: null });
-      }
+
 
       try {
         // Admin Portal reading its own curriculum
@@ -119,39 +123,13 @@ export default async function handler(req: any, res: any) {
         if (!session) {
           return res.status(200).json({ success: true, cities: null });
         }
+        if (!url || !serviceKey) return res.status(503).json({ success: false, error: 'Curriculum service unavailable.' });
         const queryEmail = String(req.query?.studentEmail || '').trim().toLowerCase();
         if (queryEmail && queryEmail !== 'guest' && queryEmail !== session.email) {
           return res.status(403).json({ success: false, error: 'Cannot access another student’s curriculum.' });
         }
 
-        const [legacyRosterRes, isolatedRows] = await Promise.all([
-          fetch(
-            `${url}/rest/v1/curriculum_content?id=eq.admin_teachership_rosters&select=data`,
-            { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
-          ),
-          readPages(`${url}/rest/v1/curriculum_content?id=like.roster_admin::*&select=id,data`, serviceKey)
-        ]);
-
-        if (!legacyRosterRes.ok) {
-          return res.status(502).json({ success: false, error: 'Failed to load teachership rosters.' });
-        }
-
-        const rosterRows = await readRows(legacyRosterRes);
-        const rosters: Record<string, any> = {};
-        if (Array.isArray(rosterRows) && rosterRows[0]?.data && typeof rosterRows[0].data === 'object') {
-          for (const [k, v] of Object.entries(rosterRows[0].data)) {
-            if (Array.isArray(v)) rosters[k.trim().toLowerCase()] = v;
-          }
-        }
-        if (Array.isArray(isolatedRows)) {
-          for (const row of isolatedRows) {
-            const adminKey = String(row?.id || '').replace(/^roster_admin::/, '').trim().toLowerCase();
-            if (adminKey && Array.isArray(row?.data)) {
-              rosters[adminKey] = row.data;
-            }
-          }
-        }
-
+        const rosters = await getAllRosters(url, serviceKey);
         let matchedAdmin: string | null = null;
         for (const [adm, students] of Object.entries(rosters)) {
           if (Array.isArray(students) && students.some(s => String(s).trim().toLowerCase() === session.email)) {

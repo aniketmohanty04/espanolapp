@@ -1,3 +1,5 @@
+import { broadcastCurriculumSyncSignal } from './cloudSync';
+export { broadcastCurriculumSyncSignal, getCurriculumSyncTabId, type SyncSignalKind } from './cloudSync';
 import { uniqueIds, validQuestionList } from '../utils/curriculumChecks';
 /**
  * Admin Curriculum & Content Service
@@ -21,7 +23,21 @@ import { MODULE4_CITIES } from '../data/cities/module4Cities';
 import { MODULE5_CITIES } from '../data/cities/module5Cities';
 import { sanitizeText as cleanSecureText } from '../utils/securitySanitizer';
 
-const STORAGE_CURRICULUM_KEY = 'aventura_custom_curriculum_v1';
+const curriculumKey = 'aventura_custom_curriculum_v1';
+let storageKey = curriculumKey + '::guest';
+let pendingCurriculumEdit = false;
+
+function selectCurriculumOwner(scope: 'admin' | 'student', email: string) {
+  const next = curriculumKey + '::' + scope + '::' + email.trim().toLowerCase();
+  if (next === storageKey) return;
+  storageKey = next;
+  localCurriculumMutationEpoch += 1;
+  lastLoadedCloudUpdatedAt = null;
+  pendingCurriculumEdit = false;
+  activeCustomCities = null;
+  syncWithGameCities(getFactoryDefaultCities());
+  notifyCurriculumUpdated();
+}
 
 export interface CurriculumSnapshot {
   version: number;
@@ -270,7 +286,7 @@ export function isCustomCurriculumActive(): boolean {
     return true;
   }
   if (typeof window !== 'undefined' && window.localStorage) {
-    return Boolean(window.localStorage.getItem(STORAGE_CURRICULUM_KEY));
+    return Boolean(window.localStorage.getItem(storageKey));
   }
   return false;
 }
@@ -279,33 +295,39 @@ export function isCustomCurriculumActive(): boolean {
  * Loads custom curriculum from storage and syncs it into ALL_CITIES.
  * Returns the currently active cities list.
  */
-export async function loadAdminOwnCurriculum(): Promise<City[] | null> {
+export async function loadAdminOwnCurriculum(
+  email = '', canApply: () => boolean = () => true
+): Promise<City[] | null> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
+  if (!canApply()) return null;
+  selectCurriculumOwner('admin', email);
+  if (pendingCurriculumEdit) return null;
   const startEpoch = localCurriculumMutationEpoch;
   const readId = ++latestCurriculumRead;
   try {
     const res = await fetch('/api/admin/curriculum?mode=admin', {
       method: 'GET',
       credentials: 'include',
+      signal: AbortSignal.timeout(15000),
       cache: 'no-store'
     });
     if (!res.ok) return null;
     const data = await res.json().catch(() => ({}));
-    if (readId !== latestCurriculumRead || localCurriculumMutationEpoch !== startEpoch) {
+    if (readId !== latestCurriculumRead || localCurriculumMutationEpoch !== startEpoch || !canApply()) {
       // A newer local admin edit happened while this GET was in flight; never clobber it.
       return null;
     }
-    if (data?.success && Array.isArray(data.cities) && data.cities.length > 0) {
+    if (data?.success === true && Array.isArray(data.cities) && data.cities.length > 0) {
       const normalized = normalizeCurriculumCities(data.cities);
       activeCustomCities = normalized;
       syncWithGameCities(activeCustomCities);
       if (window.localStorage) {
         try {
           window.localStorage.setItem(
-            STORAGE_CURRICULUM_KEY,
+            storageKey,
             JSON.stringify({
               version: data.version || 1,
-              lastModified: Date.now(),
+              lastModified: Date.parse(data.updatedAt) || 0,
               modifiedBy: 'admin',
               cities: activeCustomCities
             })
@@ -315,12 +337,12 @@ export async function loadAdminOwnCurriculum(): Promise<City[] | null> {
         }
       }
       return activeCustomCities;
-    } else if (data?.success && data.cities === null) {
+    } else if (data?.success === true && data.cities === null) {
       const defaults = getFactoryDefaultCities();
       activeCustomCities = null;
       syncWithGameCities(defaults);
       try {
-        window.localStorage.removeItem(STORAGE_CURRICULUM_KEY);
+        window.localStorage.removeItem(storageKey);
       } catch {
         // ignore
       }
@@ -339,7 +361,7 @@ export function getActiveCurriculum(): City[] {
 
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      const stored = window.localStorage.getItem(STORAGE_CURRICULUM_KEY);
+      const stored = window.localStorage.getItem(storageKey);
       if (stored) {
         const parsed: CurriculumSnapshot = JSON.parse(stored);
         if (parsed && Array.isArray(parsed.cities) && parsed.cities.length > 0) {
@@ -364,30 +386,6 @@ function syncWithGameCities(newCities: City[]): void {
   ALL_CITIES.splice(0, ALL_CITIES.length, ...newCities);
 }
 
-const CURRICULUM_SYNC_CHANNEL = 'aventura_curriculum_sync';
-export type SyncSignalKind = 'curriculum' | 'assignments' | 'submissions' | 'roster' | 'subadmin';
-
-const SYNC_TAB_ID =
-  typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function'
-    ? globalThis.crypto.randomUUID()
-    : `tab_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-
-export function getCurriculumSyncTabId(): string {
-  return SYNC_TAB_ID;
-}
-
-export function broadcastCurriculumSyncSignal(kind: SyncSignalKind = 'curriculum'): void {
-  if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
-    try {
-      const bc = new BroadcastChannel(CURRICULUM_SYNC_CHANNEL);
-      bc.postMessage({ kind, ts: Date.now(), tabId: SYNC_TAB_ID });
-      bc.close();
-    } catch {
-      // ignore
-    }
-  }
-}
-
 function notifyCurriculumUpdated(): void {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new CustomEvent('aventura-curriculum-updated'));
@@ -400,6 +398,7 @@ function notifyCurriculumUpdated(): void {
 export function resetLocalCurriculumCache(): void {
   localCurriculumMutationEpoch += 1;
   lastLoadedCloudUpdatedAt = null;
+  pendingCurriculumEdit = false;
   lastLoadedStudentEmail = null;
   lastCloudFetchAt = 0;
   activeCustomCities = null;
@@ -407,11 +406,13 @@ export function resetLocalCurriculumCache(): void {
   syncWithGameCities(defaults);
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      window.localStorage.removeItem(STORAGE_CURRICULUM_KEY);
+      window.localStorage.removeItem(storageKey);
+      window.localStorage.removeItem(curriculumKey);
     } catch {
       // ignore
     }
   }
+  storageKey = curriculumKey + '::guest';
   notifyCurriculumUpdated();
 }
 
@@ -420,14 +421,17 @@ export async function syncCurriculumToCloud(cities: City[]): Promise<{ success: 
     return { success: false, error: 'Browser fetch unavailable' };
   }
   try {
+    const epoch = localCurriculumMutationEpoch;
     const res = await fetch('/api/admin/curriculum', {
       method: 'PUT',
+      signal: AbortSignal.timeout(20000),
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({ cities })
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.success === true) {
+      if (epoch === localCurriculumMutationEpoch) pendingCurriculumEdit = false;
       broadcastCurriculumSyncSignal('curriculum');
       return { success: true };
     }
@@ -450,6 +454,8 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
     return false;
   }
   const cleanEmail = (studentEmail || '').trim().toLowerCase();
+  selectCurriculumOwner('student', cleanEmail || 'guest');
+  if (!cleanEmail || cleanEmail === 'guest') return false;
   const emailChanged = cleanEmail !== (lastLoadedStudentEmail || '');
   // Rate-limit client polling to at most once every 5 seconds unless forced or user changed
   const now = Date.now();
@@ -461,14 +467,13 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
   const startEpoch = localCurriculumMutationEpoch;
   const readId = ++latestCurriculumRead;
 
-  const query = cleanEmail && cleanEmail !== 'guest'
-    ? `?studentEmail=${encodeURIComponent(cleanEmail)}`
-    : '';
+  const query = `?studentEmail=${encodeURIComponent(cleanEmail)}`;
 
   try {
     const res = await fetch(`/api/admin/curriculum${query}`, {
       method: 'GET',
       credentials: 'include',
+      signal: AbortSignal.timeout(15000),
       cache: 'no-store'
     });
     if (!res.ok) return false;
@@ -483,7 +488,7 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
     );
 
     if (
-      data?.success &&
+      data?.success === true &&
       Array.isArray(data.cities) &&
       data.cities.length > 0 &&
       data.cities.every(
@@ -500,10 +505,10 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
       syncWithGameCities(activeCustomCities!);
       try {
         window.localStorage.setItem(
-          STORAGE_CURRICULUM_KEY,
+          storageKey,
           JSON.stringify({
             version: data.version || 1,
-            lastModified: now,
+            lastModified: Date.parse(data.updatedAt) || 0,
             modifiedBy: 'cloud',
             cities: activeCustomCities
           })
@@ -514,7 +519,7 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
       notifyCurriculumUpdated();
       return true;
     } else if (
-      data?.success &&
+      data?.success === true &&
       data.cities === null &&
       (isCustomCurriculumActive() || !areJsonValuesEqual(ALL_CITIES, getFactoryDefaultCities()))
     ) {
@@ -523,7 +528,7 @@ export async function loadCloudCurriculum(force = false, studentEmail?: string):
       activeCustomCities = null;
       syncWithGameCities(getFactoryDefaultCities());
       try {
-        window.localStorage.removeItem(STORAGE_CURRICULUM_KEY);
+        window.localStorage.removeItem(storageKey);
       } catch {
         // ignore
       }
@@ -545,6 +550,7 @@ export function saveCustomCurriculum(
   options?: { skipAutoSync?: boolean }
 ): void {
   localCurriculumMutationEpoch += 1;
+  pendingCurriculumEdit = true;
   activeCustomCities = normalizeCurriculumCities(JSON.parse(JSON.stringify(cities)));
   syncWithGameCities(activeCustomCities!);
 
@@ -557,14 +563,13 @@ export function saveCustomCurriculum(
 
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      window.localStorage.setItem(STORAGE_CURRICULUM_KEY, JSON.stringify(snapshot));
+      window.localStorage.setItem(storageKey, JSON.stringify(snapshot));
     } catch {
       // fallback
     }
   }
 
   notifyCurriculumUpdated();
-  broadcastCurriculumSyncSignal('curriculum');
   if (!options?.skipAutoSync) {
     void syncCurriculumToCloud(activeCustomCities!);
   }
@@ -574,37 +579,40 @@ export function saveCustomCurriculum(
  * 100% REVERSIBILITY: Resets the entire curriculum back to factory defaults (local + cloud).
  */
 export function resetCurriculumToDefault(options?: { skipAutoSync?: boolean }): void {
+  if (!options?.skipAutoSync && typeof window !== 'undefined' && typeof fetch === 'function') {
+    void resetCurriculumToDefaultCloud();
+    return;
+  }
   localCurriculumMutationEpoch += 1;
   lastLoadedCloudUpdatedAt = null;
   lastCloudFetchAt = 0;
   activeCustomCities = null;
+  pendingCurriculumEdit = false;
   const factoryCities = getFactoryDefaultCities();
   syncWithGameCities(factoryCities);
 
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      window.localStorage.removeItem(STORAGE_CURRICULUM_KEY);
+      window.localStorage.removeItem(storageKey);
     } catch {
       // fallback
     }
   }
 
   notifyCurriculumUpdated();
-  broadcastCurriculumSyncSignal('curriculum');
-  if (!options?.skipAutoSync && typeof window !== 'undefined' && typeof fetch === 'function') {
-    void fetch('/api/admin/curriculum', { method: 'DELETE', credentials: 'include' }).catch(() => {});
-  }
+
 }
 
 export async function resetCurriculumToDefaultCloud(): Promise<{ success: boolean; error?: string }> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return { success: false, error: 'Browser fetch unavailable' };
   }
+  const epoch = localCurriculumMutationEpoch;
   try {
-    const res = await fetch('/api/admin/curriculum', { method: 'DELETE', credentials: 'include' });
+    const res = await fetch('/api/admin/curriculum', { method: 'DELETE', credentials: 'include', signal: AbortSignal.timeout(20000) });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.success === true) {
-      resetCurriculumToDefault({ skipAutoSync: true });
+      if (epoch === localCurriculumMutationEpoch) resetCurriculumToDefault({ skipAutoSync: true });
       broadcastCurriculumSyncSignal('curriculum');
       return { success: true };
     }

@@ -54,7 +54,7 @@ const STORAGE_SUBMISSIONS_KEY = 'aventura_assignment_submissions_v1';
 let assignmentRead = 0;
 let rosterRead = 0;
 let rosterSession = 0;
-let lastCloudUpdatedAt: string | null = null;
+let studentRead = 0;
 
 function getScopedAssignmentsKey(scope?: AssignmentCacheScope, accountEmail?: string): string {
   if (!scope) return STORAGE_ASSIGNMENTS_KEY;
@@ -103,9 +103,12 @@ export function saveLocalAssignments(
 
 export function clearLocalAssignmentsCache(scope?: AssignmentCacheScope, accountEmail?: string): void {
   if (scope !== 'student') assignmentRead += 1;
-  lastCloudUpdatedAt = null;
+  if (scope !== 'admin') studentRead += 1;
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
+      if (scope === 'student' && accountEmail) {
+        window.localStorage.removeItem(STORAGE_SUBMISSIONS_KEY + '_' + accountEmail.trim().toLowerCase());
+      }
       if (scope) {
         window.localStorage.removeItem(getScopedAssignmentsKey(scope, accountEmail));
       } else {
@@ -148,7 +151,7 @@ export function sanitizeAssignment(raw: AssignmentItem): AssignmentItem {
 
 export async function syncAssignmentsToCloud(
   assignments: AssignmentItem[]
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; warning?: string }> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return { success: false, error: 'Fetch unavailable' };
   }
@@ -157,12 +160,15 @@ export async function syncAssignmentsToCloud(
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
+      signal: AbortSignal.timeout(20000),
       body: JSON.stringify({ assignments })
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.success === true) {
       broadcastCurriculumSyncSignal('assignments');
-      return { success: true };
+      return data.cleanupComplete === false
+        ? { success: true, warning: 'Assignments saved. Some older records could not be cleaned up.' }
+        : { success: true };
     }
     return { success: false, error: data?.message || data?.error || 'Assignment save was not confirmed.' };
   } catch {
@@ -172,13 +178,14 @@ export async function syncAssignmentsToCloud(
 
 export async function deleteAssignmentFromCloud(
   assignmentId: string
-): Promise<{ success: boolean; assignments?: AssignmentItem[]; error?: string }> {
+): Promise<{ success: boolean; assignments?: AssignmentItem[]; error?: string; warning?: string }> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return { success: false, error: 'Fetch unavailable' };
   }
   try {
     const res = await fetch(`/api/admin/assignments?id=${encodeURIComponent(assignmentId)}`, {
       method: 'DELETE',
+      signal: AbortSignal.timeout(20000),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -186,6 +193,7 @@ export async function deleteAssignmentFromCloud(
       broadcastCurriculumSyncSignal('assignments');
       return {
         success: true,
+        ...(data.cleanupComplete === false ? { warning: 'Assignment deleted. Some related records could not be cleaned up.' } : {}),
         assignments: Array.isArray(data.assignments) ? data.assignments : undefined
       };
     }
@@ -197,9 +205,10 @@ export async function deleteAssignmentFromCloud(
 
 export async function loadStudentAssignmentsBundle(
   studentEmail?: string
-): Promise<{ assignments: AssignmentItem[]; submissions: Record<string, AssignmentSubmission> }> {
+): Promise<{ assignments: AssignmentItem[]; submissions: Record<string, AssignmentSubmission>; stale?: boolean }> {
   const cleanEmail = (studentEmail || '').trim().toLowerCase();
   const userKey = cleanEmail || 'guest';
+  const request = ++studentRead;
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return {
       assignments: cleanEmail && cleanEmail !== 'guest' ? getLocalAssignments('student', cleanEmail) : [],
@@ -212,7 +221,7 @@ export async function loadStudentAssignmentsBundle(
   try {
     const res = await fetch(
       `/api/admin/assignments?studentEmail=${encodeURIComponent(cleanEmail)}`,
-      { method: 'GET', credentials: 'include', cache: 'no-store' }
+      { method: 'GET', credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(15000) }
     );
     if (!res.ok) {
       return {
@@ -232,15 +241,20 @@ export async function loadStudentAssignmentsBundle(
     const data = JSON.parse(text, (k, v) =>
       k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v
     );
-    if (data?.success && Array.isArray(data.assignments)) {
-      lastCloudUpdatedAt = data.updatedAt || String(Date.now());
+    if (request !== studentRead) return { assignments: [], submissions: {}, stale: true };
+    if (data?.success === true && Array.isArray(data.assignments) &&
+        data.assignments.every((a: AssignmentItem) => typeof a?.id === 'string' && Array.isArray(a.questions)) &&
+        data.submissions && typeof data.submissions === 'object' && !Array.isArray(data.submissions)) {
       saveLocalAssignments(data.assignments, 'student', cleanEmail);
 
       const activeIds = new Set(data.assignments.map((a: any) => String(a?.id || '')));
       const mergedSubs: Record<string, AssignmentSubmission> = {};
       if (data.submissions && typeof data.submissions === 'object' && !Array.isArray(data.submissions)) {
         for (const [id, sub] of Object.entries(data.submissions)) {
-          if (activeIds.has(id) && sub && typeof sub === 'object') {
+          const record = sub as AssignmentSubmission;
+          if (activeIds.has(id) && record && typeof record === 'object' &&
+              (!record.studentEmail || record.studentEmail.trim().toLowerCase() === cleanEmail) &&
+              (!record.assignmentId || record.assignmentId === id)) {
             mergedSubs[id] = sub as AssignmentSubmission;
           }
         }
@@ -282,6 +296,7 @@ export async function fetchAdminOwnAssignments(
     const res = await fetch('/api/admin/assignments?mode=admin_manage', {
       method: 'GET',
       credentials: 'include',
+      signal: AbortSignal.timeout(15000),
       cache: 'no-store'
     });
     if (!res.ok) return { success: false, assignments: cached };
@@ -321,6 +336,7 @@ export function getStudentSubmissions(userKey: string): Record<string, Assignmen
 export function saveStudentSubmission(userKey: string, submission: AssignmentSubmission): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
+    studentRead += 1;
     const current = getStudentSubmissions(userKey);
     current[submission.assignmentId] = submission;
     window.localStorage.setItem(`${STORAGE_SUBMISSIONS_KEY}_${userKey || 'guest'}`, JSON.stringify(current));
@@ -339,18 +355,22 @@ export async function submitAssignmentToCloud(
     const res = await fetch('/api/admin/assignments', {
       method: 'POST',
       credentials: 'include',
+      signal: AbortSignal.timeout(20000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'submit',
         submission: {
           assignmentId: submission.assignmentId,
+          studentEmail: submission.studentEmail,
           answers: submission.answers,
           submittedAt: submission.submittedAt
         }
       })
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.success) {
+    if (res.ok && data?.success === true && data.submission?.assignmentId === submission.assignmentId &&
+        (!submission.studentEmail || data.submission.studentEmail === submission.studentEmail)) {
+      studentRead += 1;
       broadcastCurriculumSyncSignal('submissions');
       return { success: true, submission: data.submission };
     }
@@ -371,6 +391,7 @@ export async function fetchAdminSubmissions(): Promise<{
     const res = await fetch('/api/admin/assignments?mode=admin_submissions', {
       method: 'GET',
       credentials: 'include',
+      signal: AbortSignal.timeout(15000),
       cache: 'no-store'
     });
     if (!res.ok) return { success: false, submissions: {} };
@@ -446,6 +467,7 @@ export async function fetchAdminRoster(
     const res = await fetch('/api/admin/assignments?mode=roster', {
       method: 'GET',
       credentials: 'include',
+      signal: AbortSignal.timeout(15000),
       cache: 'no-store'
     });
     if (!res.ok) return { success: false, students: getLocal() };
@@ -559,19 +581,24 @@ export function queryStudentPrefixIndex(
 }
 
 export async function loadRegisteredStudents(query?: string): Promise<RegisteredStudent[]> {
-  if (typeof window === 'undefined' || typeof fetch !== 'function') return [];
+  return (await fetchRegisteredStudents(query)) ?? [];
+}
+
+export async function fetchRegisteredStudents(query?: string): Promise<RegisteredStudent[] | null> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
   try {
     const qs = query ? `&q=${encodeURIComponent(query)}` : '';
     const res = await fetch(`/api/admin/assignments?mode=registered_students${qs}`, {
       method: 'GET',
       credentials: 'include',
+      signal: AbortSignal.timeout(15000),
       cache: 'no-store'
     });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const data = await res.json().catch(() => ({}));
-    return data?.success && Array.isArray(data.students) ? data.students : [];
+    return data?.success && Array.isArray(data.students) ? data.students : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -602,6 +629,7 @@ export async function saveAdminRoster(
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
+      signal: AbortSignal.timeout(20000),
       body: JSON.stringify({ action: 'save_roster', students: cleaned })
     });
     const data = await res.json().catch(() => ({}));

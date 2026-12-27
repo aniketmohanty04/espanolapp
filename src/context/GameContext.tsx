@@ -129,6 +129,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return reconcileProgression(storageService.loadProgress());
   });
   
+  const remoteSnapshot = useRef<PlayerProgress | null>(null);
   const progressRef = useRef<PlayerProgress>(progress);
   progressRef.current = progress;
   
@@ -156,7 +157,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       authDatabaseService.restoreServerSession().then(restored => {
         if (restored) {
           setCurrentUserEmail(restored.email);
-          setProgress(reconcileProgression(restored.progress));
+          remoteSnapshot.current = reconcileProgression(restored.progress);
+          setProgress(remoteSnapshot.current);
           if (!isAtAdminRoute) {
             setCurrentScreen('world-map');
           }
@@ -339,6 +341,21 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Save progress whenever it updates (immediate to local storage, debounced 800ms to Supabase cloud)
   const lastLocalWriteAtRef = useRef(0);
+  const progressQueue = useRef(Promise.resolve(true));
+  const pendingSave = useRef<{ email: string; snapshot: PlayerProgress } | null>(null);
+
+  const enqueueProgress = useCallback((email: string, snapshot: PlayerProgress) => {
+    const entry = { email, snapshot };
+    pendingSave.current = entry;
+    const write = async () => {
+      if (pendingSave.current !== entry) return true;
+      const saved = await authDatabaseService.saveUserProgress(email, snapshot);
+      if (saved && pendingSave.current === entry) pendingSave.current = null;
+      return saved;
+    };
+    progressQueue.current = progressQueue.current.then(write, write).catch(() => false);
+    return progressQueue.current;
+  }, []);
 
   useEffect(() => {
     // CRITICAL: Do NOT write uninitialized local progress to database while remote load is still in flight!
@@ -346,22 +363,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    lastLocalWriteAtRef.current = Date.now();
     storageService.saveProgress(progress);
-    const emailToSave = currentUserEmail || progress.profile?.email;
+    if (remoteSnapshot.current === progress) return;
+    lastLocalWriteAtRef.current = Date.now();
+    const emailToSave = currentUserEmail;
     if (emailToSave) {
       const saveTimer = setTimeout(() => {
-        authDatabaseService.saveUserProgress(emailToSave, progress);
+        void enqueueProgress(emailToSave, progress);
       }, 800);
       return () => clearTimeout(saveTimer);
     }
-  }, [progress, currentUserEmail, isRemoteSyncReady]);
+  }, [progress, currentUserEmail, isRemoteSyncReady, enqueueProgress]);
 
   // 30-second periodic cloud progress sync (+ tab focus/visibility) when authenticated
   useEffect(() => {
     if (typeof window === 'undefined' || !currentUserEmail || !isRemoteSyncReady) return;
     if (!supabaseService.getConfig().isConfigured) return;
 
+    let active = true;
     let isSyncing = false;
     const syncRemoteProgress = async () => {
       if (isSyncing) return;
@@ -369,12 +388,21 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (Date.now() - lastLocalWriteAtRef.current < 2000) return;
       isSyncing = true;
       try {
-        const remoteProg = await authDatabaseService.loadUserProgressAsync(currentUserEmail);
-        if (remoteProg && Date.now() - lastLocalWriteAtRef.current >= 2000) {
-          const reconciled = reconcileProgression(remoteProg);
-          if (JSON.stringify(reconciled) !== JSON.stringify(progressRef.current)) {
-            setProgress(reconciled);
+        const before = progressRef.current;
+        const pending = pendingSave.current;
+        if (pending?.email === currentUserEmail) {
+          // Retry only the current snapshot, never a failed save from a previous account.
+          await progressQueue.current;
+          if (active && pendingSave.current === pending && before === pending.snapshot && progressRef.current === before) {
+            await enqueueProgress(currentUserEmail, before);
           }
+          return;
+        }
+        const remote = await authDatabaseService.readRemoteProgress(currentUserEmail);
+        if (active && remote && progressRef.current === before && !pendingSave.current &&
+            JSON.stringify(remote) !== JSON.stringify(before)) {
+          remoteSnapshot.current = remote;
+          setProgress(previous => previous === before ? remote : previous);
         }
       } catch {
         // Silent background sync failure; local progress remains intact
@@ -387,11 +415,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     window.addEventListener('focus', syncRemoteProgress);
     document.addEventListener('visibilitychange', syncRemoteProgress);
     return () => {
+      active = false;
       window.clearInterval(intervalId);
       window.removeEventListener('focus', syncRemoteProgress);
       document.removeEventListener('visibilitychange', syncRemoteProgress);
     };
-  }, [currentUserEmail, isRemoteSyncReady]);
+  }, [currentUserEmail, isRemoteSyncReady, enqueueProgress]);
 
   // Update streak if a new day has arrived
   useEffect(() => {
@@ -504,7 +533,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Database Auth: Log out user, save their current progress to Supabase, and return to 1st screen (Login page)
   const logoutUser = useCallback(() => {
     if (currentUserEmail) {
-      authDatabaseService.saveUserProgress(currentUserEmail, progress);
+      pendingSave.current = null;
+      if (progress !== remoteSnapshot.current) void authDatabaseService.saveUserProgress(currentUserEmail, progress);
     }
     authDatabaseService.logout();
     setCurrentUserEmail(null);

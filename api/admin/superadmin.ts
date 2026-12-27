@@ -1,3 +1,4 @@
+import { mergeRosters } from '../../server/rosters.js';
 /**
  * Secret Super-Admin API Endpoint
  * Route: /api/admin/superadmin
@@ -344,24 +345,20 @@ export default async function handler(req: any, res: any) {
         });
       }
 
-      const rosters: Record<string, string[]> = {};
-      if (Array.isArray(rostersRow) && rostersRow[0]?.data && typeof rostersRow[0].data === 'object') {
-        for (const [k, v] of Object.entries(rostersRow[0].data)) {
-          const emailKey = k.trim().toLowerCase();
-          if (emailKey && Array.isArray(v)) {
-            rosters[emailKey] = v.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean);
-          }
-        }
-      }
-      if (Array.isArray(isolatedRostersRows)) {
-        for (const r of isolatedRostersRows) {
-          const emailKey = String(r?.id || '').replace(/^roster_admin::/, '').trim().toLowerCase();
-          if (emailKey && Array.isArray(r?.data)) {
-            rosters[emailKey] = r.data.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean);
-          }
-        }
+      const activeOwners = new Set(allAdminsRow.map(row => String(row.email || '').trim().toLowerCase()));
+      activeOwners.add((process.env.ADMIN_EMAIL || 'admin@aventura.es').trim().toLowerCase());
+      let rosters: Record<string, string[]>;
+      try {
+        rosters = mergeRosters(rostersRow, isolatedRostersRows, activeOwners);
+      } catch {
+        return res.status(502).json({ success: false, message: 'Incomplete roster data.' });
       }
 
+      if (isolatedAsgRows.some(row => !Array.isArray(row.data)) ||
+          isolatedCurrRows.some(row => !Array.isArray(row.data)) ||
+          (assignmentsRow.length && !Array.isArray(assignmentsRow[0].data))) {
+        return res.status(502).json({ success: false, message: 'Incomplete instructor data.' });
+      }
       const assignmentMap = new Map<string, any>();
       const adminsWithDedicatedAsgRows = new Set<string>();
       if (Array.isArray(isolatedAsgRows)) {
@@ -411,6 +408,8 @@ export default async function handler(req: any, res: any) {
             const asgId = parts[1];
             if (!activeAssignmentIds.has(asgId)) continue;
             const studentEmail = parts.slice(2).join('::').trim().toLowerCase();
+            if ((r.data.assignmentId && r.data.assignmentId !== asgId) ||
+                (r.data.studentEmail && String(r.data.studentEmail).trim().toLowerCase() !== studentEmail)) continue;
             if (!allSubmissions[asgId]) allSubmissions[asgId] = {};
             allSubmissions[asgId][studentEmail] = r.data;
           }

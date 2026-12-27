@@ -1,3 +1,4 @@
+import { subscribeCloudSync } from '../services/cloudSync';
 /**
  * SuperAdminScreen – Executive Operations Console
  *
@@ -10,7 +11,6 @@ import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
 import {
   areJsonValuesEqual,
   broadcastCurriculumSyncSignal,
-  getCurriculumSyncTabId,
   getFactoryDefaultCities
 } from '../services/adminCurriculumService';
 import { notifySubAdminChange } from '../services/adminControlChannel';
@@ -168,48 +168,8 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     if (phase !== 'dashboard') return;
     loadDashboard(false);
 
-    const syncSilent = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void loadDashboard(true);
-    };
-
-    let syncChannel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        syncChannel = new BroadcastChannel('aventura_curriculum_sync');
-        syncChannel.onmessage = (evt) => {
-          if (evt?.data?.tabId && evt.data.tabId === getCurriculumSyncTabId()) {
-            return;
-          }
-          void loadDashboard(true);
-        };
-      } catch {
-        // ignore
-      }
-    }
-
-    const onStorageSync = (e: StorageEvent) => {
-      if (
-        e.key === 'aventura_custom_curriculum_v1' ||
-        e.key === 'aventura_assignments_v1' ||
-        Boolean(e.key?.startsWith('aventura_assignments_v1::')) ||
-        Boolean(e.key?.startsWith('aventura_admin_roster_v1_'))
-      ) {
-        void loadDashboard(true);
-      }
-    };
-
-    const intervalId = window.setInterval(syncSilent, 30_000);
-    window.addEventListener('storage', onStorageSync);
-    window.addEventListener('focus', syncSilent);
-    document.addEventListener('visibilitychange', syncSilent);
-    return () => {
-      if (syncChannel) syncChannel.close();
-      window.clearInterval(intervalId);
-      window.removeEventListener('storage', onStorageSync);
-      window.removeEventListener('focus', syncSilent);
-      document.removeEventListener('visibilitychange', syncSilent);
-    };
+    return subscribeCloudSync(() => loadDashboard(true),
+      ['assignments', 'roster', 'submissions', 'curriculum', 'subadmin']);
   }, [phase, loadDashboard]);
 
   const handleLogin = async (e: React.FormEvent) => {

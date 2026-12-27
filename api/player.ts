@@ -1020,6 +1020,10 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({ success: false, error: 'Invalid progress payload.' });
       }
 
+      if (body.expectedEmail !== undefined && String(body.expectedEmail).trim().toLowerCase() !== session.email) {
+        return res.status(409).json({ success: false, error: 'Your active account has changed. Please reload.' });
+      }
+
       const saveRl = await checkActionRateLimitDb({
         supabaseUrl: url,
         serviceKey,

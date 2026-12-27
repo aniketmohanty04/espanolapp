@@ -1,3 +1,4 @@
+import { subscribeCloudSync } from './services/cloudSync';
 import React, { useState, useEffect, useRef } from 'react';
 import { GameProvider, useGame } from './context/GameContext';
 import { AuthScreen } from './components/AuthScreen';
@@ -255,72 +256,27 @@ const GameMain: React.FC = () => {
     };
   }, [isDirectAdminRoute, currentScreen, checkPortalEntry]);
 
+  const studentRoute = KNOWN_STANDARD_PATHS.has(currentPathname);
   useEffect(() => {
-    void loadCloudCurriculum(true, currentUserEmail || undefined);
+    if (!studentRoute) return;
     const onUpdated = () => setCurriculumRevision(prev => prev + 1);
-    const onFocusOrVisible = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void loadCloudCurriculum(false, currentUserEmail || undefined);
-    };
-    const intervalId = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void loadCloudCurriculum(false, currentUserEmail || undefined);
-    }, 30_000);
-
-    let syncChannel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        syncChannel = new BroadcastChannel('aventura_curriculum_sync');
-        syncChannel.onmessage = (evt) => {
-          const kind = evt?.data?.kind;
-          if (kind === 'curriculum') {
-            void loadCloudCurriculum(true, currentUserEmail || undefined);
-          } else if (kind === 'assignments') {
-            window.dispatchEvent(new CustomEvent('aventura-assignments-updated', { detail: { sync: true } }));
-          } else if (kind === 'roster' || kind === 'subadmin') {
-            void loadCloudCurriculum(true, currentUserEmail || undefined);
-            window.dispatchEvent(new CustomEvent('aventura-assignments-updated', { detail: { sync: true } }));
-          }
-        };
-      } catch {
-        // ignore
-      }
-    }
-
-    const onStorageSync = (e: StorageEvent) => {
-      if (e.key === 'aventura_custom_curriculum_v1') {
-        void loadCloudCurriculum(true, currentUserEmail || undefined);
-      } else if (
-        e.key === 'aventura_assignments_v1' ||
-        Boolean(e.key?.startsWith('aventura_assignments_v1::'))
-      ) {
-        window.dispatchEvent(new CustomEvent('aventura-assignments-updated', { detail: { sync: true } }));
-      } else if (e.key?.startsWith('aventura_admin_roster_v1_')) {
-        void loadCloudCurriculum(true, currentUserEmail || undefined);
-        window.dispatchEvent(new CustomEvent('aventura-assignments-updated', { detail: { sync: true } }));
-      }
-    };
-
+    const refresh = () => loadCloudCurriculum(true, currentUserEmail || undefined);
     window.addEventListener('aventura-curriculum-updated', onUpdated);
-    window.addEventListener('storage', onStorageSync);
-    window.addEventListener('focus', onFocusOrVisible);
-    document.addEventListener('visibilitychange', onFocusOrVisible);
+    const stop = subscribeCloudSync(refresh, ['curriculum', 'roster', 'subadmin']);
+    void refresh();
     return () => {
-      window.clearInterval(intervalId);
-      if (syncChannel) syncChannel.close();
+      stop();
       window.removeEventListener('aventura-curriculum-updated', onUpdated);
-      window.removeEventListener('storage', onStorageSync);
-      window.removeEventListener('focus', onFocusOrVisible);
-      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [currentUserEmail]);
+  }, [currentUserEmail, studentRoute]);
 
   // Keep cloud curriculum fresh as the student moves between pages and subpages
   useEffect(() => {
-    if (!currentUserEmail) return;
+    if (!currentUserEmail || !studentRoute) return;
     void loadCloudCurriculum(false, currentUserEmail);
   }, [
     currentUserEmail,
+    studentRoute,
     activeCityId,
     activeLevelId,
     activeBossCityId,
