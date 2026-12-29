@@ -83,6 +83,14 @@ describe('Camino conversation boundaries', () => {
     expect(unsupported.retryable).toBe(true);
   });
 
+  it('offers retry when a follow-up has no online reply or matching offline example', async () => {
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 502 }));
+    const chatHistory = caminoHistory([{ sender: 'user', text: 'Two blue umbrellas' }, { sender: 'tutor', text: 'Dos paraguas azules.' }]);
+    const reply = await askCaminoGemini('Change that sentence to just one red umbrella.', { chatHistory });
+    expect(reply.retryable).toBe(true);
+    expect(reply.text).toContain('live reply');
+  });
+
   it('does not render malformed API fields as React children', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ text: 'Explanation', englishText: {}, pronunciation: ['invalid'] }));
     const result = await askCaminoGemini('Buenos días');

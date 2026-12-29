@@ -251,7 +251,8 @@ Output strictly a JSON object with:
     let response: Response | null = null;
     for (const ep of localEndpoints) {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 20000);
+      // Allow two 12-second upstream attempts plus the session and rate-limit checks.
+      const timeoutId = setTimeout(() => controller.abort(), 30_000);
 
       try {
         const res = await fetch(ep, {
@@ -1843,7 +1844,8 @@ function getFallbackCaminoResponse(
   }
 
   return {
-    text: 'I’m not sure what you mean. Would you like a translation, a grammar explanation or conversation practice? Please include the exact word or phrase.',
+    text: 'Camino couldn’t get a live reply, and the offline guide can’t answer this one. Try again to resend your question.',
+    retryable: true,
     source: 'fallback'
   };
 }
