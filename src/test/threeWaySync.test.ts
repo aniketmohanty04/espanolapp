@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { broadcastCurriculumSyncSignal, getCurriculumSyncTabId, subscribeCloudSync } from '../services/cloudSync';
 import { getAllRosters, mergeRosters } from '../../server/rosters';
+import { readPages } from '../../server/rows';
 import {
   getActiveCurriculum, loadAdminOwnCurriculum, loadCloudCurriculum, resetLocalCurriculumCache,
   resetCurriculumToDefaultCloud, saveCustomCurriculum, syncCurriculumToCloud
@@ -132,6 +133,58 @@ describe('instructor isolation', () => {
     }
   });
 
+  it('shows the same worksheet, roster, curriculum and submission to all three roles', async () => {
+    const times = { issuedAt: Date.now(), expiresAt: Date.now() + 60000 };
+    const admin = 'aventura_admin_token=' + signAdminToken({
+      ...times, role: 'admin', userId: 'env-admin-01', email: teacher, sessionId: 'a'
+    });
+    const master = 'aventura_superadmin_token=' + signSuperAdminToken({
+      ...times, role: 'superadmin', email: 'master', sessionId: 'm'
+    });
+    const learner = studentCookie();
+    const answer = { assignmentId: task.id, studentEmail: student, score: 84 };
+    const submissions: { id: string; data: typeof answer }[] = [];
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = decodeURIComponent(input);
+      expect(url.startsWith('https://db.example.test/')).toBe(true);
+      if (url.includes('role=eq.admin')) return Response.json([{ id: 't', email: teacher, role: 'admin' }]);
+      if (url.includes('player_progress?select')) return Response.json([{ id: 's', email: student, role: 'user' }]);
+      if (url.includes('like.roster_admin')) return Response.json([{ id: 'roster_admin::' + teacher, data: [student] }]);
+      if (url.includes('.curr_admin::')) return Response.json([{ id: 'curr_admin::' + teacher, data: cities }]);
+      if (url.includes('.asg_admin::')) return Response.json([{ id: 'asg_admin::' + teacher, data: [{ ...task, createdBy: teacher }] }]);
+      if (url.includes('like.asg_sub')) return Response.json(submissions);
+      return Response.json([]);
+    });
+    const read = async (handler: typeof assignments | typeof curriculum | typeof superadmin, cookie: string, query: Record<string, string>) => {
+      const res = response();
+      await handler({ method: 'GET', headers: { cookie }, query }, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+      return res.json.mock.calls[0][0];
+    };
+    for (const submitted of [false, true]) {
+      if (submitted) submissions.push({ id: 'asg_sub::task::' + student, data: answer });
+      const dashboard = await read(superadmin, master, { action: 'dashboard' });
+      const summary = dashboard.admins[0];
+      const instructor = await read(assignments, admin, { mode: 'admin_manage' });
+      const grades = await read(assignments, admin, { mode: 'admin_submissions' });
+      const members = await read(assignments, admin, { mode: 'roster' });
+      const coursework = await read(assignments, learner, { studentEmail: student });
+      expect(summary.roster).toEqual([student]);
+      expect(members.students).toEqual(summary.roster);
+      for (const view of [summary, instructor, coursework]) {
+        expect(view.assignments).toMatchObject([{ id: task.id, title: task.title }]);
+      }
+      expect(dashboard.raw.curriculumByAdmin[teacher]).toEqual(cities);
+      expect((await read(curriculum, admin, { mode: 'admin' })).cities).toEqual(cities);
+      expect((await read(curriculum, learner, { studentEmail: student })).cities).toEqual(cities);
+      expect(summary.assignments[0].submissionCount).toBe(Number(submitted));
+      const expected = submitted ? answer : undefined;
+      expect(summary.submissions.task?.[student]).toEqual(expected);
+      expect(grades.submissions.task?.[student]).toEqual(expected);
+      expect(coursework.submissions.task).toEqual(expected);
+    }
+  });
+
   it('checks the account before writing game progress after a cookie switch', async () => {
     const db = vi.fn();
     vi.stubGlobal('fetch', db);
@@ -145,6 +198,31 @@ describe('instructor isolation', () => {
     vi.stubGlobal('fetch', async () => Response.json({ authenticated: true, user: { email: other }, progress: {} }));
     expect(await authDatabaseService.readRemoteProgress(student)).toBeNull();
     expect(await authDatabaseService.readRemoteProgress(other)).toBeNull();
+  });
+});
+
+describe('multi-page course reads', () => {
+  const endpoint = 'https://db.example.test/rest/v1/curriculum_content?select=id';
+  const page = (range: string, rows: object[]) =>
+    Response.json(rows, { status: 206, headers: { 'content-range': range } });
+
+  it.each([1, 250, 999, 1000])('keeps all records when the database caps each page at %i', async cap => {
+    const rows = Array.from({ length: 2003 }, (_, id) => ({ id }));
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = new URL(input);
+      expect(url.searchParams.get('order')).toBe('id.asc');
+      const start = Number(url.searchParams.get('offset'));
+      const batch = rows.slice(start, start + cap);
+      return page(`${start}-${start + batch.length - 1}/${rows.length}`, batch);
+    });
+    expect(await readPages(endpoint, 'fixture-service')).toEqual(rows);
+  });
+
+  it.each(['failed', 'repeated', 'empty'])('rejects a %s second page instead of returning partial data', async failure => {
+    const second = failure === 'failed' ? new Response(null, { status: 500 })
+      : failure === 'empty' ? page('*/2', []) : page('0-0/2', [{ id: 0 }]);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(page('0-0/2', [{ id: 0 }])).mockResolvedValueOnce(second));
+    await expect(readPages(endpoint, 'fixture-service')).rejects.toThrow();
   });
 });
 
