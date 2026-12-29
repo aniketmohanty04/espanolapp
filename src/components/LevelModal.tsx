@@ -1,7 +1,8 @@
+import { getCityById } from '../data/citiesData';
 import React, { useState, useEffect, useMemo } from 'react';
-import { useGame, useLifeCountdown, REWARD_CONFIG } from '../context/GameContext';
+import { useGame, useLifeCountdown } from '../context/GameContext';
 import { shuffleArray } from '../utils/shuffle';
-import { Level, Question, DialogueChoice, VocabularyHint } from '../types';
+import { Level, Question, DialogueChoice } from '../types';
 import { formatVocabHintTranslation, getQuestionVocabHints } from '../utils/vocabHintHelper';
 import { 
   SpanishWaiterIllustration, 
@@ -20,7 +21,6 @@ import {
   Lightbulb,
   Pause,
   ArrowRight,
-  HelpCircle,
   MessageCircle,
   Clock,
   Bot,
@@ -57,7 +57,6 @@ export const LevelModal: React.FC<LevelModalProps> = ({
     recordLevelCompleted,
     refillLivesWithCoins,
     setActiveQuizState,
-    isChatbotOpen,
     setIsChatbotOpen
   } = useGame();
   const secondsUntilNextLife = useLifeCountdown();
@@ -80,7 +79,12 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   const [vocabHintUnlocked, setVocabHintUnlocked] = useState<boolean>(false);
   const [showVocabHintModal, setShowVocabHintModal] = useState<boolean>(false);
   const [vocabHintError, setVocabHintError] = useState<string | null>(null);
-  const [isPurchasingHint, setIsPurchasingHint] = useState<boolean>(false); // Double-click guard
+  const [isPurchasingHint, setIsPurchasingHint] = useState<boolean>(false);
+  useEffect(() => {
+    if (!isPurchasingHint) return;
+    const timer = setTimeout(() => setIsPurchasingHint(false), 600);
+    return () => clearTimeout(timer);
+  }, [isPurchasingHint]); // Double-click guard
 
   // Post-answer Full Question Translation state (0 coins, accessible after answer submission)
   const [showFullTranslation, setShowFullTranslation] = useState<boolean>(false);
@@ -98,6 +102,8 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   const [isLevelFinished, setIsLevelFinished] = useState<boolean>(false);
   const [finalStars, setFinalStars] = useState<number>(3);
 
+  const cityLevels = getCityById(cityId)?.levels ?? [];
+  const cityFinished = cityLevels.length > 0 && cityLevels.every(item => progress.completedLevels[item.id]);
   const safeIndex = level.questions.length > 0 ? Math.min(currentIndex, level.questions.length - 1) : 0;
   const currentQuestion: Question | undefined = level.questions[safeIndex];
   const activeQuestionPrompt = currentQuestion
@@ -144,7 +150,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
       setConstructedWords([]);
       setAvailableWords([...currentQuestion.sentencePieces]);
     }
-  }, [safeIndex, currentQuestion?.id, currentQuestion?.prompt, currentQuestion?.type]);
+  }, [safeIndex, currentQuestion?.id, activeQuestionPrompt, currentQuestion?.type]);
 
   // Keep options / sentence pieces synced if admin edits the active question live before student submits
   useEffect(() => {
@@ -169,7 +175,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
       levelTitle: level.title,
       syllabusTopic: level.syllabusTopic
     });
-  }, [safeIndex, currentQuestion?.id, cityId, level.id, level.title, level.syllabusTopic, setActiveQuizState]);
+  }, [safeIndex, currentQuestion?.id, activeQuestionPrompt, currentQuestion?.type, cityId, level.id, level.title, level.syllabusTopic, setActiveQuizState]);
 
   // Clamp index safely if live sync removes trailing questions
   useEffect(() => {
@@ -242,7 +248,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
       levelId: level.id,
       levelTitle: level.title,
       syllabusTopic: level.syllabusTopic,
-      questionPrompt: currentQuestion.prompt,
+      questionPrompt: activeQuestionPrompt,
       submittedAnswer: userVal,
       isCorrect: correct,
       explanation: currentQuestion.explanation
@@ -317,7 +323,6 @@ export const LevelModal: React.FC<LevelModalProps> = ({
     }
 
     // Re-enable after a brief delay to prevent rapid re-clicks
-    setTimeout(() => setIsPurchasingHint(false), 600);
   };
 
   // Extract English Translation of the question prompt / instructions
@@ -402,7 +407,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
           <div className="relative inline-block mb-3">
             <div className="px-8 py-2.5 rounded-2xl bg-gradient-to-r from-red-600 via-rose-500 to-red-600 text-white font-black text-lg sm:text-2xl shadow-xl border-2 border-amber-300 uppercase tracking-wider glow-gold flex items-center space-x-2">
               <Sparkles className="w-5 h-5 text-amber-300" />
-              <span>{level.levelNumber === 10 ? '¡10/10 Niveles Completados!' : '¡Nivel Completado!'}</span>
+              <span>{cityFinished ? `¡${cityLevels.length}/${cityLevels.length} Niveles Completados!` : '¡Nivel Completado!'}</span>
               <Sparkles className="w-5 h-5 text-amber-300" />
             </div>
           </div>
@@ -411,7 +416,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
             {level.title} • {level.subtitle}
           </p>
 
-          {level.levelNumber === 10 && (
+          {cityFinished && (
             <div className="my-3 p-3.5 rounded-2xl bg-amber-500/15 border-2 border-amber-400 text-amber-900 text-xs sm:text-sm font-bold animate-pulse">
               <div className="flex items-center justify-center space-x-2 text-amber-700 font-black text-sm mb-1 uppercase tracking-wider">
                 <span>👑</span>
@@ -419,7 +424,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                 <span>👑</span>
               </div>
               <p className="text-[#6B584D]">
-                Has superado los 10 niveles de esta ciudad. Supera el Desafío del Jefe con un 80% de aciertos para desbloquear la siguiente ciudad.
+                Has superado los {cityLevels.length} niveles de esta ciudad. Supera el Desafío del Jefe con un 80% de aciertos para desbloquear la siguiente ciudad.
               </p>
             </div>
           )}
@@ -467,7 +472,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
 
           {/* Green Continue Button / Boss Challenge CTA (Panel 11) */}
           <div className="mt-6 pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
-            {level.levelNumber === 10 && onOpenBoss && (
+            {cityFinished && onOpenBoss && (
               <button
                 onClick={() => {
                   onCompleteLevel();
@@ -499,7 +504,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
         <div className="relative w-full max-w-4xl border-4 border-amber-300 rounded-3xl shadow-2xl overflow-hidden my-auto flex flex-col bg-[#FAF7F2] text-[#24140E]" style={{ backgroundImage: 'linear-gradient(180deg, rgba(255,248,238,0.92), rgba(250,247,242,0.96)), url(/game-art/spanish-cafe.webp)', backgroundSize: 'cover', backgroundPosition: 'center' }}>
           
           {/* Top Game HUD Bar (Panels 8 & 9) */}
-          <div className="px-4 sm:px-6 py-3 bg-white/95 border-b-2 border-[#EADFCF] flex items-center justify-between backdrop-blur-md">
+          <div className="lesson-hud px-4 sm:px-6 py-3 bg-white/95 border-b-2 border-[#EADFCF] flex items-center justify-between backdrop-blur-md">
             
             {/* Left: 3 Red Hearts / Lives (Panels 8 & 9) */}
             <div className="flex items-center space-x-1.5" title="Vidas restantes">
@@ -750,63 +755,55 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                     const isWrongSelection = hasSubmitted && isSelected && !isCorrect;
 
                     return (
-                      <button
-                        key={idx}
-                        disabled={hasSubmitted}
-                        onClick={() => setSelectedOption(option)}
-                        className={`w-full p-4 rounded-2xl border-2 text-left font-bold text-sm sm:text-base transition-all flex items-center justify-between shadow-xs active:scale-98 ${
-                          isAnswer
-                            ? 'bg-emerald-50 border-emerald-500 text-emerald-950 font-black shadow-xs'
-                            : isWrongSelection
-                            ? 'bg-rose-50 border-rose-500 text-rose-950'
-                            : isSelected
-                            ? 'bg-amber-50/80 border-[#E05615] text-[#24140E] shadow-xs font-bold'
-                            : 'bg-white hover:bg-[#FFFDF9] border-[#E8DFD5] hover:border-amber-400 text-[#24140E]'
-                        }`}
-                      >
-                        <div className="flex items-center space-x-3.5">
-                          {/* Circular Letter Badge */}
-                          <div className={`w-9 h-9 rounded-full font-black text-sm flex items-center justify-center shrink-0 shadow-xs ${
+                      <div key={idx} className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          disabled={hasSubmitted}
+                          onClick={() => setSelectedOption(option)}
+                          className={`min-w-0 flex-1 p-3 sm:p-4 rounded-2xl [overflow-wrap:anywhere] border-2 text-left font-bold text-sm sm:text-base transition-all flex items-center justify-between shadow-xs active:scale-98 ${
                             isAnswer
-                              ? 'bg-emerald-600 text-white'
+                              ? 'bg-emerald-50 border-emerald-500 text-emerald-950 font-black shadow-xs'
+                              : isWrongSelection
+                              ? 'bg-rose-50 border-rose-500 text-rose-950'
                               : isSelected
-                              ? 'bg-[#E05615] text-white'
-                              : 'bg-[#FAF7F2] text-[#B45309] border border-[#E0D5C7]'
-                          }`}>
-                            {letter}
-                          </div>
-                          <span className="leading-tight">{option}</span>
-                        </div>
-
-                        <div className="flex items-center space-x-2 shrink-0">
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              speakSpanish(option, { lang: spanishVariant, rate: 0.88 });
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                speakSpanish(option, { lang: spanishVariant, rate: 0.88 });
-                              }
-                            }}
-                            title={`Escuchar "${option}" (${spanishVariant})`}
-                            className="p-1.5 rounded-full bg-[#FAF7F2] hover:bg-[#FFF5D6] text-[#B45309] border border-[#E0D5C7] transition cursor-pointer"
-                          >
-                            <Volume2 className="w-3.5 h-3.5" />
-                          </span>
-
-                          {/* Green checkmark on correct */}
-                          {isAnswer && (
-                            <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow font-black text-base shrink-0">
-                              ✓
+                              ? 'bg-amber-50/80 border-[#E05615] text-[#24140E] shadow-xs font-bold'
+                              : 'bg-white hover:bg-[#FFFDF9] border-[#E8DFD5] hover:border-amber-400 text-[#24140E]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex items-center space-x-3.5">
+                            {/* Circular Letter Badge */}
+                            <div className={`w-9 h-9 rounded-full font-black text-sm flex items-center justify-center shrink-0 shadow-xs ${
+                              isAnswer
+                                ? 'bg-emerald-600 text-white'
+                                : isSelected
+                                ? 'bg-[#E05615] text-white'
+                                : 'bg-[#FAF7F2] text-[#B45309] border border-[#E0D5C7]'
+                            }`}>
+                              {letter}
                             </div>
-                          )}
-                        </div>
-                      </button>
+                            <span className="leading-tight">{option}</span>
+                          </div>
+
+                          <div className="flex items-center space-x-2 shrink-0">
+                            {/* Green checkmark on correct */}
+                            {isAnswer && (
+                              <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow font-black text-base shrink-0">
+                                ✓
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => speakSpanish(option, { lang: spanishVariant, rate: 0.88 })}
+                          aria-label={`Escuchar "${option}" (${spanishVariant})`}
+                          title="Escuchar"
+                          className="shrink-0 p-2.5 rounded-full bg-white text-[#92400E] border border-[#E0D5C7] hover:bg-amber-50"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>

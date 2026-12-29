@@ -1,9 +1,10 @@
+import { referencesPreviousTurn, translationTarget } from './caminoConversation';
 import { supabaseService } from './supabaseClient';
 import { authDatabaseService } from './authDatabaseService';
 import {
+  caminoSessionRevision,
   recordCaminoLearnedResponse,
   findTrainedCaminoResponse,
-  getCaminoTrainingExemplars,
   enforceProperSpanishPedagogy
 } from './caminoKnowledgeService';
 /**
@@ -30,6 +31,7 @@ export interface CaminoResponse {
   correctionNotice?: string;
   practicePrompt?: string;
   source: 'gemini' | 'fallback';
+  retryable?: boolean;
 }
 
 export interface CaminoChatMessage {
@@ -170,9 +172,15 @@ export async function askCaminoGemini(
   context?: CaminoContext
 ): Promise<CaminoResponse> {
 
+  userQuery = userQuery.trim();
+  const target = translationTarget(userQuery);
+  const followUp = target !== null && referencesPreviousTurn(target);
+  const chatHistory = target !== null && !followUp ? undefined : context?.chatHistory?.slice(-6);
+  if (!userQuery || target === '' || (followUp && !chatHistory?.length)) {
+    return { text: 'Which word or sentence would you like me to translate? Please include the phrase and target language.', source: 'fallback' };
+  }
   const currentCity = context?.cityName || 'Madrid';
-  const streak = context?.streak || 1;
-  const playerName = context?.playerName || 'Estudiante';
+  const session = caminoSessionRevision();
   const curriculumTopic = context?.syllabusTopic ? `\nCurriculum Topic: ${context.syllabusTopic}` : '';
   const levelTitle = context?.levelTitle ? `\nCurrent Level: ${context.levelTitle}` : '';
   const reviewContext = context?.questionPrompt
@@ -185,8 +193,10 @@ Instruction: Clarify why the answer is correct or incorrect, explain relevant gr
     : '';
 
   const systemInstruction = `You are Camino (🤖), the intelligent, friendly, and expert Spanish Teacher (Profesor de Español) for English speakers in "¡Aventura Española!".
-The student (${playerName}) is an English speaker learning A1 Spanish.${curriculumTopic}${levelTitle}${reviewContext}
-${getCaminoTrainingExemplars(userQuery)}
+The student is an English speaker learning A1 Spanish.${curriculumTopic}${levelTitle}${reviewContext}
+Lesson location: ${currentCity}.
+Follow the latest message in English, Spanish or both. Use history only to resolve a follow-up. If the meaning or target is unclear, ask a short clarification. Keep grammar questions separate from translation requests.
+${target && !followUp ? `Translate this entire phrase exactly: ${JSON.stringify(target)}. Honor the requested direction. Do not substitute a related example.` : ''}
 
 CORE PEDAGOGICAL & INTENT DISCIPLINE:
 1. PRECISE INTENT UNDERSTANDING:
@@ -226,7 +236,6 @@ Output strictly a JSON object with:
 }`;
 
   // 2. Call serverless backend proxy (/api/camino-chat)
-  // Checks relative endpoint, cross-dev ports (5173/5174), and direct API fallback
   try {
     const localEndpoints = ['/api/camino-chat'];
     if (
@@ -256,13 +265,14 @@ Output strictly a JSON object with:
             action: 'chat',
             prompt: userQuery,
             systemInstruction,
-            chatHistory: context?.chatHistory || undefined
+            chatHistory
           })
         });
         if (res.status === 429) {
           const errData = await res.json().catch(() => ({}));
           const waitSec = Number(errData?.resetInSeconds || 60);
           return {
+            retryable: true,
             text: `Has alcanzado el límite de 20 preguntas por minuto con Camino. Por favor espera ${waitSec} segundos antes de continuar.`,
             spanishText: `Has alcanzado el límite de 20 preguntas por minuto con Camino. Por favor espera ${waitSec} segundos.`,
             englishText: `Rate limit reached (20 calls/min). Please wait ${waitSec}s before asking again.`,
@@ -271,6 +281,7 @@ Output strictly a JSON object with:
         }
         if (res.status === 503) {
           return {
+            retryable: true,
             text: 'Camino AI rate limiter is temporarily unavailable. Please try again in a moment.',
             englishText: 'Service temporarily unavailable.',
             source: 'fallback'
@@ -290,70 +301,42 @@ Output strictly a JSON object with:
     if (response && response.ok) {
       const data = await response.json();
 
-      // Handle serverless proxy response format
-      if (data.text || data.spanishText) {
-        const result = enforceProperSpanishPedagogy({
-          text: data.text || `¡Hola! Como tu profesor de español, aquí tienes la explicación:`,
-          spanishText: data.spanishText || undefined,
-          pronunciation: data.pronunciation || undefined,
-          englishText: data.englishText || undefined,
-          correctionNotice:
-            data.correctionNotice && data.correctionNotice !== 'null'
-              ? data.correctionNotice
-              : undefined,
-          practicePrompt: data.practicePrompt || undefined,
-          source: 'gemini'
-        });
-
-        // Train Camino by storing verified pedagogical answer into memory and knowledge base
-        recordCaminoLearnedResponse(userQuery, result, context?.syllabusTopic);
-
-        return result;
-      }
-
-      // Handle direct mock test format with candidates
-      if (data.candidates?.[0]?.content?.parts?.[0]?.text) {
-        const rawText = data.candidates[0].content.parts[0].text;
+      let answer = data;
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (typeof raw === 'string' && !data.text && !data.spanishText) {
         try {
-          const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
-          const parsed = JSON.parse(cleaned);
-
-          const result = enforceProperSpanishPedagogy({
-            text: parsed.text || `¡Hola! Como tu profesor de español, aquí tienes la explicación:`,
-            spanishText: parsed.spanishText || undefined,
-            pronunciation: parsed.pronunciation || undefined,
-            englishText: parsed.englishText || undefined,
-            correctionNotice:
-              parsed.correctionNotice && parsed.correctionNotice !== 'null'
-                ? parsed.correctionNotice
-                : undefined,
-            practicePrompt: parsed.practicePrompt || undefined,
-            source: 'gemini'
-          });
-
-          recordCaminoLearnedResponse(userQuery, result, context?.syllabusTopic);
-
-          return result;
+          answer = JSON.parse(raw.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim());
         } catch {
-          return {
-            text: rawText,
-            source: 'gemini'
-          };
+          if (raw.trim()) return { text: raw, source: 'gemini' };
         }
       }
-    }
-
-    // Direct Gemini API fallback REMOVED for security.
-    // All Gemini requests MUST go through the server proxy at /api/camino-chat.
-    // Sending API keys via ?key= in browser fetch exposes them in DevTools network tab.
-    if ((!response || !response.ok) && false) {
-      // Dead code — preserved for reference only. Never executed.
+      const field = (value: unknown) => typeof value === 'string' && value.trim() && value !== 'null' ? value.trim() : undefined;
+      const text = field(answer?.text);
+      const spanishText = field(answer?.spanishText);
+      if (text || spanishText) {
+        const result = enforceProperSpanishPedagogy({
+          text: text || 'En español',
+          spanishText,
+          pronunciation: field(answer.pronunciation),
+          englishText: field(answer.englishText),
+          correctionNotice: field(answer.correctionNotice),
+          practicePrompt: field(answer.practicePrompt),
+          source: 'gemini'
+        });
+        // A review or follow-up only makes sense within this conversation.
+        if (session === caminoSessionRevision() && !chatHistory?.length && !context?.questionPrompt && target === null) {
+          recordCaminoLearnedResponse(userQuery, result, context?.syllabusTopic);
+        }
+        return result;
+      }
     }
   } catch (err) {
     console.warn('Camino server proxy error, falling back to offline intelligent engine:', err);
   }
 
-  // 1. Check if Camino has trained knowledge on this question
+  if (context?.questionPrompt && !context.submittedAnswer) return getFallbackCaminoResponse(userQuery, context);
+  if (target !== null) return offlineTranslation(target, userQuery);
+  // Check for an exact lesson or a supported conversational follow-up.
   const trained = findTrainedCaminoResponse(userQuery, context?.chatHistory);
   if (trained) {
     return {
@@ -583,6 +566,44 @@ const VOCAB_ENTRIES: Record<string, FallbackEntry> = {
 /**
  * Offline intelligent fallback when offline or without internet
  */
+function offlineTranslation(target: string, query: string): CaminoResponse {
+  const key = target.toLowerCase().replace(/[¿?¡!.]/g, '').replace(/’/g, "'").trim();
+  const wantsEnglish = /\b(?:to|into|in|al|en) (?:english|ingl[eé]s)\b/i.test(query);
+  const pairs = [
+    ['I am hungry', 'Tengo hambre.', 'TEHN-goh AHM-breh'],
+    ['I am a student', 'Soy estudiante.', 'soy ehs-too-DYAN-teh'],
+    ['I am happy', 'Estoy feliz.', 'ehs-TOY feh-LEES'],
+    ['bathroom', 'El baño', 'ehl BAH-nyoh'],
+    ['coffee', 'El café', 'ehl kah-FEH'],
+    ['I am not hungry', 'No tengo hambre.', 'noh TEHN-goh AHM-breh'],
+    ['I am thirsty', 'Tengo sed.', 'TEHN-goh sehd'],
+    ['Good morning', 'Buenos días', 'BWEH-nohs DEE-ahs'],
+    ['Good night', 'Buenas noches', 'BWEH-nahs NOH-chehs'],
+    ['summer', 'El verano', 'ehl beh-RAH-noh'],
+    ['hello', 'Hola', 'OH-lah'],
+    ['thank you', 'Gracias', 'GRAH-syahs'],
+    ['water', 'El agua', 'ehl AH-gwah'],
+    ['bread', 'El pan', 'ehl pahn'],
+    ['Where is the bathroom?', '¿Dónde está el baño?', 'DOHN-deh ehs-TAH ehl BAH-nyoh'],
+    ['Where is the train station?', '¿Dónde está la estación de tren?', 'DOHN-deh ehs-TAH lah ehs-tah-SYOHN deh trehn']
+  ];
+  for (const [englishText, spanishText, pronunciation] of pairs) {
+    const en = englishText.toLowerCase().replace('?', '');
+    const es = spanishText.toLowerCase().replace(/[¿?.]/g, '');
+    if ((!wantsEnglish && key.replace(/^i'm /, 'i am ') === en) || key === es || key === es.replace(/^el /, '')) {
+      return { text: 'From the offline phrasebook', spanishText, englishText, pronunciation, source: 'fallback' };
+    }
+  }
+  const word = key.replace(/\s/g, '');
+  if (!wantsEnglish && Object.hasOwn(VOCAB_ENTRIES, word) && !/^[¿¡]|[?]/.test(VOCAB_ENTRIES[word].spanishText || '')) {
+    return { ...VOCAB_ENTRIES[word], source: 'fallback' };
+  }
+  return {
+    text: 'I can’t verify the full translation offline. Try again when connected or ask about one word.',
+    source: 'fallback', retryable: true
+  };
+}
+
 function getFallbackCaminoResponse(
   userQuery: string,
   context?: CaminoContext
@@ -1807,22 +1828,6 @@ function getFallbackCaminoResponse(
     }
   }
 
-  // 16. EXTRACT "HOW DO YOU SAY [WORD]" OR "TRANSLATE [WORD]"
-  const matchTranslate = lower.match(/(?:how do you say|how to say|translate|what is|how do i say)\s+["']?([a-z\s]+)["']?\s*(?:in spanish|in espanol)?/i);
-  if (matchTranslate && matchTranslate[1]) {
-    const target = matchTranslate[1].trim();
-    for (const [vocabKey, entry] of sortedVocab) {
-      const wordRegex = new RegExp(`\\b${vocabKey}\\b`, 'i');
-      if (wordRegex.test(target) || target === vocabKey) {
-        return {
-          ...entry,
-          text: `Here is how you say "${target}" in Spanish:`,
-          source: 'fallback'
-        };
-      }
-    }
-  }
-
   // 17. ARBITRARY SENTENCE GENERATION REQUEST: "write a sentence using [target]"
   const matchSentenceWord = lower.match(/(?:write|make|create|give me)\s+(?:a|an)?\s*(?:sentence|phrase).*?(?:using|with|saying)\s+['"‘“]?([a-zñáéíóú\s]+)['"’”]?/i);
   if (matchSentenceWord && matchSentenceWord[1]) {
@@ -1837,29 +1842,8 @@ function getFallbackCaminoResponse(
     };
   }
 
-  // 18. CLEAN INTENT-ALIGNED TEACHER FALLBACK
-  // Never introduce fabricated locations ("in Toledo"), fake personas, or canned unrelated sentences.
-  const cleanQuery = userQuery.replace(/[¿?¡!]/g, '').trim();
-  const isQuestion = lower.includes('?') || lower.startsWith('how') || lower.startsWith('what') || lower.startsWith('why') || lower.startsWith('where') || lower.startsWith('can you');
-
-  if (isQuestion) {
-    return {
-      text: `Regarding your question about "${cleanQuery}": Camino can help explain Spanish grammar, vocabulary, conjugations, and sentence construction! Try asking specifically, such as "¿Cómo se dice gracias en español?" or "Why ser vs estar?".`,
-      spanishText: '¡Pregúntame en español!',
-      pronunciation: 'preh-GOON-tah-meh ehn ehs-pah-NYOHL',
-      englishText: 'Ask me in Spanish! Ask about any word, phrase, or grammar rule.',
-      practicePrompt: '¿Qué palabra en español te gustaría aprender hoy?',
-      source: 'fallback'
-    };
-  }
-
   return {
-    text: `Here is how to practice "${cleanQuery}" in Spanish:`,
-    spanishText: `Me gustaría practicar "${cleanQuery}".`,
-    pronunciation: `meh goos-tah-REE-ah prahk-tee-KAHR "${cleanQuery}"`,
-    englishText: `I would like to practice "${cleanQuery}".`,
-    practicePrompt: '¿Quieres que practiquemos juntos con un ejemplo?',
+    text: 'I’m not sure what you mean. Would you like a translation, a grammar explanation or conversation practice? Please include the exact word or phrase.',
     source: 'fallback'
   };
 }
-

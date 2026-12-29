@@ -1,3 +1,5 @@
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { cityComplete } from '../utils/courseProgress';
 import React, { useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { ALL_CITIES } from '../data/citiesData';
@@ -28,6 +30,7 @@ export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
   onClose,
   onGoToCity
 }) => {
+  const panel = useDialogFocus(true);
   const { progress } = useGame();
   const [selectedModule, setSelectedModule] = useState<number | 'all'>('all');
 
@@ -36,7 +39,7 @@ export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
 
   const totalCities = ALL_CITIES.length;
   const completedCitiesCount = ALL_CITIES.filter(
-    c => Boolean(progress.completedBosses[c.id]?.passed)
+    c => cityComplete(c, progress)
   ).length;
   const totalLevels = ALL_CITIES.reduce((sum, c) => sum + c.levels.length, 0);
   const completedLevelsCount = ALL_CITIES.reduce(
@@ -45,7 +48,7 @@ export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
+    <div ref={panel} role="dialog" aria-label="Study plan" aria-modal="true" className="study-dialog fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
       <div className="relative w-full max-w-4xl bg-[#FAF7F2] border-2 border-[#EADFCF] rounded-3xl shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col text-[#24140E]">
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-[#EADFCF] flex items-center justify-between bg-white shrink-0">
@@ -70,6 +73,7 @@ export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
 
           <button
             type="button"
+            data-dismiss
             onClick={onClose}
             aria-label="Close (Cerrar)"
             className="p-2 rounded-xl bg-[#FAF7F2] text-[#6B584D] hover:text-[#24140E] hover:bg-[#F2ECE1] border border-[#EADFCF] transition-colors cursor-pointer"
@@ -79,9 +83,10 @@ export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
         </div>
 
         {/* Module Filter Pills */}
-        <div className="px-6 py-2.5 bg-[#F5EDE2] border-b border-[#EADFCF] flex flex-wrap items-center gap-1.5 text-xs font-bold shrink-0">
+        <div className="px-6 py-2.5 bg-[#F5EDE2] border-b border-[#EADFCF] study-tabs grid grid-cols-6 gap-1 text-xs font-bold shrink-0">
           <button
             type="button"
+            aria-pressed={selectedModule === 'all'}
             onClick={() => setSelectedModule('all')}
             className={`px-3 py-1.5 rounded-full transition-colors cursor-pointer ${
               selectedModule === 'all'
@@ -89,12 +94,13 @@ export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
                 : 'bg-white text-[#7A6B60] border border-[#E0D5C7] hover:border-amber-400 hover:text-[#24140E]'
             }`}
           >
-            All Modules (5)
+            All<span className="hidden lg:inline"> Modules (5)</span>
           </button>
           {moduleNumbers.map(modNum => (
             <button
               key={modNum}
               type="button"
+              aria-pressed={selectedModule === modNum}
               onClick={() => setSelectedModule(modNum)}
               className={`px-3 py-1.5 rounded-full transition-colors cursor-pointer ${
                 selectedModule === modNum
@@ -102,7 +108,7 @@ export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
                   : 'bg-white text-[#7A6B60] border border-[#E0D5C7] hover:border-amber-400 hover:text-[#24140E]'
               }`}
             >
-              Module {modNum} (Módulo {modNum})
+              <span className="sr-only sm:not-sr-only">Module </span>{modNum}<span className="hidden lg:inline"> (Módulo {modNum})</span>
             </button>
           ))}
         </div>
@@ -111,7 +117,7 @@ export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
         <div className="p-5 sm:p-6 overflow-y-auto space-y-5 grow">
           {visibleModules.map(modNum => {
             const modCities = ALL_CITIES.filter(c => c.moduleIndex === modNum);
-            const modBossesPassed = modCities.filter(c => Boolean(progress.completedBosses[c.id]?.passed)).length;
+            const modBossesPassed = modCities.filter(c => cityComplete(c, progress)).length;
 
             return (
               <div
@@ -143,7 +149,7 @@ export const StudyPlanModal: React.FC<StudyPlanModalProps> = ({
                 <div className="divide-y divide-[#F2ECE1]">
                   {modCities.map(city => {
                     const isUnlocked = progress.unlockedCityIds.includes(city.id);
-                    const bossPassed = Boolean(progress.completedBosses[city.id]?.passed);
+                    const bossPassed = cityComplete(city, progress);
                     const cityLevelsDone = city.levels.filter(l => Boolean(progress.completedLevels[l.id])).length;
 
                     return (

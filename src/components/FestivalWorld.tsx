@@ -6,7 +6,6 @@ import { shuffleArray } from '../utils/shuffle';
 import { PlayerAvatar } from './PlayerAvatar';
 import confetti from 'canvas-confetti';
 import { speakSpanish } from '../services/spanishSpeechService';
-import { Adventure3DScene, AdventureStation3D } from './Adventure3DScene';
 import { FestivalFortuneWheel } from './FestivalFortuneWheel';
 import { TomatinaGameModal } from './TomatinaGameModal';
 import { 
@@ -28,7 +27,6 @@ import {
   Eye,
   HelpCircle,
   Flame,
-  Gamepad2,
   Moon,
   Sun,
   Sunset,
@@ -478,27 +476,7 @@ export const FestivalWorld: React.FC<FestivalWorldProps> = ({
     });
   };
 
-  // View mode: 'plaza' (illustrated 2.5D square - default) | '3d' | 'list'
-  const [viewMode, setViewMode] = useState<'3d' | 'plaza' | 'list'>('plaza');
-
-  // Coordinates for the 6 stalls and 14 characters in 3D
-  const stallCoords: Record<string, { x: number; z: number }> = useMemo(() => ({
-    'stall-tapas': { x: -14, z: 8 },
-    'stall-flamenco': { x: -14, z: 0 },
-    'stall-libreria': { x: -14, z: -8 },
-    'stall-relojero': { x: 14, z: 8 },
-    'stall-estacion': { x: 14, z: 0 },
-    'stall-capitania': { x: 14, z: -8 },
-  }), []);
-
-  const stallColors: Record<string, number> = useMemo(() => ({
-    'stall-tapas': 0xc60b1e,
-    'stall-flamenco': 0xe07a5f,
-    'stall-libreria': 0x1d3557,
-    'stall-relojero': 0x2a9d8f,
-    'stall-estacion': 0xf59e0b,
-    'stall-capitania': 0x0284c7,
-  }), []);
+  const [viewMode, setViewMode] = useState<'plaza' | 'list'>('plaza');
 
   // Open NPC dialogue
   const handleOpenNpc = useCallback((npc: FestivalCharacter) => {
@@ -514,53 +492,6 @@ export const FestivalWorld: React.FC<FestivalWorldProps> = ({
     setStallAnswer('');
     setStallFeedback({ isCorrect: false, show: false });
   }, []);
-
-  const festival3DStations: AdventureStation3D[] = useMemo(() => [
-    // 6 Market Stalls
-    ...FESTIVAL_STALLS.map(stall => {
-      const visited = progress.festivalVisitedStalls.includes(stall.id);
-      const pos = stallCoords[stall.id] || { x: -10, z: 0 };
-      return {
-        id: stall.id,
-        x: pos.x,
-        z: pos.z,
-        label: stall.title,
-        subLabel: stall.vendorName,
-        status: visited ? ('completed' as const) : ('unlocked' as const),
-        color: stallColors[stall.id] || 0xf59e0b,
-        goodsColor: 0xffc94a,
-        onInteract: () => handleOpenStall(stall)
-      };
-    }),
-    // 14 Interactive NPCs (radial around square)
-    ...FESTIVAL_CHARACTERS.map((char, idx) => {
-      const chatted = progress.rewardedDialogueIds.includes(char.id);
-      const angle = (idx / FESTIVAL_CHARACTERS.length) * Math.PI * 2;
-      const radius = 6.8 + (idx % 2) * 2.2;
-      const nx = Math.cos(angle) * radius;
-      const nz = -5 + Math.sin(angle) * radius;
-
-      return {
-        id: char.id,
-        x: nx,
-        z: nz,
-        label: `${char.name} (${char.originCity})`,
-        subLabel: char.role,
-        status: chatted ? ('completed' as const) : ('unlocked' as const),
-        color: parseInt((char.avatarColor || '#E11D48').replace('#', ''), 16),
-        goodsColor: 0x38bdf8,
-        onInteract: () => handleOpenNpc(char)
-      };
-    })
-  ], [progress.festivalVisitedStalls, progress.rewardedDialogueIds, stallCoords, stallColors, handleOpenStall, handleOpenNpc]);
-
-  const examStationData = useMemo(() => ({
-    label: 'Carpa Real Academia Española',
-    bossName: 'Examen Oficial Acumulativo BAESP101',
-    isPassed: Boolean(progress.finalAssessmentCompleted),
-    allLevelsDone: true,
-    onInteract: () => onStartFinalAssessment()
-  }), [progress.finalAssessmentCompleted, onStartFinalAssessment]);
 
   const playerName = (progress.profile?.displayName && progress.profile.displayName !== 'Viajero' && progress.profile.displayName !== 'years')
     ? progress.profile.displayName
@@ -715,17 +646,6 @@ export const FestivalWorld: React.FC<FestivalWorldProps> = ({
                 🎪 Plaza Mayor
               </button>
               <button
-                onClick={() => setViewMode('3d')}
-                className={`px-3 py-1 rounded-full transition-all flex items-center space-x-1 ${
-                  viewMode === '3d'
-                    ? 'bg-white text-[#24140E] font-black shadow-xs'
-                    : 'text-[#7A6B60] hover:text-[#24140E]'
-                }`}
-              >
-                <Gamepad2 className="w-3.5 h-3.5" />
-                <span>3D Plaza</span>
-              </button>
-              <button
                 onClick={() => setViewMode('list')}
                 className={`px-3 py-1 rounded-full transition-all ${
                   viewMode === 'list'
@@ -795,25 +715,6 @@ export const FestivalWorld: React.FC<FestivalWorldProps> = ({
           </div>
         </div>
       </div>
-
-      {/* ========================================================
-          2. VIEW 0: PLAYABLE 3D FESTIVAL PLAZA
-          ======================================================== */}
-      {viewMode === '3d' && (
-        <div className="p-2 sm:p-4 max-w-7xl mx-auto w-full">
-          <Adventure3DScene
-            cityName="Sevilla"
-            cityNumber={4}
-            totalCities={16}
-            regionName="La Gran Fiesta"
-            accentColor="#C60B1E"
-            landmarkName="La Gran Fiesta"
-            stations={festival3DStations}
-            bossStation={examStationData}
-            onBackToMap={onBackToMap}
-          />
-        </div>
-      )}
 
       {/* ========================================================
           3. VIEW 1: THE ILLUSTRATED FESTIVAL PLAZA ARENA

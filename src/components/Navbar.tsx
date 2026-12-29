@@ -1,10 +1,9 @@
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import React, { useState } from 'react';
 import { useGame, useLifeCountdown } from '../context/GameContext';
 import { PlayerAvatar } from './PlayerAvatar';
 import { 
   Coins, 
-  Flame, 
-  Star, 
   Sparkles,
   Map as MapIcon, 
   BookOpen, 
@@ -13,19 +12,14 @@ import {
   Trophy, 
   ClipboardList, 
   Settings, 
-  User,
   Menu,
   X,
   ChevronRight,
-  UserCog,
   MessagesSquare,
   Home,
   LogOut,
-  Cloud,
   Heart,
-  Shield
 } from 'lucide-react';
-import { supabaseService } from '../services/supabaseClient';
 import { formatLifeTimer } from './OutOfLivesModal';
 import { ALL_CITIES } from '../data/citiesData';
 
@@ -52,12 +46,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenFestival,
   onOpenLivesModal
 }) => {
-  const { progress, logoutUser, currentUserEmail, setCurrentScreen, setIsChatbotOpen } = useGame();
+  const { progress, logoutUser, currentUserEmail, setIsChatbotOpen } = useGame();
   const secondsUntilNextLife = useLifeCountdown();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
+  const panel = useDialogFocus(drawerOpen);
   const mistakeCount = Object.values(progress.incorrectQuestions).filter(q => !q.mastered).length;
-  const totalStars = Object.values(progress.completedLevels).reduce((acc, lvl) => acc + (lvl.stars || 0), 0);
   const playerName = (progress.profile?.displayName && progress.profile.displayName !== 'Viajero' && progress.profile.displayName !== 'years')
     ? progress.profile.displayName
     : (progress.profile?.character?.name && progress.profile.character.name !== 'Alex' && progress.profile.character.name !== 'Viajero' && progress.profile.character.name !== 'years')
@@ -72,7 +66,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   );
   const remainingLevelsCount = Math.max(0, totalLevelsAll - completedLevelsCount);
   const overallProgressPercent = totalLevelsAll > 0
-    ? Math.min(100, Math.round((completedLevelsCount / totalLevelsAll) * 100))
+    ? completedLevelsCount === totalLevelsAll ? 100 : Math.min(99, Math.round((completedLevelsCount / totalLevelsAll) * 100))
     : 0;
 
   const handleNavClick = (callback: () => void) => {
@@ -148,7 +142,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </a>
 
               <a
-                href="/syllabus"
+                href="/learn?view=syllabus"
                 onClick={(e) => {
                   e.preventDefault();
                   onOpenSyllabus();
@@ -184,7 +178,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-full border shadow-xs text-xs font-black transition-all hover:scale-105 active:scale-95 cursor-pointer ${
                 (progress.stats.lives ?? 3) === 0 
                   ? 'border-rose-400 bg-rose-50 text-rose-700 animate-pulse' 
-                  : 'bg-white hover:bg-rose-50/50 border-[#E8DFD5] text-rose-600'
+                  : 'bg-white hover:bg-rose-50/50 border-[#E8DFD5] text-rose-700'
               }`} 
               title={(progress.stats.lives ?? 3) < 3 && secondsUntilNextLife ? `Lives: ${progress.stats.lives}/3 (Next free life in ${formatLifeTimer(secondsUntilNextLife)}). Click to refill.` : `Lives: ${progress.stats.lives}/3 (Vidas). Click to refill.`}
             >
@@ -212,7 +206,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               onClick={() => setDrawerOpen(true)}
               className="trip-menu relative flex items-center justify-center p-3 rounded-full text-white transition-all active:scale-95"
-              aria-label="Open tools and menu" title="Open tools & drawer"
+              aria-expanded={drawerOpen} aria-haspopup="dialog" aria-label="Open tools and menu" title="Open tools & drawer"
             >
               <Menu className="w-4 h-4" />
               {mistakeCount > 0 && (
@@ -235,7 +229,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           />
 
           {/* Drawer Panel */}
-          <div className="absolute top-0 right-0 bottom-0 w-84 max-w-[88vw] bg-[#FAF7F2] border-l-2 border-[#EADFCF] shadow-2xl flex flex-col justify-between overflow-y-auto animate-slideInRight text-[#24140E]">
+          <div ref={panel} role="dialog" aria-modal="true" aria-label="Travel menu" className="absolute top-0 right-0 bottom-0 w-84 max-w-[88vw] bg-[#FAF7F2] border-l-2 border-[#EADFCF] shadow-2xl flex flex-col justify-between overflow-y-auto animate-slideInRight text-[#24140E]">
             
             {/* Drawer Header & Profile Card */}
             <div className="p-5 border-b border-[#EADFCF] space-y-4 bg-white">
@@ -245,6 +239,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <span>Travel Notebook</span>
                 </span>
                 <button
+                  data-dismiss aria-label="Close menu"
                   onClick={() => setDrawerOpen(false)}
                   className="p-1.5 rounded-xl bg-[#FAF7F2] text-[#6B584D] hover:text-[#24140E] hover:bg-[#F2ECE1] border border-[#EADFCF] transition-colors"
                 >
@@ -453,7 +448,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Matriz del Sílabo BAESP101 */}
               <a
-                href="/syllabus"
+                href="/learn?view=syllabus"
                 onClick={(e) => {
                   e.preventDefault();
                   handleNavClick(onOpenSyllabus);

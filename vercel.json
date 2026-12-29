@@ -1,9 +1,12 @@
 {
   "cleanUrls": true,
   "trailingSlash": false,
+  "redirects": [
+    { "source": "/assignments", "destination": "/quiz", "permanent": false }
+  ],
   "rewrites": [
     {
-      "source": "/((?!api|assets|game-art|learn|map|verbs|vocabulary|quiz|settings|admin|about|faq|guide|syllabus|superadmin(?:/|$)|.*\\.).+)",
+      "source": "/((?!api|assets|game-art|learn|map|verbs|vocabulary|quiz|settings|admin|about|faq|guide|syllabus|privacy|terms|cookies|superadmin(?:/|$)|.*\\.).+)",
       "destination": "/"
     }
   ],

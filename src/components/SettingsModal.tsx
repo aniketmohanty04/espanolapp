@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import React, { useEffect, useRef, useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { 
   X, 
@@ -7,18 +8,11 @@ import {
   Upload, 
   RotateCcw, 
   User,
-  BookOpen,
   HelpCircle,
-  AlertTriangle,
-  Bot,
   Sparkles,
   LogOut,
   UserCheck,
-  Cloud,
-  Shield,
-  Key
 } from 'lucide-react';
-import { supabaseService } from '../services/supabaseClient';
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -29,13 +23,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onReplayTutorial 
 }) => {
+  const panel = useDialogFocus(true);
   const { 
-    progress, 
     exportSaveFile, 
     importSaveFile, 
     resetAllProgress,
     logoutUser,
     currentUserEmail,
+    setIsChatbotOpen,
     setCurrentScreen 
   } = useGame();
 
@@ -43,13 +38,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [resetConfirm, setResetConfirm] = useState<boolean>(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!importStatus?.startsWith('¡')) return;
+    const timer = setTimeout(() => setImportStatus(null), 3000);
+    return () => clearTimeout(timer);
+  }, [importStatus]);
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       await importSaveFile(file);
       setImportStatus('¡Progreso importado con éxito!');
-      setTimeout(() => setImportStatus(null), 3000);
     } catch {
       setImportStatus('Error: El archivo no es un progreso válido.');
     } finally {
@@ -58,7 +58,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
+    <div ref={panel} role="dialog" aria-label="Settings" aria-modal="true" className="study-dialog fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
       <div className="relative w-full max-w-lg bg-[#FAF7F2] border-2 border-[#EADFCF] rounded-3xl shadow-2xl overflow-hidden my-auto text-[#24140E]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#EADFCF] flex items-center justify-between bg-white">
@@ -69,6 +69,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </h2>
           </div>
           <button
+            data-dismiss aria-label="Close settings"
             onClick={onClose}
             className="p-2 rounded-xl bg-[#FAF7F2] text-[#6B584D] hover:text-[#24140E] hover:bg-[#F2ECE1] border border-[#EADFCF] transition-colors"
           >
@@ -95,12 +96,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
                       currentUserEmail ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-amber-50 text-amber-800 border-amber-300'
                     }`}>
-                      {currentUserEmail ? 'Base de Datos Conectada' : 'Progreso Local'}
+                      {currentUserEmail ? 'Sesión iniciada' : 'Progreso Local'}
                     </span>
                   </div>
                   <p className="text-xs text-[#7A6B60]">
                     {currentUserEmail 
-                      ? `Sincronizado con ${currentUserEmail}` 
+                      ? currentUserEmail
                       : 'Tu progreso solo está en este navegador'}
                   </p>
                 </div>
@@ -152,37 +153,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {/* Camino AI Companion */}
-          <div className="p-4 rounded-2xl bg-white border-2 border-emerald-300/80 space-y-3 shadow-xs">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-300 flex items-center justify-center text-base">
-                  🤖
-                </div>
-                <div>
-                  <div className="flex items-center space-x-1.5">
-                    <p className="font-black text-[#24140E] text-xs sm:text-sm">Camino AI (Profesor Inteligente)</p>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black border border-emerald-300">
-                      Profesor IA Activo
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#7A6B60]">Motor de conversación y aprendizaje de español activo</p>
-                </div>
-              </div>
-              <Sparkles className="w-4 h-4 text-emerald-600" />
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between text-xs">
-              <div className="flex items-center space-x-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span className="text-[#365314] text-[11px] font-bold">Estado del Tutor:</span>
-                <span className="text-emerald-800 text-xs font-semibold">Conectado y listo para ayudarte</span>
-              </div>
-              <span className="text-[10px] font-black text-emerald-700 bg-white/80 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                ✓ En línea
-              </span>
-            </div>
-          </div>
+          <section className="p-4 rounded-2xl bg-white border-2 border-[#E8DFD5] space-y-3">
+            <h3 className="font-black text-[#24140E] flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-sky-700" /> Camino AI
+            </h3>
+            <p className="text-xs text-[#6B584D]">Practica español, traduce una frase o pregunta por una regla de gramática.</p>
+            <button type="button" onClick={() => { onClose(); setIsChatbotOpen(true); }}
+              className="w-full rounded-xl bg-sky-900 text-white py-2.5 text-xs font-bold hover:bg-sky-800">
+              Abrir Camino AI
+            </button>
+          </section>
 
           {/* Backup: Export / Import */}
           <div className="p-4 rounded-2xl bg-white border-2 border-[#E8DFD5] space-y-3 shadow-xs">

@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import React from 'react';
 import { Level, DifficultyTier } from '../types';
 import { useGame } from '../context/GameContext';
@@ -7,11 +8,6 @@ import {
   Coins, 
   Sparkles, 
   Play, 
-  BookOpen, 
-  CheckCircle2, 
-  ChevronRight,
-  Flame,
-  Award,
   Heart
 } from 'lucide-react';
 
@@ -28,6 +24,7 @@ export const LevelDetailsModal: React.FC<LevelDetailsModalProps> = ({
   onClose,
   onStartLevel
 }) => {
+  const panel = useDialogFocus(true);
   const { progress } = useGame();
   const record = progress.completedLevels[level.id];
   const starsEarned = record ? record.stars : 0;
@@ -50,13 +47,13 @@ export const LevelDetailsModal: React.FC<LevelDetailsModalProps> = ({
   const badge = getTierBadge(level.tier);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
+    <div ref={panel} role="dialog" aria-label="Mission details" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
       {/* Warm Parchment Card (Panel 7 Style) */}
       <div className="relative w-full max-w-md bg-[#FFFDF0] border-4 border-amber-400 rounded-3xl shadow-2xl overflow-hidden my-auto text-slate-900 animate-slideUp">
         
         {/* Close Button */}
         <button
-          onClick={onClose}
+          data-dismiss aria-label="Close mission details" onClick={onClose}
           className="absolute top-4 right-4 p-1.5 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-900 transition-colors z-10"
         >
           <X className="w-5 h-5" />

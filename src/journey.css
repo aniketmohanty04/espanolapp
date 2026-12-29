@@ -309,3 +309,54 @@
 @media (max-width: 355px) {
   .city-views svg { display: none; }
 }
+
+/* Keep long lesson titles and conversations inside their panels. */
+.camino-log {
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #b3c3cc transparent;
+  line-height: 1.6;
+}
+.camino-log > div > div { line-height: 1.55; }
+.camino-log > .justify-end > div { background: var(--ink); color: white; }
+.camino-log > .justify-start > div { border-color: var(--line); }
+.camino-log :is(p, span, div), .camino-panel > div { min-width: 0; }
+.camino-panel input::placeholder, [data-testid="chatbot-input"]::placeholder { color: #625a55; }
+[data-testid="pip-chatbot-window"] { max-height: calc(100dvh - 88px); }
+[data-testid="pip-chatbot-window"] > div:first-child { touch-action: none; }
+.trip-stop .bg-slate-50 :is(.text-slate-400, .text-slate-500),
+.trip-stop .bg-slate-50 { color: #445367; }
+.trip-stop:has(.trip-select:focus-visible) { outline: 3px solid var(--sea); outline-offset: 2px; }
+.trip-modules, .map-modules, .map-scroll { overscroll-behavior-x: contain; }
+.map-scroll:focus-visible { outline-offset: 2px; }
+.study-dialog [data-dismiss] { flex-shrink: 0; min-height: 40px; min-width: 40px; }
+body:has(.study-dialog, [aria-label="Travel menu"]) { overflow: hidden; }
+@media (max-width: 540px) {
+  .lesson-hud { padding: 10px 8px; gap: 6px; flex-wrap: wrap; }
+  .lesson-hud > div:first-child { gap: 2px; }
+  .lesson-hud > div:first-child svg { width: 16px; height: 16px; margin: 0; }
+  .lesson-hud > div:nth-child(2) { padding-inline: 6px; font-size: .67rem; }
+  .lesson-hud > div:last-child { gap: 5px; margin-left: auto; }
+  .lesson-hud > div:last-child > div { margin: 0; padding-inline: 6px; }
+  .study-dialog > div > div { padding-inline: 14px; }
+  .study-dialog > div > div:first-child > div { min-width: 0; overflow-wrap: anywhere; }
+  .study-dialog > div > div:first-child > div > div:first-child:not(:only-child):has(> svg:only-child) { display: none; }
+  .study-dialog > div > div:first-child h2 { display: flex; flex-wrap: wrap; gap: 5px; }
+  .map-modules { grid-template-columns: repeat(5, minmax(96px, 1fr)); }
+  .map-modules button { padding-inline: 8px; }
+  .camino-panel input, [data-testid="chatbot-input"] { font-size: 1rem; }
+}
+
+.learner .bg-\[\#E05615\].text-white { background-color: #b54010; }
+.learner:has([aria-modal="true"]) .camino-toggle,
+.learner:has([aria-modal="true"]) [data-testid="pip-chatbot-window"] { display: none; }
+.study-dialog { overflow-wrap: anywhere; }
+.study-tabs button, .review-tabs button { min-width: 0; padding: 6px 1px; min-height: 38px; justify-content: center; }
+@media (max-width: 375px) {
+  .review-tabs button { font-size: .68rem; }
+}
+@media (max-height: 480px) {
+  [data-testid="pip-chatbot-window"] { bottom: 8px; max-height: calc(100dvh - 16px); }
+  [data-testid="pip-chatbot-window"] .no-scrollbar { display: none; }
+}

@@ -12,9 +12,12 @@
   font-family: var(--body-type);
 }
 
-.entry > .postcards {
+.entry > .entry-scene {
   grid-column: 1;
   grid-row: 1 / 4;
+  width: 100%;
+  object-fit: cover;
+  border-radius: 24px;
   align-self: stretch;
   position: sticky;
   top: var(--edge);
@@ -31,7 +34,7 @@
   padding: clamp(12px, 2vh, 32px) calc(var(--inset) - var(--edge)) 0 var(--inset);
 }
 
-.entry-language, .entry-links summary {
+.entry-language {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -54,7 +57,7 @@
 }
 
 .entry-language:focus-within { outline: 3px solid var(--sea); outline-offset: 4px; }
-.entry-language:hover, .entry-field button:hover, .entry-links :is(summary,a):hover { color: var(--accent); }
+.entry-language:hover, .entry-field button:hover, .entry-links a:hover { color: var(--accent); }
 
 .entry-panel {
   width: min(420px, 100% - 2 * var(--inset));
@@ -68,15 +71,6 @@
   text-wrap: balance;
 }
 
-.entry-panel h1 svg {
-  display: inline-block;
-  vertical-align: top;
-  width: .65em;
-  margin: -.06em 0 0 .06em;
-  fill: #ffae17;
-}
-
-.entry-intro { margin-top: 12px; font-size: 1.02rem; color: var(--muted); line-height: 1.55; }
 .entry-panel form { display: grid; gap: 22px; margin-top: 34px; }
 .entry-panel label { display: block; font-size: .925rem; font-weight: 680; }
 .entry-password { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px; }
@@ -109,7 +103,6 @@
 .entry-panel .aventura-primary { margin-top: 6px; width: 100%; }
 .entry-switch { text-align: center; margin-top: 24px; color: var(--muted); font-size: .95rem; }
 .entry-switch button { padding: 4px 2px; }
-.entry-sync { text-align: center; margin-top: 8px; font-size: .82rem; color: var(--muted); }
 .entry-message {
   display: flex;
   gap: 10px;
@@ -141,10 +134,8 @@
 .entry details { position: relative; }
 .entry summary { list-style: none; cursor: pointer; }
 .entry summary::-webkit-details-marker { display: none; }
-.entry-links summary, .entry-links > a { padding-block: 12px; }
-.entry-links summary svg:last-child { transform: rotate(180deg); }
-.entry-links details[open] summary svg:last-child { transform: none; }
-.entry-links details div, .entry-password details p {
+.entry-links > a { padding-block: 12px; }
+.entry-password details p {
   position: absolute;
   z-index: 2;
   background: white;
@@ -157,13 +148,11 @@
   font-size: .9rem;
   width: 185px;
 }
-.entry-links details a { display: block; padding: 10px 13px; border-radius: 8px; }
-.entry-links details a:hover { background: var(--paper); }
 .entry-password details p { right: 0; padding: 16px; width: min(260px, 76vw); }
 
 @media (max-width: 1050px) {
   .entry { grid-template-columns: 47% minmax(0, 1fr); }
-  .entry > .postcards { max-height: 73vw; }
+  .entry > .entry-scene { max-height: 73vw; }
   .entry-header .aventura-brand { font-size: 1.18rem; }
 }
 @media (max-width: 840px) {
@@ -175,7 +164,7 @@
   }
   .entry-header { grid-row: 1; grid-column: 1; padding: 13px var(--inset); }
   .entry-header .aventura-brand img { width: 36px; }
-  .entry > .postcards {
+  .entry > .entry-scene {
     position: relative;
     top: auto;
     grid-row: 2;
@@ -183,9 +172,12 @@
     min-height: 0;
     border-radius: 18px;
   }
-  .entry-panel { padding-block: 32px 22px; }
+  .entry-panel { padding-block: 26px 18px; }
+  @media (max-height: 720px) {
+    .entry > .entry-scene { display: none; }
+    .entry { grid-template-rows: auto 1fr auto; }
+  }
   .entry-panel h1 { font-size: clamp(1.85rem, 8.6vw, 2.5rem); }
-  .entry-intro { margin-top: 7px; font-size: .94rem; }
   .entry-panel form { gap: 16px; margin-top: 22px; }
   .entry-field { min-height: 50px; margin-top: 5px; }
   .entry-field input { padding-block: 11px; }

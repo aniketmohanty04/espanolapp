@@ -55,6 +55,8 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
 
   const accountRevision = useRef(0);
   const submitting = useRef(false);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [retry, setRetry] = useState(0);
   const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
   const [submissions, setSubmissions] = useState<Record<string, AssignmentSubmission>>(() =>
     getStudentSubmissions(userKey)
@@ -76,12 +78,14 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
   }, [userKey, effectiveEmail]);
 
   useEffect(() => {
+    setLoadState('loading');
     const revision = ++accountRevision.current;
     const syncAll = async () => {
       setNowMs(Date.now());
       if (submitting.current) return;
       const bundle = await loadStudentAssignmentsBundle(effectiveEmail || undefined);
       if (revision !== accountRevision.current || submitting.current || bundle.stale) return;
+      setLoadState(bundle.unavailable ? 'unavailable' : 'ready');
       setAssignments(bundle.assignments);
       setSubmissions(bundle.submissions);
       setActiveAssignmentId(prev => prev && bundle.assignments.some(a => a.id === prev) ? prev : null);
@@ -92,7 +96,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
       accountRevision.current += 1;
       stop();
     };
-  }, [effectiveEmail]);
+  }, [effectiveEmail, retry]);
 
   const activeAssignment = assignments.find(a => a.id === activeAssignmentId) || null;
 
@@ -184,7 +188,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
   };
 
   return (
-    <div className="min-h-[calc(100vh-68px)] p-4 sm:p-6 max-w-5xl mx-auto space-y-6">
+    <div className="min-h-[calc(100vh-68px)] p-4 sm:p-6 max-w-5xl mx-auto space-y-6 [overflow-wrap:anywhere]">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
@@ -199,6 +203,14 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
           Assignments &amp; Worksheets (Tareas)
         </span>
       </div>
+
+      {loadState === 'unavailable' && (
+        <div role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          Couldn’t refresh assignments. {assignments.length > 0 && 'Showing your saved copy.'}
+          <button type="button" disabled={isSubmitting} onClick={() => setRetry(value => value + 1)}
+            className="ml-2 underline font-bold">Try again</button>
+        </div>
+      )}
 
       {/* Header Banner */}
       {!activeAssignment && (
@@ -216,7 +228,13 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
             </p>
           </div>
 
-          {assignments.length === 0 ? (
+          {!effectiveEmail || effectiveEmail === 'guest' ? (
+            <div className="rounded-2xl bg-white p-6 text-center text-sm">
+              <a className="font-bold underline" href="/">Sign in</a> to see assignments from your teacher.
+            </div>
+          ) : assignments.length === 0 && loadState !== 'ready' ? (
+            loadState === 'loading' && <p role="status" className="p-6 text-center">Loading assignments…</p>
+          ) : assignments.length === 0 ? (
             <div className="rounded-3xl bg-white border-2 border-dashed border-[#E0D5C7] p-10 text-center space-y-2">
               <Sparkles className="w-8 h-8 text-[#E05615] mx-auto opacity-80" />
               <h3 className="font-serif font-black text-lg text-[#24140E]">
@@ -281,7 +299,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
                       </div>
                     </div>
 
-                    <div className="pt-3 border-t border-[#F2ECE1] flex items-center justify-between">
+                    <div className="pt-3 border-t border-[#F2ECE1] flex flex-wrap items-center justify-between gap-y-2">
                       <span className="text-xs font-bold text-[#7A6B60]">
                         {item.questions.length} question{item.questions.length === 1 ? '' : 's'}
                       </span>
@@ -354,7 +372,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
           <form onSubmit={handleSubmit} className="space-y-5">
             {activeAssignment.questions.map((q, idx) => {
               const currentSub = submissions[activeAssignment.id];
-              const isLocked = isSubmitting || getStatus(activeAssignment) === 'closed' || Boolean(currentSub);
+              const isLocked = isSubmitting || getStatus(activeAssignment) !== 'open' || Boolean(currentSub);
               const displayedValue = currentSub?.answers?.[q.id] ?? draftAnswers[q.id] ?? '';
               const qResult = currentSub?.questionResults?.[q.id];
               const isAutoGraded = Boolean(currentSub && (q.type === 'mcq' || q.type === 'fill') && q.correctAnswer);
@@ -439,7 +457,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
                       })}
                     </div>
                   ) : q.type === 'fill' ? (
-                    <input
+                    <input aria-label={q.prompt}
                       type="text"
                       disabled={isLocked}
                       value={displayedValue}
@@ -448,7 +466,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
                       className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5C7B5] bg-white text-sm"
                     />
                   ) : (
-                    <textarea
+                    <textarea aria-label={q.prompt}
                       rows={3}
                       disabled={isLocked}
                       value={displayedValue}

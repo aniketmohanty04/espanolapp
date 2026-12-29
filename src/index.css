@@ -59,7 +59,7 @@ body {
 
 .animate-caminoSlideDown {
   transform-origin: top center;
-  animation: caminoSlideDown 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: caminoSlideDown 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 ::selection {
@@ -485,10 +485,9 @@ body {
 /* Illustrated adventure-world art direction */
 .world-map-scene {
   isolation: isolate;
-  background: #52b7d9;
+  background: #dceff4;
   box-shadow: inset 0 0 0 1px #0d38501a;
 }
 .world-map-scene > img { z-index: -2; }
-.world-map-scene > div:first-of-type { z-index: -1; }
 .world-map-scene button { -webkit-tap-highlight-color: transparent; }
-.world-map-scene button:focus-visible { outline: 3px solid #fff4a3; outline-offset: 4px; }
+.world-map-scene button:focus-visible { outline: 3px solid var(--ink); outline-offset: 4px; }

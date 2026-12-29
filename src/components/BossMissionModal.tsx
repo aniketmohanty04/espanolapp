@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useGame, REWARD_CONFIG } from '../context/GameContext';
+import { useGame } from '../context/GameContext';
 import { BossMission, Question } from '../types';
 import { shuffleArray } from '../utils/shuffle';
 import { formatVocabHintTranslation, getQuestionVocabHints } from '../utils/vocabHintHelper';
@@ -14,7 +14,6 @@ import {
   Coins, 
   Sparkles,
   Lock,
-  Play,
   Lightbulb,
   Bot,
   Languages,
@@ -41,7 +40,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   onClose,
   onSuccess
 }) => {
-  const { recordBossCompleted, progress, purchaseVocabHint, setActiveQuizState, isChatbotOpen, setIsChatbotOpen } = useGame();
+  const { recordBossCompleted, progress, purchaseVocabHint, setActiveQuizState, setIsChatbotOpen } = useGame();
 
   const [hasStarted, setHasStarted] = useState<boolean>(false);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
@@ -66,6 +65,11 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   const [showVocabHintModal, setShowVocabHintModal] = useState<boolean>(false);
   const [vocabHintError, setVocabHintError] = useState<string | null>(null);
   const [isPurchasingHint, setIsPurchasingHint] = useState<boolean>(false);
+  useEffect(() => {
+    if (!isPurchasingHint) return;
+    const timer = setTimeout(() => setIsPurchasingHint(false), 600);
+    return () => clearTimeout(timer);
+  }, [isPurchasingHint]);
 
   // Post-answer Full Question Translation state (0 coins)
   const [showFullTranslation, setShowFullTranslation] = useState<boolean>(false);
@@ -77,6 +81,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
 
   const safeIndex = bossMission.questions.length > 0 ? Math.min(currentIndex, bossMission.questions.length - 1) : 0;
   const currentQuestion: Question | undefined = bossMission.questions[safeIndex];
+  const activeQuestionPrompt = (currentQuestion?.type === 'dialogue' && currentQuestion.dialogue?.prompt) || currentQuestion?.prompt || '';
   const currentVocabHints = useMemo(() => currentQuestion ? getQuestionVocabHints(currentQuestion) : [], [currentQuestion]);
 
   // Safeguard: Boss is only unlocked after completion of all levels of that city
@@ -137,7 +142,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
         syllabusTopic: 'Misión del Jefe de Ciudad'
       });
     }
-  }, [safeIndex, currentQuestion?.id, hasStarted, bossMission.cityId, cityName, setActiveQuizState]);
+  }, [safeIndex, currentQuestion?.id, activeQuestionPrompt, currentQuestion?.type, hasStarted, bossMission.cityId, cityName, setActiveQuizState]);
 
   // Clamp index if live sync trims boss questions
   useEffect(() => {
@@ -168,7 +173,6 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
       setVocabHintError(res.reason || '¡No tienes suficientes monedas!');
     }
 
-    setTimeout(() => setIsPurchasingHint(false), 600);
   };
 
   const addWordToConstructed = (word: string, index: number) => {
@@ -196,7 +200,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
     if (currentQuestion.englishPrompt) {
       return currentQuestion.englishPrompt;
     }
-    return currentQuestion.dialogue?.englishPrompt || currentQuestion.prompt;
+    return currentQuestion.dialogue?.englishPrompt || activeQuestionPrompt;
   }, [currentQuestion]);
 
   // Toggle full question translation (0 coins, strictly unavailable before submission)
@@ -232,7 +236,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
       cityName,
       levelTitle: `Misión del Jefe de ${cityName}`,
       syllabusTopic: 'Misión del Jefe de Ciudad',
-      questionPrompt: currentQuestion.prompt,
+      questionPrompt: activeQuestionPrompt,
       submittedAnswer: userVal,
       isCorrect: correct,
       explanation: currentQuestion.explanation
@@ -537,13 +541,13 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                     </div>
                   </div>
                   <p className="text-sm sm:text-base text-[#24140E] mt-1.5 font-bold leading-relaxed font-serif">
-                    {currentQuestion.prompt}
+                    {activeQuestionPrompt}
                   </p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
-                        speakSpanish(currentQuestion.prompt, {
+                        speakSpanish(activeQuestionPrompt, {
                           lang: spanishVariant,
                           rate: 0.88,
                           onStart: () => setIsSpeaking(true),
@@ -623,59 +627,53 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   }
 
   return (
-                      <button
-                        key={idx}
-                        disabled={hasSubmitted}
-                        onClick={() => setSelectedOption(opt)}
-                        className={`w-full p-4 rounded-2xl border-2 text-left font-bold text-sm sm:text-base transition-all flex items-center justify-between shadow-xs active:scale-98 ${
-                          isAnswer
-                            ? 'bg-emerald-50 border-emerald-500 text-emerald-950 font-black'
-                            : isWrongSelection
-                            ? 'bg-rose-50 border-rose-500 text-rose-950'
-                            : isSelected
-                            ? 'bg-amber-50/80 border-[#E05615] text-[#24140E] shadow-xs font-bold'
-                            : 'bg-white hover:bg-[#FFFDF9] border-[#E8DFD5] hover:border-amber-400 text-[#24140E]'
-                        }`}
-                      >
-                        <div className="flex items-center space-x-3.5">
-                          <div className={`w-9 h-9 rounded-full font-black text-sm flex items-center justify-center shrink-0 shadow-xs ${
+                      <div key={idx} className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          disabled={hasSubmitted}
+                          onClick={() => setSelectedOption(opt)}
+                          className={`min-w-0 flex-1 p-3 sm:p-4 rounded-2xl [overflow-wrap:anywhere] border-2 text-left font-bold text-sm sm:text-base transition-all flex items-center justify-between shadow-xs active:scale-98 ${
                             isAnswer
-                              ? 'bg-emerald-600 text-white'
+                              ? 'bg-emerald-50 border-emerald-500 text-emerald-950 font-black'
+                              : isWrongSelection
+                              ? 'bg-rose-50 border-rose-500 text-rose-950'
                               : isSelected
-                              ? 'bg-[#E05615] text-white'
-                              : 'bg-[#FAF7F2] text-[#B45309] border border-[#E0D5C7]'
-                          }`}>
-                            {letter}
-                          </div>
-                          <span>{opt}</span>
-                        </div>
-                        <div className="flex items-center space-x-2 shrink-0">
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              speakSpanish(opt, { lang: spanishVariant, rate: 0.88 });
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                speakSpanish(opt, { lang: spanishVariant, rate: 0.88 });
-                              }
-                            }}
-                            title={`Escuchar "${opt}" (${spanishVariant})`}
-                            className="p-1.5 rounded-full bg-[#FAF7F2] hover:bg-[#FFF5D6] text-[#B45309] border border-[#E0D5C7] transition cursor-pointer"
-                          >
-                            <Volume2 className="w-3.5 h-3.5" />
-                          </span>
-                          {isAnswer && (
-                            <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow font-black text-base shrink-0">
-                              ✓
+                              ? 'bg-amber-50/80 border-[#E05615] text-[#24140E] shadow-xs font-bold'
+                              : 'bg-white hover:bg-[#FFFDF9] border-[#E8DFD5] hover:border-amber-400 text-[#24140E]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex items-center space-x-3.5">
+                            <div className={`w-9 h-9 rounded-full font-black text-sm flex items-center justify-center shrink-0 shadow-xs ${
+                              isAnswer
+                                ? 'bg-emerald-600 text-white'
+                                : isSelected
+                                ? 'bg-[#E05615] text-white'
+                                : 'bg-[#FAF7F2] text-[#B45309] border border-[#E0D5C7]'
+                            }`}>
+                              {letter}
                             </div>
-                          )}
-                        </div>
-                      </button>
+                            <span>{opt}</span>
+                          </div>
+                          <div className="flex items-center space-x-2 shrink-0">
+
+                            {isAnswer && (
+                              <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow font-black text-base shrink-0">
+                                ✓
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => speakSpanish(opt, { lang: spanishVariant, rate: 0.88 })}
+                          aria-label={`Escuchar "${opt}" (${spanishVariant})`}
+                          title="Escuchar"
+                          className="shrink-0 p-2.5 rounded-full bg-white text-[#92400E] border border-[#E0D5C7] hover:bg-amber-50"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -1072,7 +1070,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
         <SpanishPronunciationModal
           isOpen={showPronunciationModal}
           onClose={() => setShowPronunciationModal(false)}
-          promptText={currentQuestion.prompt}
+          promptText={activeQuestionPrompt}
           choices={shuffledOptions.length > 0 ? shuffledOptions : (currentQuestion.options || [])}
           initialVariant={spanishVariant}
         />

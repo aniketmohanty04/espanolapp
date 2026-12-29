@@ -1,4 +1,4 @@
-import { PlayerProgress, PlayerProfile } from '../types';
+import { PlayerProgress } from '../types';
 import { INITIAL_PROGRESS, DEFAULT_PROFILE, DEFAULT_CHARACTER } from './storageService';
 import { supabaseService } from './supabaseClient';
 import { reconcileProgression } from '../data/citiesData';
@@ -806,7 +806,8 @@ export const authDatabaseService = {
       const res = await fetch('/api/player', {
         method: 'GET',
         credentials: 'include',
-        cache: 'no-store'
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000)
       });
       if (!res.ok) {
         this.setCurrentSession(null);

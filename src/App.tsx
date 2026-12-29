@@ -1,3 +1,4 @@
+import { canPlayLevel, lessonsComplete, nextCityToStudy } from './utils/courseProgress';
 import { subscribeCloudSync } from './services/cloudSync';
 import React, { useState, useEffect, useRef } from 'react';
 import { GameProvider, useGame } from './context/GameContext';
@@ -21,26 +22,26 @@ import { OutOfLivesModal } from './components/OutOfLivesModal';
 import { FloatingChatbot } from './components/FloatingChatbot';
 import { AdminScreen } from './components/AdminScreen';
 import { NotFoundScreen } from './components/NotFoundScreen';
+import { isAdminAuthenticated } from './services/adminAuthService';
+import { createPortalEntryCheck } from './services/portalEntry';
+import { loadCloudCurriculum } from './services/adminCurriculumService';
+import { getCityById, getLevelById, ALL_CITIES } from './data/citiesData';
 
 const SuperAdminScreen = React.lazy(() =>
   import('./components/SuperAdminScreen').then((m) => ({ default: m.SuperAdminScreen }))
 );
 
-const KNOWN_STANDARD_PATHS = new Set([
-  '/',
-  '/learn',
-  '/map',
-  '/verbs',
-  '/vocabulary',
-  '/quiz',
-  '/syllabus',
-  '/settings'
-]);
-import { isAdminAuthenticated } from './services/adminAuthService';
-import { createPortalEntryCheck } from './services/portalEntry';
-import { loadCloudCurriculum } from './services/adminCurriculumService';
-import { getCityById, getLevelById, getNextCity, ALL_CITIES } from './data/citiesData';
-import { Level } from './types';
+const PAGE_TITLES: Record<string, string> = {
+  '/': '¡Aventura Española! — Interactive Spanish A1 Learning Game',
+  '/learn': 'Start Learning Spanish A1 — ¡Aventura Española!',
+  '/map': 'Interactive Spain Map (15 A1 Cities) — ¡Aventura Española!',
+  '/verbs': 'Spanish Verb Conjugation & Study Plan — ¡Aventura Española!',
+  '/vocabulary': 'Spanish A1 Vocabulary & Review Notebook — ¡Aventura Española!',
+  '/quiz': 'Spanish A1 Quizzes, Worksheets & Assignments — ¡Aventura Española!',
+  '/settings': 'Account Settings — ¡Aventura Española!',
+  '/syllabus': 'A1 Syllabus — ¡Aventura Española!',
+};
+const KNOWN_STANDARD_PATHS = new Set(Object.keys(PAGE_TITLES));
 
 const GameMain: React.FC = () => {
   const { 
@@ -48,6 +49,7 @@ const GameMain: React.FC = () => {
     currentScreen,
     setCurrentScreen,
     currentUserEmail,
+    isRemoteSyncReady,
     activeCityId, 
     setActiveCityId,
     activeLevelId,
@@ -73,6 +75,15 @@ const GameMain: React.FC = () => {
   const [currentPathname, setCurrentPathname] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') || '/' : '/'
   );
+  // In-app history changes do not load the destination HTML head.
+  useEffect(() => {
+    if (!KNOWN_STANDARD_PATHS.has(currentPathname)) return;
+    const page = showSyllabus ? '/syllabus' : currentPathname;
+    document.title = PAGE_TITLES[page];
+    document.querySelector('link[rel="canonical"]')?.setAttribute('href', 'https://espanolapp.vercel.app' + page);
+    document.querySelector('meta[name="robots"]')?.setAttribute('content', page === '/settings' ? 'noindex, follow' : 'index, follow');
+  }, [currentPathname, showSyllabus]);
+
   const unlockedCityIdsRef = useRef<string[]>(progress.unlockedCityIds);
   unlockedCityIdsRef.current = progress.unlockedCityIds;
   const progressRef = useRef(progress);
@@ -92,27 +103,12 @@ const GameMain: React.FC = () => {
       setShowOutOfLivesModal(true);
       return;
     }
-    const unlockedSet = new Set(p.unlockedCityIds || ['madrid']);
-    const unlockedCitiesInOrder = ALL_CITIES.filter(c => unlockedSet.has(c.id));
-    const fallbackCity = unlockedCitiesInOrder[unlockedCitiesInOrder.length - 1] || ALL_CITIES[0];
-
-    for (const city of unlockedCitiesInOrder) {
-      const unfinished = city.levels.find(l => !p.completedLevels[l.id]);
-      if (unfinished) {
-        setActiveCityId(city.id);
-        setActiveLevelId(unfinished.id);
-        return;
-      }
-      const isBossDone = Boolean(p.completedBosses[city.id]?.passed);
-      if (!isBossDone && city.bossMission) {
-        setActiveCityId(city.id);
-        setActiveBossCityId(city.id);
-        return;
-      }
-    }
-
-    setActiveCityId(fallbackCity.id);
-    setActiveLevelId(null);
+    const city = nextCityToStudy(ALL_CITIES, p);
+    if (!city) return;
+    const unfinished = city.levels.find(level => !p.completedLevels[level.id]);
+    setActiveCityId(city.id);
+    setActiveLevelId(unfinished?.id ?? null);
+    setActiveBossCityId(lessonsComplete(city, p) && !p.completedBosses[city.id]?.passed && city.bossMission ? city.id : null);
   };
 
   const pushCleanRoute = (path: string) => {
@@ -123,6 +119,15 @@ const GameMain: React.FC = () => {
     }
     const nextPath = (path.split('?')[0] || '/').replace(/\/+$/, '') || '/';
     setCurrentPathname(nextPath);
+  };
+
+  const dismissLesson = () => {
+    setActiveLevelId(null);
+    // Refreshing a paused /learn session should return to the city.
+    if (window.location.pathname.replace(/\/+$/, '') === '/learn' && activeCityId) {
+      window.history.replaceState(null, '', `/map?city=${encodeURIComponent(activeCityId)}`);
+      setCurrentPathname('/map');
+    }
   };
 
   const navigateHomeFromOverlay = () => {
@@ -141,6 +146,8 @@ const GameMain: React.FC = () => {
     setShowSettings(false);
     setShowFinalAssessment(false);
     setShowOutOfLivesModal(false);
+    setShowTutorialModal(false);
+    setUnlockedCityInfo(null);
     setIsFestivalOpen(false);
     setActiveLevelId(null);
     setActiveBossCityId(null);
@@ -171,7 +178,7 @@ const GameMain: React.FC = () => {
   }, [currentUserEmail, currentScreen, setCurrentScreen]);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !currentUserEmail) return;
+    if (typeof window === 'undefined' || !currentUserEmail || !isRemoteSyncReady) return;
 
     const syncFromLocation = () => {
       const p = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -182,8 +189,12 @@ const GameMain: React.FC = () => {
 
       // Reset all modal overlays and active quiz/festival states before applying route state
       closeAllSubpages();
+      setActiveCityId(null);
+      setHomeViewMode('journey-hub');
 
-      if (p === '/learn') {
+      if (p === '/learn' && params.get('view') === 'syllabus') {
+        setShowSyllabus(true);
+      } else if (p === '/learn') {
         openNextLearnTarget();
       } else if (p === '/map') {
         setHomeViewMode('world-map');
@@ -217,7 +228,7 @@ const GameMain: React.FC = () => {
     window.addEventListener('popstate', syncFromLocation);
     return () => window.removeEventListener('popstate', syncFromLocation);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUserEmail]);
+  }, [currentUserEmail, isRemoteSyncReady]);
 
   // City unlock celebration state
   const [unlockedCityInfo, setUnlockedCityInfo] = useState<{
@@ -258,7 +269,7 @@ const GameMain: React.FC = () => {
 
   const studentRoute = KNOWN_STANDARD_PATHS.has(currentPathname);
   useEffect(() => {
-    if (!studentRoute) return;
+    if (!studentRoute || !isRemoteSyncReady) return;
     const onUpdated = () => setCurriculumRevision(prev => prev + 1);
     const refresh = () => loadCloudCurriculum(true, currentUserEmail || undefined);
     window.addEventListener('aventura-curriculum-updated', onUpdated);
@@ -268,15 +279,16 @@ const GameMain: React.FC = () => {
       stop();
       window.removeEventListener('aventura-curriculum-updated', onUpdated);
     };
-  }, [currentUserEmail, studentRoute]);
+  }, [currentUserEmail, studentRoute, isRemoteSyncReady]);
 
   // Keep cloud curriculum fresh as the student moves between pages and subpages
   useEffect(() => {
-    if (!currentUserEmail || !studentRoute) return;
+    if (!currentUserEmail || !studentRoute || !isRemoteSyncReady) return;
     void loadCloudCurriculum(false, currentUserEmail);
   }, [
     currentUserEmail,
     studentRoute,
+    isRemoteSyncReady,
     activeCityId,
     activeLevelId,
     activeBossCityId,
@@ -288,8 +300,9 @@ const GameMain: React.FC = () => {
   ]);
 
   const activeCity = activeCityId ? getCityById(activeCityId) : null;
-  const activeLevel = (activeCityId && activeLevelId) ? getLevelById(activeCityId, activeLevelId) : null;
-  const activeBossCity = activeBossCityId ? getCityById(activeBossCityId) : null;
+  const activeLevel = activeCity && activeLevelId && canPlayLevel(activeCity, activeLevelId, progress)
+    ? getLevelById(activeCity.id, activeLevelId) : null;
+  const activeBossCity = activeBossCityId && progress.unlockedCityIds.includes(activeBossCityId) ? getCityById(activeBossCityId) : null;
 
   // Secret Super-Admin path check (verified strictly server-side via SUPER_ADMIN_PATH; zero path string in client JS)
   const normalizedPathname = currentPathname;
@@ -405,6 +418,14 @@ const GameMain: React.FC = () => {
      When not logged in, /map, /verbs, /vocabulary, /quiz still render their
      own dedicated view instead of showing the login homepage.
      ======================================================== */
+  if (!isRemoteSyncReady) {
+    return (
+      <main className="learner min-h-screen grid place-items-center">
+        <p role="status" className="font-semibold">Loading your adventure…</p>
+      </main>
+    );
+  }
+
   if (currentScreen === 'auth' || !currentUserEmail) {
     if (normalizedPathname === '/map' || normalizedPathname === '/verbs' || normalizedPathname === '/vocabulary' || normalizedPathname === '/quiz') {
       return (
@@ -531,7 +552,7 @@ const GameMain: React.FC = () => {
         onOpenSyllabus={() => {
           closeAllSubpages();
           setShowSyllabus(true);
-          pushCleanRoute('/syllabus');
+          pushCleanRoute('/learn?view=syllabus');
         }}
         onOpenAchievements={() => {
           closeAllSubpages();
@@ -568,13 +589,7 @@ const GameMain: React.FC = () => {
                 setShowOutOfLivesModal(true);
                 return;
               }
-              const lvlIdx = activeCity.levels.findIndex(l => l.id === levelId);
-              if (lvlIdx > 0) {
-                const prevLevel = activeCity.levels[lvlIdx - 1];
-                if (!progress.completedLevels[prevLevel.id]) {
-                  return; // Cannot unlock next level before completing smaller level!
-                }
-              }
+              if (!canPlayLevel(activeCity, levelId, progress)) return;
               setActiveLevelId(levelId);
             }}
             onOpenBoss={() => {
@@ -614,7 +629,11 @@ const GameMain: React.FC = () => {
           </div>
         ) : (
           <JourneyHub
-            onStartJourney={openNextLearnTarget}
+            key={currentUserEmail}
+            onStartJourney={() => {
+              openNextLearnTarget();
+              pushCleanRoute('/learn');
+            }}
             onOpenMap={() => {
               closeAllSubpages();
               setActiveCityId(null);
@@ -629,7 +648,7 @@ const GameMain: React.FC = () => {
             }}
             onOpenBoss={(cityId) => {
               const targetCity = getCityById(cityId);
-              if (!targetCity) return;
+              if (!targetCity || !progress.unlockedCityIds.includes(cityId)) return;
               const completedCount = targetCity.levels.filter(l => Boolean(progress.completedLevels[l.id])).length;
               const isBossPassed = Boolean(progress.completedBosses[targetCity.id]?.passed);
               if ((targetCity.levels.length > 0 && completedCount >= targetCity.levels.length) || isBossPassed) {
@@ -641,20 +660,11 @@ const GameMain: React.FC = () => {
                 setShowOutOfLivesModal(true);
                 return;
               }
-              if (progress.unlockedCityIds.includes(cityId)) {
-                const targetCity = getCityById(cityId);
-                if (targetCity) {
-                  const lvlIdx = targetCity.levels.findIndex(l => l.id === levelId);
-                  if (lvlIdx > 0) {
-                    const prevLevel = targetCity.levels[lvlIdx - 1];
-                    if (!progress.completedLevels[prevLevel.id]) {
-                      return; // Cannot unlock next level before completing smaller level!
-                    }
-                  }
-                }
-                setActiveCityId(cityId);
-                setActiveLevelId(levelId);
-              }
+              const city = getCityById(cityId);
+              if (!city || !canPlayLevel(city, levelId, progress)) return;
+              setActiveCityId(cityId);
+              setActiveLevelId(levelId);
+              pushCleanRoute(`/map?city=${encodeURIComponent(cityId)}`);
             }}
             onOpenFestival={() => {
               closeAllSubpages();
@@ -675,7 +685,7 @@ const GameMain: React.FC = () => {
             onOpenSyllabus={() => {
               closeAllSubpages();
               setShowSyllabus(true);
-              pushCleanRoute('/syllabus');
+              pushCleanRoute('/learn?view=syllabus');
             }}
             onOpenAchievements={() => {
               closeAllSubpages();
@@ -693,10 +703,11 @@ const GameMain: React.FC = () => {
       {/* Level Modal (Question Engine) */}
       {activeCity && activeLevel && (
         <LevelModal
+          key={activeLevel.id}
           level={activeLevel}
           cityId={activeCity.id}
-          onClose={() => setActiveLevelId(null)}
-          onCompleteLevel={() => setActiveLevelId(null)}
+          onClose={dismissLesson}
+          onCompleteLevel={dismissLesson}
           onOpenBoss={(cId) => {
             setActiveLevelId(null);
             setActiveBossCityId(cId);
@@ -707,11 +718,15 @@ const GameMain: React.FC = () => {
       {/* Boss Mission Modal */}
       {activeBossCity && (
         <BossMissionModal
+          key={activeBossCity.id}
           bossMission={activeBossCity.bossMission}
           cityName={activeBossCity.name}
           totalCityLevels={activeBossCity.levels.length}
           levelIds={activeBossCity.levels.map(l => l.id)}
-          onClose={() => setActiveBossCityId(null)}
+          onClose={() => {
+            setActiveBossCityId(null);
+            dismissLesson();
+          }}
           onSuccess={(unlockedNextCityId) => {
             const completedName = activeBossCity.name;
             setActiveBossCityId(null);
@@ -734,8 +749,9 @@ const GameMain: React.FC = () => {
             setUnlockedCityInfo(null);
             if (nextId) {
               setActiveCityId(nextId);
+              pushCleanRoute(`/map?city=${encodeURIComponent(nextId)}`);
             } else {
-              setActiveCityId(null);
+              returnToHomepage();
             }
           }}
         />
@@ -813,7 +829,7 @@ const GameMain: React.FC = () => {
       />
 
       {/* Floating Spanish Tutor AI Chatbot (Accessible across all active game pages) */}
-      <FloatingChatbot />
+      <FloatingChatbot key={currentUserEmail} />
 
       {/* Footer */}
       <footer className="border-t border-[#EADFCF] bg-[#FAF7F2] py-4 px-6 text-center text-xs text-[#7A6B60] space-y-2">
@@ -824,9 +840,12 @@ const GameMain: React.FC = () => {
           <a href="/verbs" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowStudyPlan(true); pushCleanRoute('/verbs'); }} className="hover:text-[#E05615]">Verbs</a>
           <a href="/vocabulary" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowNotebook(true); pushCleanRoute('/vocabulary'); }} className="hover:text-[#E05615]">Vocabulary</a>
           <a href="/quiz" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setIsFestivalOpen(true); setActiveCityId(null); pushCleanRoute('/quiz'); }} className="hover:text-[#E05615]">Quizzes</a>
-          <a href="/syllabus" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowSyllabus(true); pushCleanRoute('/syllabus'); }} className="hover:text-[#E05615]">Syllabus</a>
+          <a href="/learn?view=syllabus" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowSyllabus(true); pushCleanRoute('/learn?view=syllabus'); }} className="hover:text-[#E05615]">Syllabus</a>
           <a href="/about" className="hover:text-[#E05615]">About</a>
           <a href="/guide" className="hover:text-[#E05615]">Study Guide</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
+          <a href="/cookies">Cookies</a>
           <a href="/faq" className="hover:text-[#E05615]">FAQ</a>
           <a href="/settings" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowSettings(true); pushCleanRoute('/settings'); }} className="hover:text-[#E05615]">Settings</a>
         </nav>

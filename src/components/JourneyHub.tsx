@@ -1,8 +1,9 @@
+import { cityComplete, lessonsComplete, nextCityToStudy } from '../utils/courseProgress';
+import { caminoHistory } from '../services/caminoConversation';
 import React, { useState, useRef, useEffect } from 'react';
 import { Postcards } from './Postcards';
 import { useGame } from '../context/GameContext';
 import { ALL_CITIES, getCityById } from '../data/citiesData';
-import { City, Level } from '../types';
 import { askCaminoGemini } from '../services/geminiService';
 import { formatTeacherText } from './FloatingChatbot';
 import { getSpanishCardHeading } from '../services/caminoKnowledgeService';
@@ -10,7 +11,6 @@ import { speakSpanish as speakSpanishNative, stopSpanishSpeech } from '../servic
 import { 
   Compass, 
   MapPin, 
-  Star, 
   Sparkles, 
   ArrowRight, 
   Lock, 
@@ -19,7 +19,6 @@ import {
   ChevronRight, 
   Send, 
   Bot, 
-  Play, 
   Route, 
   Globe, 
   BookOpen, 
@@ -112,32 +111,15 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
   onOpenAchievements,
   onOpenSettings
 }) => {
-  const { progress } = useGame();
+  const { progress, activeQuizState } = useGame();
+  const quizLocked = activeQuizState?.isActive && !activeQuizState.isAnswered;
   
-  // Currently active or selected city in the stepper (defaults to furthest unlocked city and first unfinished level)
-  const [selectedCityId, setSelectedCityId] = useState<string>(() => {
-    const unlocked = progress.unlockedCityIds;
-    return (unlocked && unlocked.length > 0) ? unlocked[unlocked.length - 1] : 'madrid';
-  });
-
-  const [isBossSelected, setIsBossSelected] = useState<boolean>(() => {
-    const initialCityId = (progress.unlockedCityIds && progress.unlockedCityIds.length > 0) 
-      ? progress.unlockedCityIds[progress.unlockedCityIds.length - 1] 
-      : 'madrid';
-    const city = getCityById(initialCityId) || ALL_CITIES[0];
-    const allDone = city.levels.every(lvl => Boolean(progress.completedLevels[lvl.id]));
-    const bossPassed = Boolean(progress.completedBosses[city.id]?.passed);
-    return allDone && !bossPassed;
-  });
-
-  const [selectedLevelIdx, setSelectedLevelIdx] = useState<number>(() => {
-    const initialCityId = (progress.unlockedCityIds && progress.unlockedCityIds.length > 0) 
-      ? progress.unlockedCityIds[progress.unlockedCityIds.length - 1] 
-      : 'madrid';
-    const city = getCityById(initialCityId) || ALL_CITIES[0];
-    const firstUnfinished = city.levels.findIndex(lvl => !progress.completedLevels[lvl.id]);
-    return firstUnfinished !== -1 ? firstUnfinished : 0;
-  });
+  const nextCity = nextCityToStudy(ALL_CITIES, progress) ?? ALL_CITIES[0];
+  const [selectedCityId, setSelectedCityId] = useState(nextCity.id);
+  const [isBossSelected, setIsBossSelected] = useState(() =>
+    lessonsComplete(nextCity, progress) && !progress.completedBosses[nextCity.id]?.passed);
+  const [selectedLevelIdx, setSelectedLevelIdx] = useState(() =>
+    Math.max(0, nextCity.levels.findIndex(level => !progress.completedLevels[level.id])));
   const [showProfileMenu, setShowProfileMenu] = useState<boolean>(false);
 
   // Stepper scroll container reference
@@ -158,7 +140,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
   ]);
   const [chatInput, setChatInput] = useState<string>('');
   const [isCaminoLoading, setIsCaminoLoading] = useState<boolean>(false);
-  const [lastFailedQuery, setLastFailedQuery] = useState<string | null>(null);
+  const sending = useRef(false);
   const chatScrollRef = useRef<HTMLDivElement>(null);
 
   // Dynamic pedagogical thinking steps shown while Camino processes
@@ -177,9 +159,6 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
     }
     const timer = setInterval(() => {
       setThinkingStepIndex(prev => (prev + 1) % THINKING_STEPS.length);
-      if (chatScrollRef.current) {
-        chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
-      }
     }, 1400);
     return () => clearInterval(timer);
   }, [isCaminoLoading]);
@@ -202,49 +181,39 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
   const isCityBossDone = Boolean(progress.completedBosses[selectedCity.id]?.passed);
   const isCityAllLevelsDone = selectedCity.levels.length > 0 && selectedCity.levels.every(l => Boolean(progress.completedLevels[l.id]));
 
-  const prevLatestUnlockedRef = useRef<string | null>(
-    (progress.unlockedCityIds && progress.unlockedCityIds.length > 0)
-      ? progress.unlockedCityIds[progress.unlockedCityIds.length - 1]
-      : 'madrid'
-  );
-
-  // When all levels of the selected city are finished and boss is not yet passed, auto-select Boss
+  // Preserve a deliberate preview unless the next playable mission changes.
+  const nextLevelIndex = nextCity.levels.findIndex(level => !progress.completedLevels[level.id]);
+  const needsBoss = lessonsComplete(nextCity, progress) && !progress.completedBosses[nextCity.id]?.passed;
   useEffect(() => {
-    const cityAllDone = selectedCity.levels.length > 0 && selectedCity.levels.every(l => Boolean(progress.completedLevels[l.id]));
-    const cityBossDone = Boolean(progress.completedBosses[selectedCity.id]?.passed);
-    if (cityAllDone && !cityBossDone) {
-      setIsBossSelected(true);
-    }
-  }, [selectedCity.id, selectedCity.levels, progress.completedLevels, progress.completedBosses]);
+    setSelectedCityId(nextCity.id);
+    setSelectedLevelIdx(Math.max(0, nextLevelIndex));
+    setIsBossSelected(needsBoss);
+  }, [nextCity.id, nextLevelIndex, needsBoss]);
 
-  // Auto-advance only when a NEW city is unlocked (never override manual selection of completed cities)
   useEffect(() => {
-    const unlocked = progress.unlockedCityIds || ['madrid'];
-    const latestUnlockedId = unlocked[unlocked.length - 1];
-    if (latestUnlockedId && latestUnlockedId !== prevLatestUnlockedRef.current) {
-      prevLatestUnlockedRef.current = latestUnlockedId;
-      setSelectedCityId(latestUnlockedId);
-      const latestCity = getCityById(latestUnlockedId);
-      if (latestCity) {
-        const firstUnfinished = latestCity.levels.findIndex(lvl => !progress.completedLevels[lvl.id]);
-        setSelectedLevelIdx(firstUnfinished !== -1 ? firstUnfinished : 0);
-        setIsBossSelected(false);
-      }
+    const rail = stepperRef.current;
+    const card = rail?.querySelector<HTMLElement>('[aria-pressed="true"]')?.closest<HTMLElement>('.trip-stop');
+    if (!rail || !card) return;
+    const offset = card.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+    if (offset < 0 || offset + card.offsetWidth > rail.clientWidth) {
+      rail.scrollBy({ left: offset - (rail.clientWidth - card.offsetWidth) / 2, behavior: 'instant' });
     }
-  }, [progress.unlockedCityIds, progress.completedLevels]);
+  }, [selectedCityId]);
 
-  // Scroll Stepper left/right
   const handleScrollStepper = (direction: 'left' | 'right') => {
-    if (stepperRef.current) {
-      const scrollAmount = direction === 'left' ? -320 : 320;
-      stepperRef.current.scrollBy({ left: scrollAmount, behavior: 'smooth' });
-    }
+    const rail = stepperRef.current;
+    const first = rail?.children[0];
+    const second = rail?.children[1];
+    if (!rail || !first || !second) return;
+    const step = second.getBoundingClientRect().left - first.getBoundingClientRect().left;
+    rail.scrollBy({ left: direction === 'left' ? -step : step, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   };
 
   // Camino AI Responses
   const handleSendChat = async (customText?: string) => {
-    const textToSend = customText || chatInput.trim();
-    if (!textToSend || isCaminoLoading) return;
+    const textToSend = (customText ?? chatInput).trim().slice(0, 500);
+    if (!textToSend || sending.current || quizLocked) return;
+    sending.current = true;
 
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
@@ -256,13 +225,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
     if (!customText) setChatInput('');
     setIsCaminoLoading(true);
 
-    const chatHistory = messages
-      .filter(m => m.id !== '1' || m.text.length > 0)
-      .slice(-6)
-      .map(m => ({
-        role: (m.sender === 'user' ? 'user' : 'model') as 'user' | 'model',
-        text: m.text + (m.spanishText ? `\nEspañol: ${m.spanishText}` : '')
-      }));
+    const chatHistory = caminoHistory(messages);
 
     try {
       const response = await askCaminoGemini(textToSend, {
@@ -288,14 +251,13 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
         correctionNotice: response.correctionNotice,
         practicePrompt: response.practicePrompt,
         queryPrompt: textToSend,
+        failed: response.retryable,
         source: response.source
       };
 
       setMessages(prev => [...prev, caminoMsg]);
-      setLastFailedQuery(null);
     } catch (err) {
       console.warn('Error fetching Gemini Camino response:', err);
-      setLastFailedQuery(textToSend);
       setMessages(prev => [
         ...prev,
         {
@@ -311,6 +273,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
         }
       ]);
     } finally {
+      sending.current = false;
       setIsCaminoLoading(false);
     }
   };
@@ -330,7 +293,6 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
     });
   };
 
-  const streakDay = Math.min(progress.stats.streak || 1, 36);
 
   return (
     <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] font-sans selection:bg-[#E05615] selection:text-white pb-16">
@@ -513,8 +475,8 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
         <div className="trip-modules">
           {[1, 2, 3, 4, 5].map(modNum => {
             const modCities = ALL_CITIES.filter(c => c.moduleIndex === modNum);
-            const completedModCities = modCities.filter(c => Boolean(progress.completedBosses[c.id]?.passed)).length;
-            const isModComplete = completedModCities === 3;
+            const completedModCities = modCities.filter(c => cityComplete(c, progress)).length;
+            const isModComplete = modCities.length > 0 && completedModCities === modCities.length;
             const isModUnlocked = modCities.some(c => progress.unlockedCityIds.includes(c.id));
             const isCurrentMod = selectedCity.moduleIndex === modNum;
             
@@ -531,10 +493,10 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                 key={modNum}
                 aria-pressed={isCurrentMod}
                 onClick={() => {
-                  const targetCity = modCities.find(c => progress.unlockedCityIds.includes(c.id)) || modCities[0];
+                  const targetCity = nextCityToStudy(modCities, progress) || modCities[0];
                   if (targetCity) {
                     setSelectedCityId(targetCity.id);
-                    const targetAllDone = targetCity.levels.every(l => Boolean(progress.completedLevels[l.id]));
+                    const targetAllDone = lessonsComplete(targetCity, progress);
                     const targetBossDone = Boolean(progress.completedBosses[targetCity.id]?.passed);
                     if (targetAllDone && !targetBossDone) {
                       setIsBossSelected(true);
@@ -542,10 +504,6 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                       setIsBossSelected(false);
                       const firstUnfinished = targetCity.levels.findIndex(lvl => !progress.completedLevels[lvl.id]);
                       setSelectedLevelIdx(firstUnfinished !== -1 ? firstUnfinished : 0);
-                    }
-                    if (stepperRef.current) {
-                      const cardIndex = ALL_CITIES.findIndex(c => c.id === targetCity.id);
-                      stepperRef.current.scrollTo({ left: cardIndex * 280, behavior: 'smooth' });
                     }
                   }
                 }}
@@ -563,7 +521,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                   <span className={isCurrentMod ? 'text-amber-400' : 'text-[#8C7A6B]'}>
                     Module {modNum}
                   </span>
-                  <span>{isModUnlocked || isModComplete ? `${completedModCities}/3` : <Lock size={13} aria-label="Locked" />}</span>
+                  <span>{isModUnlocked || isModComplete ? `${completedModCities}/${modCities.length}` : <Lock size={13} aria-label="Locked" />}</span>
                 </div>
                 <div className="font-bold text-xs truncate">
                   {moduleShortNames[modNum - 1]}
@@ -604,7 +562,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                   key={city.id}
                   onClick={() => {
                     setSelectedCityId(city.id);
-                    const cityAllDone = city.levels.every(l => Boolean(progress.completedLevels[l.id]));
+                    const cityAllDone = lessonsComplete(city, progress);
                     const cityBossDone = Boolean(progress.completedBosses[city.id]?.passed);
                     if (cityAllDone && !cityBossDone) {
                       setIsBossSelected(true);
@@ -652,7 +610,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                           <CheckCircle2 className="w-4 h-4" />
                         </div>
                       ) : isCompleted ? (
-                        <div className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-[10px] flex items-center space-x-1 shadow animate-pulse" title="¡10 niveles completados! Falta el Desafío del Jefe">
+                        <div className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-[10px] flex items-center space-x-1 shadow animate-pulse" title={`¡${city.levels.length} niveles completados! Falta el Desafío del Jefe`}>
                           <span>👑</span>
                           <span>JEFE</span>
                         </div>
@@ -824,7 +782,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                       CIUDAD BLOQUEADA • MÓDULO {selectedCity.moduleIndex}
                     </h4>
                     <p className="text-amber-100/90 leading-relaxed">
-                      Esta ciudad pertenece al Módulo {selectedCity.moduleIndex}. Para acceder a {selectedCity.name} y sus 10 misiones, primero debes completar las misiones y derrotar al jefe de la ciudad anterior.
+                      Esta ciudad pertenece al Módulo {selectedCity.moduleIndex}. Para acceder a {selectedCity.name} y sus {selectedCity.levels.length} misiones, primero debes completar las misiones y derrotar al jefe de la ciudad anterior.
                     </p>
                   </div>
                 </div>
@@ -837,7 +795,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                     <span className="text-2xl">👑</span>
                     <div>
                       <div className="font-black text-amber-300 uppercase tracking-wider text-[11px]">
-                        ¡10 Niveles Completados en {selectedCity.name}!
+                        ¡{selectedCity.levels.length} Niveles Completados en {selectedCity.name}!
                       </div>
                       <div className="text-slate-200 text-xs mt-0.5">
                         Derrota a {selectedCity.bossMission?.characterName || 'el Jefe'} (80% req.) para desbloquear la siguiente ciudad.
@@ -867,7 +825,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
               </p>
 
               {/* Level Quick Selector (1 to 10 in current city + Boss) */}
-              <div className="flex items-center space-x-1.5 mb-6 overflow-x-auto py-1">
+              <div className="flex flex-wrap items-center gap-2 mb-6 py-1">
                 {selectedCity.levels.map((lvl, lIdx) => {
                   const isDone = Boolean(progress.completedLevels[lvl.id]);
                   const isUnlocked = isCityUnlocked && (lIdx === 0 || Boolean(progress.completedLevels[selectedCity.levels[lIdx - 1]?.id]));
@@ -876,6 +834,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                   return (
                     <button
                       key={lvl.id}
+                      aria-pressed={isCurrent}
                       disabled={!isUnlocked}
                       onClick={() => {
                         if (isUnlocked) {
@@ -883,7 +842,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                           setSelectedLevelIdx(lIdx);
                         }
                       }}
-                      className={`w-7 h-7 rounded-full font-black text-xs transition-transform flex items-center justify-center ${
+                      className={`w-8 h-8 shrink-0 rounded-full font-black text-xs transition-transform flex items-center justify-center ${
                         !isUnlocked
                           ? 'bg-[#2E1B12] text-slate-600 cursor-not-allowed opacity-50 border border-white/5'
                           : isCurrent && isDone
@@ -926,7 +885,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                       }`}
                       title={
                         !isBossUnlocked
-                          ? `Jefe bloqueado (completa los 10 niveles de ${selectedCity.name})`
+                          ? `Jefe bloqueado (completa los ${selectedCity.levels.length} niveles de ${selectedCity.name})`
                           : isCityBossDone
                           ? `Jefe ${selectedCity.bossMission.characterName} superado (clic para reintentar)`
                           : `¡Desafío del Jefe: ${selectedCity.bossMission.characterName}! (80% requerido para desbloquear la siguiente ciudad)`
@@ -948,12 +907,12 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
               <div className="flex items-center space-x-3 text-xs sm:text-sm font-black text-[#F5C296]">
                 <span className="flex items-center space-x-1">
                   <span>🪙</span>
-                  <span>+{isBossSelected && selectedCity.bossMission ? (selectedCity.bossMission.coinReward || 500) : (activeLevel?.coinReward || 0)}</span>
+                  <span>+{isBossSelected && selectedCity.bossMission ? (selectedCity.bossMission.coinReward ?? 500) : (activeLevel?.coinReward || 0)}</span>
                 </span>
                 <span>•</span>
                 <span className="flex items-center space-x-1 text-[#93C5FD]">
                   <span>✨</span>
-                  <span>+{isBossSelected && selectedCity.bossMission ? (selectedCity.bossMission.xpReward || 200) : (activeLevel?.xpReward || 0)} XP</span>
+                  <span>+{isBossSelected && selectedCity.bossMission ? (selectedCity.bossMission.xpReward ?? 200) : (activeLevel?.xpReward || 0)} XP</span>
                 </span>
                 {isBossSelected && selectedCity.bossMission?.badgeName && (
                   <>
@@ -1122,7 +1081,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
           {/* ======================================================
               RIGHT COLUMN: MEET CAMINO AI GUIDE (Exact match to Image 2)
               ====================================================== */}
-          <div className="lg:col-span-6 rounded-[2.5rem] bg-white border-2 border-[#E8DFD5] p-7 sm:p-9 shadow-xl flex flex-col justify-between">
+          <div className="camino-panel min-w-0 lg:col-span-6 rounded-[2rem] bg-white border border-[#E8DFD5] p-4 sm:p-7 shadow-sm flex flex-col justify-between">
             
             {/* Header: Bot Icon + Title + AI Guide Pill */}
             <div className="flex items-center justify-between pb-4 border-b border-[#F0E8DD]">
@@ -1150,8 +1109,8 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
 
             {/* Conversation Feed */}
             <div 
-              ref={chatScrollRef}
-              className="py-4 space-y-3.5 max-h-[380px] sm:max-h-[440px] overflow-y-auto scrollbar-none pr-1"
+              ref={chatScrollRef} role="log" aria-label="Camino conversation"
+              className="camino-log py-4 space-y-3.5 max-h-[380px] sm:max-h-[440px] overflow-y-auto pr-1"
             >
               {messages.map(msg => {
                 if (msg.sender === 'user') {
@@ -1228,7 +1187,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
 
                           {/* Pronunciation Guide */}
                           {msg.pronunciation && (
-                            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/95 border border-[#EFE3D5] text-xs text-slate-700 shadow-2xs">
+                            <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-white/95 border border-[#EFE3D5] text-xs text-slate-700 shadow-2xs">
                               <span className="text-[10px] uppercase font-extrabold tracking-wider text-[#C9470C]">
                                 Pronunciación:
                               </span>
@@ -1243,7 +1202,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                             <div className="pt-2.5 border-t border-[#F4E3D2] flex items-start gap-2">
                               <span className="text-sm shrink-0 leading-tight">🇬🇧</span>
                               <div className="space-y-0.5">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
                                   Significado • Meaning & Note
                                 </span>
                                 <div className="text-xs sm:text-sm font-medium text-[#4A382C] leading-relaxed">
@@ -1266,6 +1225,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                       {msg.practicePrompt && (
                         <button
                           type="button"
+                          disabled={quizLocked || isCaminoLoading}
                           onClick={() => handleSendChat(msg.practicePrompt)}
                           className="w-full text-left p-2.5 rounded-xl bg-orange-50/80 hover:bg-orange-100 border border-orange-200/80 text-[11px] text-[#C9470C] font-semibold transition-colors flex items-center justify-between group cursor-pointer"
                         >
@@ -1278,17 +1238,18 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                       )}
 
                       {/* Failed retry button if network or Gemini encountered error */}
-                      {msg.failed && (
+                      {msg.failed && msg.queryPrompt && (
                         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                           <div className="flex items-center space-x-2">
                             <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
                             <span className="font-medium text-amber-900">
-                              No pudimos contactar a Camino AI en este momento.
+                              Try this question again when the connection is ready.
                             </span>
                           </div>
                           <button
                             type="button"
-                            onClick={() => handleSendChat(msg.queryPrompt || lastFailedQuery || undefined)}
+                            disabled={quizLocked || isCaminoLoading}
+                            onClick={() => handleSendChat(msg.queryPrompt)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E05615] hover:bg-[#C2410C] text-white font-bold text-xs shadow-xs transition cursor-pointer"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
@@ -1298,10 +1259,10 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                       )}
 
                       <div className="flex items-center justify-between pt-1 border-t border-[#F2ECE1]">
-                        <span className="text-[10px] text-[#A89A8E]">Camino • Profesor de Español</span>
+                        <span className="text-[10px] text-[#665548]">Camino • Profesor de Español</span>
                         <span className="text-[10px] font-bold text-[#E05615] flex items-center space-x-1">
                           <Sparkles className="w-2.5 h-2.5 text-[#E05615]" />
-                          <span>Camino AI</span>
+                          <span>{msg.source === 'fallback' ? 'Camino' : 'Camino AI'}</span>
                         </span>
                       </div>
                     </div>
@@ -1312,7 +1273,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
               {/* Live Loading Thinking Indicator - Camino Standalone AI */}
               {isCaminoLoading && (
                 <div className="flex justify-start animate-fadeIn">
-                  <div className="p-4 rounded-2xl bg-gradient-to-r from-[#FFF8EE] to-[#FFF3E8] border-2 border-[#FAD9C0] text-xs sm:text-sm text-[#24140E] shadow-sm space-y-1.5 max-w-[90%]">
+                  <div role="status" className="p-4 rounded-2xl bg-gradient-to-r from-[#FFF8EE] to-[#FFF3E8] border-2 border-[#FAD9C0] text-xs sm:text-sm text-[#24140E] shadow-sm space-y-1.5 max-w-[90%]">
                     <div className="flex items-center space-x-3">
                       <div className="relative flex items-center justify-center w-8 h-8 rounded-xl bg-orange-100 text-[#E05615] font-bold text-base shadow-2xs shrink-0">
                         <Bot className="w-5 h-5 text-[#E05615] animate-pulse" />
@@ -1344,7 +1305,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
               <div className="flex items-center space-x-1.5 overflow-x-auto pb-2 scrollbar-none text-[11px] font-bold">
                 <button
                   type="button"
-                  disabled={isCaminoLoading}
+                  disabled={quizLocked || isCaminoLoading}
                   onClick={() => handleSendChat('how do you say summer in espanol')}
                   className="shrink-0 px-2.5 py-1 rounded-full bg-[#FAF7F2] hover:bg-[#F0E6D8] border border-[#E0D5C7] text-[#6B584D] transition-colors disabled:opacity-50 cursor-pointer"
                 >
@@ -1352,7 +1313,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={isCaminoLoading}
+                  disabled={quizLocked || isCaminoLoading}
                   onClick={() => handleSendChat('yo soy calor')}
                   className="shrink-0 px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 transition-colors disabled:opacity-50 cursor-pointer"
                 >
@@ -1360,7 +1321,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={isCaminoLoading}
+                  disabled={quizLocked || isCaminoLoading}
                   onClick={() => handleSendChat('How do I order coffee in a café?')}
                   className="shrink-0 px-2.5 py-1 rounded-full bg-[#FAF7F2] hover:bg-[#F0E6D8] border border-[#E0D5C7] text-[#6B584D] transition-colors disabled:opacity-50 cursor-pointer"
                 >
@@ -1368,7 +1329,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={isCaminoLoading}
+                  disabled={quizLocked || isCaminoLoading}
                   onClick={() => handleSendChat('Where is the train station?')}
                   className="shrink-0 px-2.5 py-1 rounded-full bg-[#FAF7F2] hover:bg-[#F0E6D8] border border-[#E0D5C7] text-[#6B584D] transition-colors disabled:opacity-50 cursor-pointer"
                 >
@@ -1376,7 +1337,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={isCaminoLoading}
+                  disabled={quizLocked || isCaminoLoading}
                   onClick={() => handleSendChat('Explain Ser vs Estar simply')}
                   className="shrink-0 px-2.5 py-1 rounded-full bg-[#FAF7F2] hover:bg-[#F0E6D8] border border-[#E0D5C7] text-[#6B584D] transition-colors disabled:opacity-50 cursor-pointer"
                 >
@@ -1394,17 +1355,17 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
               >
                 <input
                   type="text"
-                  value={chatInput}
-                  disabled={isCaminoLoading}
+                  value={chatInput} aria-label="Ask Camino" maxLength={500}
+                  disabled={quizLocked} readOnly={isCaminoLoading}
                   onChange={(e) => setChatInput(e.target.value)}
                   placeholder={isCaminoLoading ? "Camino está respondiendo..." : "Ask Camino about Spanish, grammar or Spain..."}
-                  className="grow px-4 py-3 rounded-full bg-[#FAF7F2] border border-[#E0D5C7] text-xs sm:text-sm text-[#24140E] placeholder-[#9E8E81] focus:outline-none focus:border-[#E05615] transition-colors disabled:opacity-60"
+                  className="min-w-0 grow px-4 py-3 rounded-full bg-[#FAF7F2] border border-[#E0D5C7] text-xs sm:text-sm text-[#24140E] placeholder-[#9E8E81] focus:outline-none focus:border-[#E05615] transition-colors disabled:opacity-60"
                 />
                 <button
                   type="submit"
-                  disabled={isCaminoLoading || !chatInput.trim()}
+                  disabled={quizLocked || isCaminoLoading || !chatInput.trim()}
                   className="w-10 h-10 rounded-full bg-[#24140E] hover:bg-[#3D251A] disabled:opacity-40 text-white flex items-center justify-center transition-transform hover:scale-105 active:scale-95 shrink-0 shadow-sm"
-                  title="Enviar"
+                  title="Enviar" aria-label="Send message"
                 >
                   <Send className="w-4 h-4 ml-0.5" />
                 </button>

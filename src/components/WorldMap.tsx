@@ -1,3 +1,4 @@
+import { cityComplete, nextCityToStudy } from '../utils/courseProgress';
 import React, { useEffect, useRef, useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { ALL_CITIES } from '../data/citiesData';
@@ -6,6 +7,7 @@ import {
   Lock,
   CheckCircle2,
   MapPin,
+  ClipboardList,
   Trophy,
   ChevronRight,
   Compass,
@@ -21,36 +23,40 @@ interface WorldMapProps {
 }
 
 const CITY_LABEL_CONFIG: Record<string, { xOffset: string; yOffset: string }> = {
-  madrid: { xOffset: '0px', yOffset: '24px' },
-  toledo: { xOffset: '0px', yOffset: '24px' },
+  madrid: { xOffset: '52px', yOffset: '0px' },
+  toledo: { xOffset: '50px', yOffset: '0px' },
   salamanca: { xOffset: '-64px', yOffset: '0px' },
-  segovia: { xOffset: '0px', yOffset: '-28px' },
+  segovia: { xOffset: '0px', yOffset: '-32px' },
   sevilla: { xOffset: '-54px', yOffset: '4px' },
   granada: { xOffset: '56px', yOffset: '4px' },
-  cordoba: { xOffset: '0px', yOffset: '-28px' },
-  malaga: { xOffset: '0px', yOffset: '24px' },
+  cordoba: { xOffset: '0px', yOffset: '-32px' },
+  malaga: { xOffset: '0px', yOffset: '32px' },
   cadiz: { xOffset: '-52px', yOffset: '14px' },
   valencia: { xOffset: '56px', yOffset: '0px' },
   barcelona: { xOffset: '60px', yOffset: '0px' },
   zaragoza: { xOffset: '-58px', yOffset: '0px' },
   bilbao: { xOffset: '-50px', yOffset: '-16px' },
   'san-sebastian': { xOffset: '62px', yOffset: '-14px' },
-  santiago: { xOffset: '-74px', yOffset: '0px' }
+  santiago: { xOffset: '0px', yOffset: '-32px' }
 };
 
 export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival }) => {
   const { progress } = useGame();
 
-  // First unlocked city whose boss is not yet passed (frontier city), or last city if all 15 are completed
-  const currentCity =
-    ALL_CITIES.find(c => progress.unlockedCityIds.includes(c.id) && !progress.completedBosses[c.id]?.passed) ||
-    ALL_CITIES.find(c => progress.unlockedCityIds.includes(c.id)) ||
-    ALL_CITIES[0];
+  const currentCity = nextCityToStudy(ALL_CITIES, progress) ?? ALL_CITIES[0];
+  const unlockedCount = ALL_CITIES.filter(c => progress.unlockedCityIds.includes(c.id)).length;
 
   const [selectedCityId, setSelectedCityId] = useState<string>(currentCity.id);
   const [lockedNotice, setLockedNotice] = useState<string | null>(null);
   const [selectedModuleFilter, setSelectedModuleFilter] = useState<number | 'all'>('all');
+  const scrollRef = useRef<HTMLDivElement>(null);
   const lastAutoCityRef = useRef<string>(currentCity.id);
+
+  // Keep the next stop in view on small screens without scrolling the page.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollLeft = el.scrollWidth * currentCity.coordinates.x / 100 - el.clientWidth / 2;
+  }, [currentCity.id, currentCity.coordinates.x]);
 
   // Keep inspector synced when cloud progress loads or advances to a new frontier city
   useEffect(() => {
@@ -66,9 +72,9 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
 
   const getCityStatus = (cityId: string) => {
     const isUnlocked = progress.unlockedCityIds.includes(cityId);
-    const bossCompleted = Boolean(progress.completedBosses[cityId]?.passed);
-    const isCurrent = cityId === currentCity.id && !bossCompleted && isUnlocked;
     const city = ALL_CITIES.find(c => c.id === cityId);
+    const bossCompleted = Boolean(city && cityComplete(city, progress));
+    const isCurrent = cityId === currentCity.id && !bossCompleted && isUnlocked;
     let completedLevelsCount = 0;
     if (city) {
       completedLevelsCount = city.levels.filter(l => Boolean(progress.completedLevels[l.id])).length;
@@ -87,7 +93,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
       const prevCity = cityIdx > 0 ? ALL_CITIES[cityIdx - 1] : null;
       setLockedNotice(
         prevCity
-          ? `Completa ${prevCity.name} (10 niveles + Jefe) para desbloquear ${city.name}.`
+          ? `Completa ${prevCity.name} (${prevCity.levels.length} niveles + Jefe) para desbloquear ${city.name}.`
           : `${city.name} está bloqueada.`
       );
       return;
@@ -112,7 +118,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
 
   const moduleSummaries = [1, 2, 3, 4, 5].map(moduleIndex => {
     const cities = ALL_CITIES.filter(c => c.moduleIndex === moduleIndex);
-    const completed = cities.filter(c => Boolean(progress.completedBosses[c.id]?.passed)).length;
+    const completed = cities.filter(c => cityComplete(c, progress)).length;
     const unlocked = cities.filter(c => progress.unlockedCityIds.includes(c.id)).length;
     return { moduleIndex, cities, completed, unlocked };
   });
@@ -123,35 +129,35 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
     : ALL_CITIES.filter(c => c.moduleIndex === selectedModuleFilter);
 
   return (
-    <div className="min-h-[calc(100vh-68px)] p-4 sm:p-6 max-w-7xl mx-auto flex flex-col gap-6 text-[#24140E]">
+    <div className="w-full min-w-0 min-h-[calc(100vh-68px)] p-4 sm:p-6 max-w-7xl mx-auto flex flex-col gap-6 text-(--ink)">
       <section className="map-intro" aria-labelledby="map-title">
         <div>
-          <p className="course-label"><Compass size={17} /> Spanish A1 <span /> 15 cities</p>
+          <p className="course-label"><Compass size={17} /> Spanish A1 <span /> {ALL_CITIES.length} cities</p>
           <h1 id="map-title">Explore Spain</h1>
           <p className="trip-copy">Start in Madrid. Finish each city’s lessons and boss mission to unlock the next stop on your way to <strong>La Gran Fiesta</strong>.</p>
           <ul className="map-totals">
             <li><Zap />{progress.stats.xp.toLocaleString()} XP</li>
             <li><Coins />{progress.stats.coins.toLocaleString()} Coins (Monedas)</li>
-            <li><Trophy />{completedBossesCount} / 15 Bosses (Jefes)</li>
-            <li><Flag />{progress.unlockedCityIds.length} / 15 Cities (Ciudades)</li>
+            <li><Trophy />{completedBossesCount} / {ALL_CITIES.length} Bosses (Jefes)</li>
+            <li><Flag />{unlockedCount} / {ALL_CITIES.length} Cities (Ciudades)</li>
           </ul>
         </div>
         <img src="/game-art/postcard-barcelona.webp" alt="" />
       </section>
 
       {/* Main Map Presentation */}
-      <div className="map-board relative flex flex-col gap-4">
+      <div className="map-board min-w-0 relative flex flex-col gap-4">
         {/* Map Header & Legend */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EADFCF]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-(--line)">
           <div className="flex items-center space-x-2.5">
-            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-300 shadow-xs">
-              <MapPin className="w-4 h-4 text-[#E05615]" />
+            <div className="w-9 h-9 rounded-xl bg-[#eef6fa] text-(--sea) flex items-center justify-center border border-[#c8d5d9] shadow-xs">
+              <MapPin className="w-4 h-4 text-(--accent)" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-black text-[#24140E] font-serif">
-                Iberian Peninsula Route (Ruta Real)
+              <h2 className="text-base sm:text-lg font-black text-(--ink) font-serif">
+                Your route through Spain
               </h2>
-              <p className="text-xs text-[#7A6B60] font-medium">15 cities connected across 5 syllabus modules</p>
+              <p className="text-xs text-(--muted) font-medium">{ALL_CITIES.length} cities connected across 5 syllabus modules</p>
             </div>
           </div>
 
@@ -167,12 +173,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
               </span>
               <span>Current (Actual)</span>
             </span>
-            <span className="flex items-center space-x-1.5 text-[#B45309]">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-xs" />
+            <span className="flex items-center space-x-1.5 text-(--sea)">
+              <span className="w-2.5 h-2.5 rounded-full bg-(--sea) shadow-xs" />
               <span>Available (Disponible)</span>
             </span>
-            <span className="flex items-center space-x-1.5 text-[#8C7A6B]">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#D5C7B7]" />
+            <span className="flex items-center space-x-1.5 text-(--muted)">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#a2b7bd]" />
               <span>Locked (Bloqueada)</span>
             </span>
           </div>
@@ -191,7 +197,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                 onClick={() => {
                   const nextFilter = selectedModuleFilter === mod.moduleIndex ? 'all' : mod.moduleIndex;
                   setSelectedModuleFilter(nextFilter);
-                  const firstTarget = mod.cities.find(c => progress.unlockedCityIds.includes(c.id)) || mod.cities[0];
+                  setLockedNotice(null);
+                  const firstTarget = nextCityToStudy(mod.cities, progress) || mod.cities[0];
                   if (firstTarget) setSelectedCityId(firstTarget.id);
                 }}
                 className={`px-3 py-2 rounded-2xl border text-left transition-all cursor-pointer ${
@@ -200,13 +207,13 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                     : isModuleComplete
                     ? 'bg-emerald-50/70 border-emerald-200 hover:border-emerald-300'
                     : isModuleStarted
-                    ? 'bg-[#FAF7F2] border-[#EADFCF] hover:border-amber-300'
-                    : 'bg-[#FAF7F2]/60 border-[#EADFCF] opacity-70'
+                    ? 'bg-[#FAF7F2] border-(--line) hover:border-amber-300'
+                    : 'bg-[#FAF7F2]/60 border-(--line) opacity-70'
                 }`}
               >
                 <div className="flex items-center justify-between text-[11px] font-black">
-                  <span className="text-[#24140E]">Module {mod.moduleIndex}</span>
-                  <span className={isModuleComplete ? 'text-emerald-700' : 'text-[#B45309]'}>
+                  <span className="text-(--ink)">Module {mod.moduleIndex}</span>
+                  <span className={isModuleComplete ? 'text-emerald-700' : 'text-(--sea)'}>
                     {mod.completed}/{mod.cities.length}
                   </span>
                 </div>
@@ -223,29 +230,22 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
           })}
         </div>
 
-        <div className="map-scroll" role="region" aria-label="Spain map" tabIndex={0}>
-        <div className="world-map-scene relative w-full aspect-[16/9] rounded-2xl overflow-hidden flex items-center justify-center select-none bg-sky-950">
+        <div ref={scrollRef} className="map-scroll" role="region" aria-label="Spain map" tabIndex={0}>
+        <div className="world-map-scene relative w-full aspect-[16/9] rounded-2xl overflow-hidden flex items-center justify-center select-none">
           <img 
-            src="/game-art/spain-anime-map.webp" 
-            alt="Interactive adventure map of Spain showing 15 A1 Spanish learning cities" 
-            width={1376}
-            height={768}
+            src="/game-art/spain-route.svg"
+            alt=""
+            width={1000}
+            height={563}
             className="absolute inset-0 h-full w-full object-cover" 
             draggable={false} 
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-sky-300/10 pointer-events-none" />
-
           {/* Connecting Travel Trails SVG */}
           <svg
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
             className="absolute inset-0 w-full h-full pointer-events-none z-10"
           >
-            <defs>
-              <filter id="trailGlow" x="-20%" y="-20%" width="140%" height="140%">
-                <feDropShadow dx="0" dy="1" stdDeviation="1" floodColor="#000000" floodOpacity="0.8" />
-              </filter>
-            </defs>
             {ALL_CITIES.map((city, idx) => {
               if (idx === ALL_CITIES.length - 1) return null;
               const nextCity = ALL_CITIES[idx + 1];
@@ -257,11 +257,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                   y1={city.coordinates.y}
                   x2={nextCity.coordinates.x}
                   y2={nextCity.coordinates.y}
-                  stroke={isUnlocked ? '#fef08a' : '#94a3b8'}
-                  strokeWidth={isUnlocked ? '0.75' : '0.45'}
+                  stroke={isUnlocked ? '#c93d17' : '#608395'}
+                  strokeWidth={isUnlocked ? '0.49' : '0.27'}
                   strokeDasharray={isUnlocked ? '1.2 0.8' : '0.8 1.2'}
                   strokeLinecap="round"
-                  filter="url(#trailGlow)"
+
                   className={isUnlocked ? 'transition-all duration-700' : 'opacity-60'}
                 />
               );
@@ -271,11 +271,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
             <path
               d="M 68 55 Q 76 56 85 53.5"
               fill="none"
-              stroke={all15BossesCompleted ? '#fbbf24' : '#cbd5e1'}
-              strokeWidth={all15BossesCompleted ? '0.85' : '0.55'}
+              stroke={all15BossesCompleted ? '#c93d17' : '#07699e'}
+              strokeWidth={all15BossesCompleted ? '0.49' : '0.27'}
               strokeDasharray="1.2 0.8"
               strokeLinecap="round"
-              filter="url(#trailGlow)"
+
               className={all15BossesCompleted ? 'opacity-95 transition-all duration-700' : 'opacity-65'}
             />
           </svg>
@@ -309,7 +309,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                   {isCurrent && (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-[#E05615]/45 animate-ping"
+                      className="pointer-events-none absolute w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-(--accent)/20"
                     />
                   )}
 
@@ -319,32 +319,32 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                     onClick={() => handleCityInteraction(city, true)}
                     onMouseEnter={() => {
                       setSelectedCityId(city.id);
-                      if (isUnlocked) setLockedNotice(null);
+                      if (selectedCityId !== city.id) setLockedNotice(null);
                     }}
-                    aria-label={`${city.name} — ${stateLabel} (${completedLevelsCount}/10 niveles)`}
-                    aria-disabled={!isUnlocked}
+                    aria-label={`${city.name} — ${stateLabel} (${completedLevelsCount}/${city.levels.length} niveles)`}
+                    aria-description={isUnlocked ? 'Open city' : 'Show unlock requirements'}
                     className={`group relative flex items-center justify-center min-w-[32px] min-h-[32px] sm:min-w-[38px] sm:min-h-[38px] focus:outline-none transition-all duration-300 ${
-                      !isUnlocked ? 'cursor-not-allowed opacity-75 grayscale-[25%]' : 'cursor-pointer hover:scale-120'
+                      !isUnlocked ? 'cursor-help ' : 'cursor-pointer hover:scale-120'
                     }`}
-                    title={`${city.name} • ${stateLabel} (${completedLevelsCount}/10 niveles)`}
+                    title={`${city.name} • ${stateLabel} (${completedLevelsCount}/${city.levels.length} niveles)`}
                   >
                     <div
-                      className={`w-7 h-7 sm:w-9 sm:h-9 rounded-full flex items-center justify-center font-black text-xs sm:text-sm shadow-xl border-2 transition-all ${
+                      className={`w-7 h-7 sm:w-9 sm:h-9 rounded-full flex items-center justify-center font-black text-xs sm:text-sm shadow-md border-2 transition-all ${
                         bossCompleted
-                          ? 'bg-gradient-to-tr from-emerald-600 to-teal-400 border-white text-white shadow-emerald-500/50'
+                          ? 'bg-emerald-700 border-white text-white'
                           : isCurrent
-                          ? 'bg-gradient-to-tr from-[#E05615] via-amber-500 to-yellow-300 border-white text-white shadow-orange-500/70 ring-2 ring-amber-200'
+                          ? 'bg-(--accent) border-white text-white'
                           : isUnlocked
-                          ? 'bg-gradient-to-tr from-amber-400 to-yellow-300 border-white text-slate-950 font-black shadow-amber-500/60 ring-2 ring-amber-300/80'
-                          : 'bg-slate-800/90 border-slate-500 text-slate-400 shadow-black/60'
-                      } ${isSelected ? 'ring-4 ring-amber-300 scale-110' : ''}`}
+                          ? 'bg-(--sea) border-white text-white'
+                          : 'bg-(--paper) border-[#a2b7bd] text-(--ink)'
+                      } ${isSelected ? 'ring-2 ring-(--ink) scale-105' : ''}`}
                     >
                       {bossCompleted ? (
                         <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white" />
                       ) : isUnlocked ? (
                         <span>{city.number}</span>
                       ) : (
-                        <Lock className="w-3 h-3 text-slate-400" />
+                        <Lock className="w-3.5 h-3.5" />
                       )}
                     </div>
                   </button>
@@ -355,7 +355,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                       position: 'absolute',
                       transform: `translate(${offset.xOffset}, ${offset.yOffset})`
                     }}
-                    className={`pointer-events-none px-2 py-0.5 rounded-full text-[9px] sm:text-[11px] font-black border shadow-lg whitespace-nowrap backdrop-blur-md transition-all ${
+                    className={`pointer-events-none px-2 py-0.5 rounded-full text-[9px] sm:text-[11px] font-black border shadow-xs whitespace-nowrap transition-all ${
                       isSelected || isCurrent
                         ? 'inline-flex'
                         : isUnlocked
@@ -363,12 +363,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                         : 'hidden md:inline-flex'
                     } ${
                       isSelected
-                        ? 'bg-amber-400 text-slate-950 border-white scale-110 z-30'
+                        ? 'bg-(--ink) text-white border-white z-30'
                         : isCurrent
-                        ? 'bg-[#E05615] text-white border-amber-200 z-25'
+                        ? 'bg-(--accent) text-white border-white z-25'
                         : isUnlocked
-                        ? 'bg-slate-950/85 text-amber-200 border-amber-400/50'
-                        : 'bg-slate-950/70 text-slate-300 border-slate-700/60'
+                        ? 'bg-(--sea) text-white border-white'
+                        : 'bg-(--paper) text-(--ink) border-[#c8d5d9]'
                     }`}
                   >
                     {city.name}
@@ -378,7 +378,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
             );
           })}
 
-          {/* La Gran Fiesta Landmark on Balearic Islands */}
+          {/* Assignments on the Balearic Islands */}
           <div
             style={{
               position: 'absolute',
@@ -391,17 +391,15 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
             <div className="relative flex flex-col items-center">
               <button
                 onClick={onOpenFestival}
+                aria-label="Assignments and worksheets"
                 className="group relative flex items-center justify-center hover:scale-115 transition-transform"
                 title="Assignments & Worksheets (Tareas y Pruebas)"
               >
-                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-gradient-to-tr from-amber-300 via-orange-500 to-yellow-300 p-0.5 shadow-2xl glow-gold flex items-center justify-center border-2 border-white animate-pulse">
-                  <div className="w-full h-full bg-[#7a1f26] rounded-full flex items-center justify-center text-xl sm:text-2xl">
-                    📝
-                  </div>
-                </div>
+                <span className="grid place-items-center size-10 rounded-full bg-(--ink) text-white border-2 border-white shadow-md">
+                  <ClipboardList size={19} />
+                </span>
               </button>
-              
-              <div className="mt-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-[9px] sm:text-[11px] shadow-lg border-2 border-white whitespace-nowrap pointer-events-none">
+              <div className="mt-1 px-2 py-0.5 rounded-full bg-(--ink) text-white font-bold text-[11px] pointer-events-none">
                 Assignments
               </div>
             </div>
@@ -410,7 +408,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
 
         </div>
         {/* Selected City Quick Inspector Card */}
-        <div className="p-5 rounded-2xl bg-[#eef6fa] flex flex-wrap items-center justify-between gap-4 text-[#24140E]">
+        <div className="p-5 rounded-2xl bg-[#eef6fa] flex flex-wrap items-center justify-between gap-4 text-(--ink)">
           <div className="flex items-center space-x-4">
             <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-xl font-black shadow-xs border-2 shrink-0 ${
               activeStatus.bossCompleted
@@ -419,14 +417,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                 ? 'bg-[#E05615] border-amber-300 text-white'
                 : activeStatus.isUnlocked
                 ? 'bg-amber-100 border-amber-400 text-amber-900'
-                : 'bg-[#EADFCF] border-[#D5C7B7] text-[#7A6B60]'
+                : 'bg-[#EADFCF] border-[#D5C7B7] text-(--muted)'
             }`}>
               {activeStatus.bossCompleted ? '✓' : selectedCityInfo.number}
             </div>
 
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-lg sm:text-xl font-black text-[#24140E] font-serif">{selectedCityInfo.name}</h3>
+                <h3 className="text-lg sm:text-xl font-black text-(--ink) font-serif">{selectedCityInfo.name}</h3>
                 <span className={`text-[10px] px-2 py-0.5 rounded-full border font-black ${getModuleBadgeColor(selectedCityInfo.moduleIndex)}`}>
                   Módulo {selectedCityInfo.moduleIndex}
                 </span>
@@ -435,13 +433,13 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                     Actual
                   </span>
                 )}
-                <span className="text-xs text-[#7A6B60] font-medium">• {selectedCityInfo.region}</span>
+                <span className="text-xs text-(--muted) font-medium">• {selectedCityInfo.region}</span>
               </div>
-              <p className="text-xs text-[#B45309] font-bold mt-0.5">
+              <p className="text-xs text-(--sea) font-bold mt-0.5">
                 🏛️ {selectedCityInfo.landmark}
               </p>
               <p className="text-xs text-[#6B584D] mt-0.5 font-medium">
-                {activeStatus.completedLevelsCount} / 10 niveles completados • {activeStatus.bossCompleted ? '👑 Jefe superado' : '⚔️ Jefe pendiente'}
+                {activeStatus.completedLevelsCount} / {selectedCityInfo.levels.length} niveles completados • {activeStatus.bossCompleted ? '👑 Jefe superado' : '⚔️ Jefe pendiente'}
               </p>
               {lockedNotice && !activeStatus.isUnlocked && (
                 <p role="status" className="text-xs text-[#C2410C] font-bold mt-1">
@@ -456,14 +454,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                 <button
                   type="button"
                   onClick={() => onSelectCity(selectedCityInfo.id)}
-                  className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#E05615] via-[#EA580C] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] text-white font-black text-sm shadow-md transition-transform hover:scale-105 active:scale-95 flex items-center space-x-2 cursor-pointer"
+                  className="px-6 py-2.5 rounded-full bg-(--accent) hover:bg-[#a33114] text-white font-black text-sm shadow-md transition-transform hover:scale-105 active:scale-95 flex items-center space-x-2 cursor-pointer"
                 >
                   <span>Explore {selectedCityInfo.name} (Explorar)</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
-                <div className="px-4 py-2 rounded-full bg-white border border-[#E0D5C7] text-[#7A6B60] text-xs font-bold flex items-center space-x-1.5 shadow-xs">
-                  <Lock className="w-3.5 h-3.5 text-[#8C7A6B]" />
+                <div className="px-4 py-2 rounded-full bg-white border border-[#E0D5C7] text-(--muted) text-xs font-bold flex items-center space-x-1.5 shadow-xs">
+                  <Lock className="w-3.5 h-3.5 text-[#665548]" />
                   <span>Complete the previous city to unlock</span>
                 </div>
             )}
@@ -471,26 +469,26 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
         </div>
 
         {/* Bottom Destination Banner */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-[#FFF8EE] via-[#FFF3E8] to-[#FFE8D6] border-2 border-amber-300 flex flex-wrap items-center justify-between gap-3 shadow-sm text-[#24140E]">
+        <div className="p-4 sm:p-5 rounded-3xl bg-(--paper) border border-(--line) flex flex-wrap items-center justify-between gap-3 shadow-sm text-(--ink)">
           <div className="flex items-center space-x-3">
             <span className="text-2xl">📝</span>
             <div>
-              <p className="text-sm sm:text-base font-black text-[#24140E] font-serif">
+              <p className="text-sm sm:text-base font-black text-(--ink) font-serif">
                 {all15BossesCompleted
                   ? '¡La Gran Fiesta Desbloqueada! • Assignments & Final Milestone'
                   : 'Assignments & Worksheets (Tareas y Exámenes)'}
               </p>
               <p className="text-xs text-[#6B584D] font-medium">
                 {all15BossesCompleted
-                  ? 'You have completed all 15 cities! Check your active assignments and surprise tests.'
-                  : `Progress: ${completedBossesCount} of 15 bosses defeated • ${15 - completedBossesCount} remaining to complete La Gran Fiesta.`}
+                  ? `You have completed all ${ALL_CITIES.length} cities! Check your active assignments and surprise tests.`
+                  : `Progress: ${completedBossesCount} of ${ALL_CITIES.length} bosses defeated • ${ALL_CITIES.length - completedBossesCount} remaining to complete La Gran Fiesta.`}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onOpenFestival}
-            className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#E05615] via-[#EA580C] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] text-white font-black text-xs sm:text-sm shadow-md transition-all flex items-center space-x-1.5 cursor-pointer"
+            className="px-6 py-2.5 rounded-full bg-(--accent) hover:bg-[#a33114] text-white font-black text-xs sm:text-sm shadow-md transition-all flex items-center space-x-1.5 cursor-pointer"
           >
             <span>Open Assignments</span>
             <ChevronRight className="w-4 h-4" />
@@ -499,12 +497,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
       </div>
 
       {/* 15 Cities Chronological Itinerary Rail */}
-      <div className="p-5 sm:p-6 rounded-3xl bg-white border-2 border-[#EADFCF] shadow-sm space-y-4 text-[#24140E]">
+      <div className="p-5 sm:p-6 rounded-3xl bg-white border-2 border-(--line) shadow-sm space-y-4 text-(--ink)">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base sm:text-lg font-black text-[#24140E] font-serif flex flex-wrap items-center gap-2">
-            <span>Full Traveler Itinerary (15 Cities)</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-100 text-[#B45309] border border-amber-300 font-black">
-              {progress.unlockedCityIds.length} / 15 Unlocked
+          <h3 className="text-base sm:text-lg font-black text-(--ink) font-serif flex flex-wrap items-center gap-2">
+            <span>Full Traveler Itinerary ({ALL_CITIES.length} Cities)</span>
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-100 text-(--sea) border border-amber-300 font-black">
+              {unlockedCount} / {ALL_CITIES.length} Unlocked
             </span>
           </h3>
           <div className="flex items-center gap-2">
@@ -512,12 +510,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
               <button
                 type="button"
                 onClick={() => setSelectedModuleFilter('all')}
-                className="text-xs px-2.5 py-1 rounded-full bg-[#FAF7F2] border border-[#EADFCF] text-[#E05615] font-bold hover:bg-[#F2ECE1] cursor-pointer"
+                className="text-xs px-2.5 py-1 rounded-full bg-[#FAF7F2] border border-(--line) text-(--accent) font-bold hover:bg-[#F2ECE1] cursor-pointer"
               >
-                Show All (15)
+                Show All ({ALL_CITIES.length})
               </button>
             )}
-            <span className="text-xs text-[#7A6B60] font-medium">Click any city to inspect or enter</span>
+            <span className="text-xs text-(--muted) font-medium">Click any city to inspect or enter</span>
           </div>
         </div>
 
@@ -530,15 +528,15 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                 key={city.id}
                 type="button"
                 onClick={() => handleCityInteraction(city, true)}
-                aria-disabled={!isUnlocked}
+                aria-description={isUnlocked ? 'Open city' : 'Show unlock requirements'}
                 className={`p-3.5 rounded-2xl border-2 text-left transition-all flex flex-col justify-between ${
                   isSelected
                     ? 'bg-[#FFF8EE] border-[#E05615] ring-2 ring-orange-300/40 shadow-sm scale-102'
                     : isCurrent
-                    ? 'bg-[#FFF8EE]/70 border-amber-400 hover:border-[#E05615] text-[#24140E] shadow-xs cursor-pointer'
+                    ? 'bg-[#FFF8EE]/70 border-amber-400 hover:border-[#E05615] text-(--ink) shadow-xs cursor-pointer'
                     : isUnlocked
-                    ? 'bg-white hover:bg-[#FFFDF9] border-[#E8DFD5] hover:border-amber-400 text-[#24140E] shadow-xs cursor-pointer'
-                    : 'bg-[#FAF7F2]/90 border-[#E0D5C7] text-[#8C7A6B] opacity-75 cursor-not-allowed'
+                    ? 'bg-white hover:bg-[#FFFDF9] border-[#E8DFD5] hover:border-amber-400 text-(--ink) shadow-xs cursor-pointer'
+                    : 'bg-[#FAF7F2]/90 border-[#E0D5C7] text-[#665548] cursor-help'
                 }`}
               >
                 <div className="flex items-center justify-between mb-1.5">
@@ -548,8 +546,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                       : isCurrent
                       ? 'bg-[#E05615] text-white'
                       : isUnlocked
-                      ? 'bg-amber-100 text-[#B45309] border border-amber-300'
-                      : 'bg-[#EADFCF] text-[#7A6B60]'
+                      ? 'bg-amber-100 text-(--sea) border border-amber-300'
+                      : 'bg-[#EADFCF] text-[#37465a]'
                   }`}>
                     {bossCompleted ? '✓' : city.number}
                   </span>
@@ -565,12 +563,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
                   </div>
                 </div>
                 <div>
-                  <p className="text-xs font-black text-[#24140E] truncate font-serif">{city.name}</p>
-                  <p className="text-[10px] text-[#7A6B60] truncate font-medium">{city.landmark.split('&')[0]}</p>
+                  <p className="text-xs font-black text-(--ink) truncate font-serif">{city.name}</p>
+                  <p className="text-[10px] text-(--muted) truncate font-medium">{city.landmark.split('&')[0]}</p>
                 </div>
-                <div className="mt-2 pt-1.5 border-t border-[#F2ECE1] text-[10px] font-bold flex items-center justify-between text-[#B45309]">
-                  <span>{completedLevelsCount}/10 niveles</span>
-                  {!isUnlocked && <Lock className="w-3 h-3 text-[#8C7A6B]" />}
+                <div className="mt-2 pt-1.5 border-t border-[#F2ECE1] text-[10px] font-bold flex items-center justify-between text-(--sea)">
+                  <span>{completedLevelsCount}/{city.levels.length} niveles</span>
+                  {!isUnlocked && <Lock className="w-3 h-3 text-[#665548]" />}
                 </div>
               </button>
             );

@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { Mail, Lock, Eye, EyeOff, User, ArrowRight, AlertCircle, CheckCircle2, ChevronDown, Globe2, BookOpen, LoaderCircle } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, User, ArrowRight, AlertCircle, CheckCircle2, ChevronDown, Globe2, LoaderCircle } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { sanitizeEmail, sanitizePassword, sanitizeUsername } from '../utils/securitySanitizer';
 
-import { Postcards } from './Postcards';
 import './auth.css';
 
 interface AuthScreenProps {
@@ -27,6 +26,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setSuccessMsg(null);
     setLoading(true);
@@ -83,7 +83,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <main className="entry" lang={spanish ? 'es' : 'en'}>
-      <Postcards spanish={spanish} />
+      <img className="entry-scene" src="/game-art/postcard-sevilla.webp" alt="" fetchPriority="high" />
       <header className="entry-header">
         <div className="aventura-brand" translate="no">
           <img src="/favicon.svg" width="44" height="41" alt="" />
@@ -104,16 +104,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <section className="entry-panel" aria-labelledby="entry-title">
         <h1 id="entry-title">
           {login ? t('Welcome back', '¡Hola de nuevo!') : t('Create account', 'Crea tu cuenta')}
-          <svg viewBox="0 0 36 38" aria-hidden="true">
-            <path d="M2 19Q4 1 10 2Q14 4 2 19M10 24Q26 6 29 12Q32 17 10 24M13 31Q36 27 35 34Q33 38 13 31" />
-          </svg>
         </h1>
-        <p className="entry-intro">
-          {login
-            ? t('Sign in to continue your Spanish adventure.', 'Inicia sesión para continuar tu aventura española.')
-            : t('Learn Spanish as you explore 15 cities in Spain.', 'Aprende español mientras exploras 15 ciudades de España.')}
-        </p>
-
         {error && <p role="alert" className="entry-message"><AlertCircle size={18} />{error}</p>}
         {successMsg && <p role="status" className="entry-message success"><CheckCircle2 size={18} />{successMsg}</p>}
 
@@ -168,7 +159,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </form>
         <p className="entry-switch">
           {login ? t('New here?', '¿Es tu primera vez?') : t('Already have an account?', '¿Ya tienes una cuenta?')}{' '}
-          <button type="button" onClick={() => {
+          <button type="button" disabled={loading} onClick={() => {
+            setPassword('');
+            setShowPassword(false);
             setError(null);
             setSuccessMsg(null);
             onSwitchMode(login ? 'register' : 'login');
@@ -176,30 +169,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             {login ? t('Create an account', 'Crea una cuenta') : t('Sign in', 'Inicia sesión')}
           </button>
         </p>
-        {!login && <p className="entry-sync">{t('Your progress syncs across devices.', 'Tu progreso se sincroniza entre dispositivos.')}</p>}
       </section>
 
-      <nav className="entry-links" aria-label={t('Course Resources', 'Recursos del curso')}>
-        <details onKeyDown={e => {
-          if (e.key === 'Escape') {
-            e.currentTarget.open = false;
-            e.currentTarget.querySelector('summary')?.focus();
-          }
-        }} onBlur={e => {
-          if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
-        }}>
-          <summary><BookOpen size={16} />{t('Resources', 'Recursos')}<ChevronDown size={14} /></summary>
-          <div>
-            <a href="/map">{t('Spain map', 'Mapa de España')}</a>
-            <a href="/syllabus">{t('A1 syllabus', 'Temario A1')}</a>
-            <a href="/verbs">{t('Verbs', 'Verbos')}</a>
-            <a href="/vocabulary">{t('Vocabulary', 'Vocabulario')}</a>
-            <a href="/quiz">{t('Quizzes', 'Pruebas')}</a>
-          </div>
-        </details>
-        <a href="/guide">{t('Study guide', 'Guía')}</a>
-        <a href="/about">{t('About', 'Acerca de')}</a>
-        <a href="/faq">{t('FAQ', 'Preguntas')}</a>
+      <nav className="entry-links" aria-label={t('Help and policies', 'Ayuda y políticas')}>
+        <a href="/faq">{t('Help', 'Ayuda')}</a>
+        <a href="/privacy">{t('Privacy', 'Privacidad')}</a>
+        <a href="/terms">{t('Terms', 'Condiciones')}</a>
+        <a href="/cookies">Cookies</a>
       </nav>
     </main>
   );

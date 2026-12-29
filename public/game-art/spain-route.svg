@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 562.5" fill="none">
+  <title>Iberian Peninsula and the Balearic Islands</title>
+  <defs>
+    <pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse">
+      <path d="M0 50V0H50" stroke="#8cbac9" stroke-opacity=".35" stroke-width="1.3"/>
+    </pattern>
+    <path id="coast" d="M222 159l-8-9 10-8-13-6 7-10-13-4 9-11-15-9 12-16 20-4 6-14 35-12 15 12 29 2 21 9 34-4 22 9 27-2 18 8 37-6 18 8 22-5 27 7 26-7 32-4 12 10 21 5 19 10 29 3 26 11 21-2 24 6 21-5 24 6 18-4 18 7 32-4 12 16-7 9 5 5-24 25-28 12-23 17-25 5-18 15-19 3-9 16-13 3-18 25-14 28 2 18 23 22-8 9-10 2-9 15-22 5-14 27-32 5-16 13-21 21-15 24-41 10-28-4-32 7-24 2-25 9-21-2-12 8-28 3-27 15-14 12-20-8-13-17-11-11-11-22-24-10-32 4-6-14 11-8 1-14 12-15-5-15 10-9-6-13-13-3 9-13 8-5-2-14 18-12-7-14 1-12 12-12-8-14L251 245 260 214 249 199 261 178 246 162Z"/>
+    <clipPath id="land"><use href="#coast"/></clipPath>
+    <g id="ridge" stroke="#94aca5" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.5">
+      <path d="M0 14 9 2l7 9 8-11 11 14m-17-6 4 2 4-3 4 1M6 7l4 1 2-2"/>
+    </g>
+    <g id="waves" stroke="#80b2c5" stroke-width="1.5" stroke-linecap="round">
+      <path d="M0 0q6 5 12 0 6 5 12 0 6 5 12 0M6 7q6 5 12 0 6 5 12 0"/>
+    </g>
+  </defs>
+  <path fill="#dceff4" d="M0 0h1000v563H0z"/>
+  <path fill="url(#grid)" d="M0 0h1000v563H0z"/>
+  <g fill="#e8efea" stroke="#a9c4ca" stroke-width="1.5">
+    <path d="M575-4q11 32 10 57l-8 32 85 72 171 5 14-36-5-25 16-19 20-7 35-20 42 11 25-12 24 3V-4Z"/>
+    <path d="M334 565l10-13 40-14 19-4 17 5 32-7 26 8 54-12 37 4 44-17 19 9 67-13 20 6 59-7 43-19 43-8 68-15 72 3v95Z"/>
+  </g>
+  <use href="#coast" stroke="#fff" stroke-width="10" opacity=".65" stroke-linejoin="round"/>
+  <g fill="#fff9e9" stroke="#86acb3" stroke-linejoin="round" stroke-width="1.7">
+    <use href="#coast"/>
+    <path d="M811 310l12-14 23-11 11 3 9 10-4 9-11-3-12 12-9-6-12 6ZM884 268l15 3 12 8-16-1ZM784 331l-8 13-11-3 9-10Z"/>
+  </g>
+  <g stroke="#adbcb0" stroke-width="1.4" stroke-dasharray="4 4">
+    <path clip-path="url(#land)" fill="#e7ede5" d="M170 157L245 161 265 168 286 174 302 169 317 184 320 209 303 217 306 245 288 258 298 278 281 296 287 318 273 331 280 354 261 371 267 393 252 402 261 416 247 465 170 480Z"/>
+    <path d="M587 88l64 28 43 2 29 11 32-4 36 9 31-4"/>
+  </g>
+  <use href="#coast" stroke="#86acb3" stroke-width="1.7"/>
+  <g stroke="#b1d7df" stroke-width="2" stroke-linecap="round">
+    <path d="M550 133q10 20 29 20t42 33 32 19 55 41M311 201q66-23 104 1t119-12M287 312q23-24 55-21t49-10 44 3 54 14 75-18M310 451q35-4 67-32t77-18 68-4"/>
+  </g>
+  <g>
+    <use href="#ridge" x="327" y="107"/><use href="#ridge" x="373" y="115"/>
+    <use href="#ridge" x="700" y="149"/><use href="#ridge" x="742" y="154"/>
+    <use href="#ridge" x="503" y="451"/><use href="#ridge" x="537" y="438"/>
+    <use href="#ridge" x="356" y="331"/><use href="#ridge" x="397" y="322"/>
+    <use href="#waves" x="93" y="148"/><use href="#waves" x="159" y="382"/>
+    <use href="#waves" x="923" y="205"/><use href="#waves" x="725" y="377"/>
+  </g>
+  <g fill="#396882" font-family="Georgia,serif" font-size="15" font-style="italic" text-anchor="middle" letter-spacing="1">
+    <text x="108" y="266">Océano</text><text x="108" y="285">Atlántico</text>
+    <text x="792" y="423" transform="rotate(-9 792 423)">Mar Mediterráneo</text>
+    <text x="395" y="42">Mar Cantábrico</text>
+  </g>
+  <g transform="translate(82 470)" stroke="#285672">
+    <circle r="30"/><circle r="24" stroke-dasharray="1 3"/>
+    <path d="M-36 0-5-5 0-36 5-5 36 0 5 5 0 36-5 5Z" fill="white"/>
+    <path fill="#285672" d="M0 0 36 0 5 5ZM0 0V36L-5 5ZM0 0H-36L-5-5Z"/>
+    <path fill="#c93d17" stroke="none" d="M0 0V-36L5-5Z"/>
+    <text y="-43" fill="#122f46" stroke="none" text-anchor="middle" font-family="Georgia,serif" font-size="14">N</text>
+  </g>
+</svg>

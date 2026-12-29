@@ -13,7 +13,7 @@ The curriculum aligns with the academic **BAESP101 Spanish Level I** syllabus (1
    - Customizable traveler avatar (skin tone, hairstyle, outfit, accessories, name) with guided interactive tutorial.
 2. **Journey Hub & Illustrated World Map (`JourneyHub`, `WorldMap`, `CityScreen`)**
    - Interactive Iberian peninsula map with 15 sequential cities plus **La Gran Fiesta** capstone experience.
-   - Per-city **Winding Road** (`Adventure3DScene` + 10 graded level nodes) and **Curriculum Matrix** view toggle, tier previews (`LevelDetailsModal`), and progression sync.
+   - Per-city **Path** and **Levels** view toggle, tier previews (`LevelDetailsModal`), and progression sync.
 3. **Interactive Question Engine (`LevelModal`, `BossMissionModal`, `CityUnlockModal`)**
    - Supports multiple-choice, fill-in-the-blank (with on-screen Spanish accent bar `á é í ó ú ñ ¿ ¡`), word ordering, interactive dialogues, listening, speaking, and true/false questions.
    - **Teacher Question Fidelity & Keywords**: Teacher-published questions and keywords are delivered verbatim; when no teacher keywords exist on a question, the hint button shows `"No keyword provided by teacher (No coins deducted)"` and blocks any coin deduction.
@@ -97,10 +97,10 @@ All server state updates in `PUT /api/player` verify HMAC-signed session cookies
 
 ## Tech Stack & Project Structure
 
-- **Frontend**: React 19, TypeScript, Vite 8 (MPA HTML entries for `/`, `/learn`, `/map`, `/verbs`, `/vocabulary`, `/quiz`, `/settings`, `/admin`, `/admin/login`, `/admin/dashboard`), Tailwind CSS v4, Three.js, Lucide React, Canvas Confetti
+- **Frontend**: React 19, TypeScript, Vite 8 (MPA HTML entries for `/`, `/learn`, `/map`, `/verbs`, `/vocabulary`, `/quiz`, `/settings`, `/admin`, `/admin/login`, `/admin/dashboard`), Tailwind CSS v4, Lucide React, Canvas Confetti
 - **Backend / Serverless**: Vercel serverless functions under [api/](api/), proxied locally during `npm run dev` via [vite.config.ts](vite.config.ts)
 - **Database & Edge**: Supabase PostgreSQL (strict `service_role` RLS in [supabase/schema.sql](supabase/schema.sql), [supabase/admin_rls.sql](supabase/admin_rls.sql), and [supabase/admin_role_and_audit.sql](supabase/admin_role_and_audit.sql)) + Supabase Edge Function [assess-pronunciation](supabase/functions/assess-pronunciation/index.ts)
-- **Local Visual Assets**: `public/game-art/` (`guide-carmen.webp`, `madrid-plaza.webp`, `sevilla-fiesta.webp`, `sevilla-landmark.webp`, `spain-anime-map.webp`, `spain-map.webp`, `spain-sunset.webp`, `spanish-cafe.webp`) + static public pages (`public/about/`, `public/faq/`, `public/guide/`, `public/syllabus/`)
+- **Local Visual Assets**: `public/game-art/` (`guide-carmen.webp`, `madrid-plaza.webp`, `sevilla-fiesta.webp`, `sevilla-landmark.webp`, `spain-route.svg`, `spain-anime-map.webp`, `spain-map.webp`, `spain-sunset.webp`, `spanish-cafe.webp`) + static public pages (`public/about/`, `public/faq/`, `public/guide/`, `public/syllabus/`)
 
 ---
 

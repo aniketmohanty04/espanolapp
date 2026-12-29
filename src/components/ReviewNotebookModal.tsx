@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import React, { useState, useMemo } from 'react';
 import { useGame } from '../context/GameContext';
 import { getQuestionById, getCityById } from '../data/citiesData';
@@ -10,7 +11,6 @@ import {
   RotateCcw, 
   Sparkles, 
   Check, 
-  HelpCircle,
   AlertCircle
 } from 'lucide-react';
 
@@ -19,6 +19,7 @@ interface ReviewNotebookModalProps {
 }
 
 export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClose }) => {
+  const panel = useDialogFocus(true);
   const { progress, markMistakeMastered } = useGame();
   const [filter, setFilter] = useState<'pending' | 'mastered' | 'all'>('pending');
   const [activePracticeQuestion, setActivePracticeQuestion] = useState<Question | null>(null);
@@ -71,7 +72,7 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
+    <div ref={panel} role="dialog" aria-label="Review notebook" aria-modal="true" className="study-dialog fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
       <div className="relative w-full max-w-3xl bg-[#FAF7F2] border-2 border-[#EADFCF] rounded-3xl shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col text-[#24140E]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#EADFCF] flex items-center justify-between bg-white shrink-0">
@@ -93,6 +94,7 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
           </div>
 
           <button
+            data-dismiss aria-label="Close review notebook"
             onClick={onClose}
             className="p-2 rounded-xl bg-[#FAF7F2] text-[#6B584D] hover:text-[#24140E] hover:bg-[#F2ECE1] border border-[#EADFCF] transition-colors"
           >
@@ -101,8 +103,9 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
         </div>
 
         {/* Filter tabs */}
-        <div className="px-6 py-2.5 bg-[#F5EDE2] border-b border-[#EADFCF] flex items-center space-x-2 text-xs font-bold shrink-0">
+        <div className="px-6 py-2.5 bg-[#F5EDE2] border-b border-[#EADFCF] review-tabs grid grid-cols-3 gap-1 text-xs font-bold shrink-0">
           <button
+            aria-pressed={filter === 'pending'}
             onClick={() => setFilter('pending')}
             className={`px-3 py-1.5 rounded-full transition-colors ${
               filter === 'pending'
@@ -113,6 +116,7 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
             Pendientes ({pendingMistakes.length})
           </button>
           <button
+            aria-pressed={filter === 'mastered'}
             onClick={() => setFilter('mastered')}
             className={`px-3 py-1.5 rounded-full transition-colors ${
               filter === 'mastered'
@@ -123,6 +127,7 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
             Dominadas ({masteredMistakes.length})
           </button>
           <button
+            aria-pressed={filter === 'all'}
             onClick={() => setFilter('all')}
             className={`px-3 py-1.5 rounded-full transition-colors ${
               filter === 'all'

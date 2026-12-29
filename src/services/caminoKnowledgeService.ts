@@ -1,13 +1,6 @@
-/**
- * Camino Adaptive Knowledge & Training Service
- * 
- * Allows Camino to:
- * 1. Learn and persist verified, high-quality Spanish explanations & grammar rules from Gemini interactions.
- * 2. Train Gemini dynamically via few-shot pedagogical exemplars tailored to the student's questions.
- * 3. Provide instant, high-quality answers from learned memory when offline, rate-limited, or re-asked.
- * 4. Verify and format Spanish orthography (inverted punctuation ¿ ?, ¡ !, proper tildes á, é, í, ó, ú, ñ).
- */
-
+import { translationTarget } from './caminoConversation';
+// Reuse answers within one learning session only. Shared devices must never
+// supply a prior student’s question or reply to another learner.
 import { CaminoResponse, CaminoChatMessage } from './geminiService';
 
 export interface LearnedKnowledgeEntry {
@@ -145,34 +138,6 @@ function extractKeywords(normalized: string): string[] {
 function loadKnowledge(): LearnedKnowledgeEntry[] {
   if (isLoaded) return memoryStore;
 
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          // Filter out legacy corrupted or irrelevant fallback entries
-          const valid = parsed.filter(e => {
-            const combined = `${e?.response?.text || ''} ${e?.response?.englishText || ''} ${e?.response?.spanishText || ''}`;
-            return (
-              !combined.includes('profesor Camino') &&
-              !combined.includes('Teacher in Toledo') &&
-              !combined.includes('To ask how to say any word') &&
-              !combined.includes('in Toledo')
-            );
-          });
-          if (valid.length > 0) {
-            memoryStore = valid;
-            isLoaded = true;
-            return memoryStore;
-          }
-        }
-      }
-    }
-  } catch {
-    // fallback
-  }
-
   // Initialize with seed knowledge
   memoryStore = SEED_KNOWLEDGE.map((seed, idx) => {
     const norm = normalizeQueryText(seed.query);
@@ -192,19 +157,9 @@ function loadKnowledge(): LearnedKnowledgeEntry[] {
   return memoryStore;
 }
 
-function persistKnowledge(): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(memoryStore));
-    }
-  } catch {
-    // fallback
-  }
-}
+let sessionRevision = 0;
+export const caminoSessionRevision = () => sessionRevision;
 
-/**
- * Records a verified high-quality response from Gemini so Camino trains itself on it.
- */
 export function recordCaminoLearnedResponse(
   query: string,
   response: CaminoResponse,
@@ -249,8 +204,6 @@ export function recordCaminoLearnedResponse(
       entries.pop();
     }
   }
-
-  persistKnowledge();
 }
 
 /**
@@ -262,11 +215,10 @@ export function findTrainedCaminoResponse(
 ): CaminoResponse | null {
   const entries = loadKnowledge();
   const normalized = normalizeQueryText(query);
-  const queryKeywords = extractKeywords(normalized);
 
   // 1. Exact query match
   const exact = entries.find(e => e.normalizedQuery === normalized);
-  if (exact) {
+  if (exact && (!chatHistory?.length || exact.id.startsWith('seed-'))) {
     exact.useCount += 1;
     return exact.response;
   }
@@ -369,38 +321,15 @@ export function findTrainedCaminoResponse(
     }
   }
 
-  // 4. Keyword overlap match
-  if (queryKeywords.length >= 2) {
-    let bestMatch: LearnedKnowledgeEntry | null = null;
-    let maxMatches = 0;
-
-    for (const entry of entries) {
-      let matches = 0;
-      for (const kw of queryKeywords) {
-        if (entry.keywords.includes(kw) || entry.normalizedQuery.includes(kw)) {
-          matches += 1;
-        }
-      }
-      if (matches >= 2 && matches > maxMatches) {
-        maxMatches = matches;
-        bestMatch = entry;
-      }
-    }
-
-    const requiredMatches = Math.max(2, Math.ceil(queryKeywords.length * 0.75));
-    if (bestMatch && maxMatches >= requiredMatches) {
-      bestMatch.useCount += 1;
-      return bestMatch.response;
-    }
-  }
-
+  // Shared words do not establish that two questions have the same answer.
   return null;
 }
 
 /**
- * Resets the knowledge base to default seeds (useful for testing).
+ * Forget this session and remove the legacy shared browser cache.
  */
 export function resetCaminoKnowledge(): void {
+  sessionRevision++;
   isLoaded = false;
   memoryStore = [];
   try {
@@ -480,6 +409,10 @@ export function getSpanishCardHeading(
   const s = (spanishText || '').toLowerCase();
   const e = (englishText || '').toLowerCase();
 
+  if (translationTarget(q) !== null) {
+    return { title: /\b(english|ingl[eé]s)\b/i.test(q) ? 'Frase original' : 'Traducción en Español', icon: '🌐' };
+  }
+
   // 1. Sentence generation / feeling descriptions
   if (
     q.includes('sentence') ||
@@ -505,7 +438,6 @@ export function getSpanishCardHeading(
     q.includes('translation') ||
     q.includes('how to say') ||
     q.includes('how do you say') ||
-    q.includes('in spanish') ||
     q.includes('como se dice') ||
     q.includes('traduce') ||
     q.includes('traducción')

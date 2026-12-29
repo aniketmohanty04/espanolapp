@@ -1,4 +1,4 @@
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Connect } from 'vite';
 import { resolve } from 'node:path';
 import { apiMiddleware } from './dev/apiMiddleware.ts';
 import react from '@vitejs/plugin-react';
@@ -12,6 +12,16 @@ import playerHandler from './api/player.ts';
 import assignmentsHandler from './api/admin/assignments.ts';
 import curriculumHandler from './api/admin/curriculum.ts';
 import superAdminHandler from './api/admin/superadmin.ts';
+
+// Local Vite uses an SPA fallback for clean URLs in public/ directories.
+// Serve the same static resource pages that Vercel selects in production.
+export const publicPages: Connect.NextHandleFunction = (req, _res, next) => {
+  const path = req.url?.split('?')[0];
+  if (path && /^\/(?:about|guide|faq|syllabus|privacy|terms|cookies)\/?$/.test(path)) {
+    req.url = path.replace(/\/$/, '') + '/index.html' + req.url!.slice(path.length);
+  }
+  next();
+};
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -56,6 +66,11 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       tailwindcss(),
+      {
+        name: 'public-page-urls',
+        configureServer(server) { server.middlewares.use(publicPages); },
+        configurePreviewServer(server) { server.middlewares.use(publicPages); }
+      },
       react(),
       {
         name: 'backend-api-dev-server',

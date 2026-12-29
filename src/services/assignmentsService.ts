@@ -205,16 +205,17 @@ export async function deleteAssignmentFromCloud(
 
 export async function loadStudentAssignmentsBundle(
   studentEmail?: string
-): Promise<{ assignments: AssignmentItem[]; submissions: Record<string, AssignmentSubmission>; stale?: boolean }> {
+): Promise<{ assignments: AssignmentItem[]; submissions: Record<string, AssignmentSubmission>; stale?: boolean; unavailable?: boolean }> {
   const cleanEmail = (studentEmail || '').trim().toLowerCase();
   const userKey = cleanEmail || 'guest';
   const request = ++studentRead;
-  if (typeof window === 'undefined' || typeof fetch !== 'function') {
-    return {
-      assignments: cleanEmail && cleanEmail !== 'guest' ? getLocalAssignments('student', cleanEmail) : [],
-      submissions: getStudentSubmissions(userKey)
-    };
-  }
+  const cached = () => ({
+    assignments: cleanEmail && cleanEmail !== 'guest' ? getLocalAssignments('student', cleanEmail) : [],
+    submissions: getStudentSubmissions(userKey),
+    unavailable: true,
+    stale: request !== studentRead
+  });
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return cached();
   if (!cleanEmail || cleanEmail === 'guest') {
     return { assignments: [], submissions: {} };
   }
@@ -223,20 +224,7 @@ export async function loadStudentAssignmentsBundle(
       `/api/admin/assignments?studentEmail=${encodeURIComponent(cleanEmail)}`,
       { method: 'GET', credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(15000) }
     );
-    if (!res.ok) {
-      return {
-        assignments: getLocalAssignments('student', cleanEmail),
-        submissions: getStudentSubmissions(userKey)
-      };
-    }
-    const ct = res.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) {
-      return {
-        assignments: getLocalAssignments('student', cleanEmail),
-        submissions: getStudentSubmissions(userKey)
-      };
-    }
-
+    if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) return cached();
     const text = await res.text();
     const data = JSON.parse(text, (k, v) =>
       k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v
@@ -272,10 +260,7 @@ export async function loadStudentAssignmentsBundle(
   } catch {
     // fallback cleanly
   }
-  return {
-    assignments: getLocalAssignments('student', cleanEmail),
-    submissions: getStudentSubmissions(userKey)
-  };
+  return cached();
 }
 
 export async function loadCloudAssignments(studentEmail?: string): Promise<AssignmentItem[]> {

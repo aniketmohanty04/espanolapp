@@ -1,3 +1,4 @@
+import { caminoHistory } from '../services/caminoConversation';
 import React, { useState, useEffect, useRef } from 'react';
 import { useGame, ActiveQuizState } from '../context/GameContext';
 import { askCaminoGemini, CaminoResponse, CaminoContext } from '../services/geminiService';
@@ -11,13 +12,10 @@ import {
   X, 
   Minus, 
   Volume2, 
-  Sparkles, 
   Lock, 
   CheckCircle2, 
   AlertCircle, 
   RotateCcw, 
-  BookOpen, 
-  HelpCircle, 
   GripHorizontal
 } from 'lucide-react';
 
@@ -173,7 +171,6 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
     currentScreen, 
     currentUserEmail, 
     activeCityId, 
-    activeLevelId, 
     activeQuizState: contextQuizState,
     isChatbotOpen,
     setIsChatbotOpen,
@@ -198,7 +195,9 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
 
   const [inputValue, setInputValue] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [lastFailedQuery, setLastFailedQuery] = useState<string | null>(null);
+  const pending = useRef<symbol | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const panel = useRef<HTMLDivElement>(null);
 
   // Dragging state for Picture-in-Picture window
   const [position, setPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -223,7 +222,9 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
     if (!isOpen) {
       setMessages(INITIAL_MESSAGES);
       setInputValue('');
-      setLastFailedQuery(null);
+      pending.current = null;
+      setIsLoading(false);
+      setPosition({ x: 0, y: 0 });
       setIsMinimized(false);
     }
   }, [isOpen]);
@@ -241,9 +242,48 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
   // Scroll to bottom on new message
   useEffect(() => {
     if (isOpen && !isMinimized) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      const log = messagesEndRef.current?.parentElement;
+      if (log) log.scrollTop = log.scrollHeight;
     }
   }, [messages, isOpen, isMinimized, isLoading]);
+
+  useEffect(() => () => {
+    pending.current = null;
+    clearTimeout(toastTimer.current);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || isMinimized) return;
+    const restore = document.activeElement;
+    const resetPosition = () => {
+      setPosition({ x: 0, y: 0 });
+      const log = messagesEndRef.current?.parentElement;
+      if (log) log.scrollTop = log.scrollHeight;
+    };
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setIsOpen(false);
+    };
+    inputRef.current?.focus({ preventScroll: true });
+    window.addEventListener('resize', resetPosition);
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('resize', resetPosition);
+      window.removeEventListener('keydown', close);
+      if (restore instanceof HTMLElement) restore.focus({ preventScroll: true });
+    };
+  }, [isOpen, isMinimized, setIsOpen]);
+
+  // Clamp the entire panel, including its controls, to the viewport.
+  const movePanel = (dx: number, dy: number) => {
+    const rect = panel.current?.getBoundingClientRect();
+    if (!rect) return;
+    const right = window.innerWidth >= 640 ? 24 : 16;
+    const bottom = window.innerHeight <= 480 ? 8 : 80;
+    setPosition({
+      x: Math.max(rect.width + right - window.innerWidth, Math.min(right, dragStartRef.current.initialX + dx)),
+      y: Math.max(rect.height + bottom - window.innerHeight, Math.min(bottom, dragStartRef.current.initialY + dy))
+    });
+  };
 
   // Draggable PiP handler
   const handleMouseDown = (e: React.MouseEvent) => {
@@ -263,10 +303,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
       if (!isDragging) return;
       const dx = e.clientX - dragStartRef.current.mouseX;
       const dy = e.clientY - dragStartRef.current.mouseY;
-      setPosition({
-        x: dragStartRef.current.initialX + dx,
-        y: dragStartRef.current.initialY + dy
-      });
+      movePanel(dx, dy);
     };
 
     const handleMouseUp = () => {
@@ -302,10 +339,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
       const touch = e.touches[0];
       const dx = touch.clientX - dragStartRef.current.mouseX;
       const dy = touch.clientY - dragStartRef.current.mouseY;
-      setPosition({
-        x: dragStartRef.current.initialX + dx,
-        y: dragStartRef.current.initialY + dy
-      });
+      movePanel(dx, dy);
     };
 
     const handleTouchEnd = () => {
@@ -315,10 +349,12 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
     if (isDragging) {
       window.addEventListener('touchmove', handleTouchMove);
       window.addEventListener('touchend', handleTouchEnd);
+      window.addEventListener('touchcancel', handleTouchEnd);
     }
     return () => {
       window.removeEventListener('touchmove', handleTouchMove);
       window.removeEventListener('touchend', handleTouchEnd);
+      window.removeEventListener('touchcancel', handleTouchEnd);
     };
   }, [isDragging]);
 
@@ -336,10 +372,12 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
     }
 
     const rawQuery = (customText ?? inputValue).trim();
-    if (!rawQuery || isLoading) return;
+    if (!rawQuery || pending.current) return;
     const query = sanitizeText(rawQuery, 500);
     if (!query) return;
 
+    const request = Symbol();
+    pending.current = request;
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,
       sender: 'user',
@@ -349,19 +387,13 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
     };
 
     setMessages(prev => [...prev, userMsg]);
-    setInputValue('');
+    if (!customText) setInputValue('');
     setIsLoading(true);
-    setLastFailedQuery(null);
+
 
     // Build pedagogical context and conversational history
     const currentCity = activeCityId ? getCityById(activeCityId) : null;
-    const chatHistory = messages
-      .filter(m => m.id !== 'intro' || m.text.length > 0)
-      .slice(-6)
-      .map(m => ({
-        role: (m.sender === 'user' ? 'user' : 'model') as 'user' | 'model',
-        text: m.text + (m.spanishText ? `\nEspañol: ${m.spanishText}` : '')
-      }));
+    const chatHistory = caminoHistory(messages);
 
     const context: CaminoContext = {
       cityName: activeQuizState?.cityName || currentCity?.name || 'España',
@@ -384,7 +416,9 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
     try {
       const response: CaminoResponse = await askCaminoGemini(query, context);
 
+      if (pending.current !== request) return;
       const tutorMsg: ChatMessage = {
+        failed: response.retryable,
         id: `tutor-${Date.now()}`,
         sender: 'tutor',
         text: response.text,
@@ -400,22 +434,26 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
 
       setMessages(prev => [...prev, tutorMsg]);
     } catch {
-      setLastFailedQuery(query);
+      if (pending.current !== request) return;
       const errorMsg: ChatMessage = {
         id: `err-${Date.now()}`,
         sender: 'tutor',
         text: '¡Vaya! Hubo un problema al conectar con el servicio. ¿Quieres intentarlo de nuevo?',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        queryPrompt: query,
         failed: true
       };
       setMessages(prev => [...prev, errorMsg]);
     } finally {
-      setIsLoading(false);
+      if (pending.current === request) {
+        pending.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (!isLocked) {
         handleSendMessage();
@@ -427,7 +465,8 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
 
   const triggerLockedToast = () => {
     setShowLockedToast(true);
-    setTimeout(() => setShowLockedToast(false), 3000);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setShowLockedToast(false), 3000);
   };
 
   const handleIconClick = () => {
@@ -439,10 +478,8 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
     if (!isOpen) {
       setIsOpen(true);
       setIsMinimized(false);
-      setTimeout(() => inputRef.current?.focus(), 150);
     } else if (isMinimized) {
       setIsMinimized(false);
-      setTimeout(() => inputRef.current?.focus(), 150);
     } else {
       setIsOpen(false);
     }
@@ -467,7 +504,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
       {/* Floating Picture-in-Picture Chat Panel */}
       {isOpen && (
         <div
-          data-testid="pip-chatbot-window"
+          ref={panel} role="dialog" aria-label="Camino AI" data-testid="pip-chatbot-window"
           style={{
             transform: `translate3d(${position.x}px, ${position.y}px, 0)`,
             transition: isDragging ? 'none' : 'transform 0.15s ease-out'
@@ -517,7 +554,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
               <GripHorizontal className="w-4 h-4 text-white/50 mr-1 hidden sm:block" />
               <button
                 data-testid="minimize-chatbot-btn"
-                onClick={() => setIsMinimized(prev => !prev)}
+                onClick={() => { setPosition({ x: 0, y: 0 }); setIsMinimized(prev => !prev); }}
                 title={isMinimized ? 'Expandir' : 'Minimizar'}
                 className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-xs transition cursor-pointer"
               >
@@ -527,10 +564,6 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                 data-testid="close-chatbot-btn"
                 onClick={() => {
                   setIsOpen(false);
-                  setMessages(INITIAL_MESSAGES);
-                  setInputValue('');
-                  setLastFailedQuery(null);
-                  setIsMinimized(false);
                 }}
                 title="Cerrar ventana"
                 className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-xs transition cursor-pointer"
@@ -563,7 +596,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
               ) : null}
 
               {/* Scrollable Conversation Area */}
-              <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-[#FAF7F2]">
+              <div role="log" aria-label="Camino conversation" className="camino-log min-h-0 flex-1 overflow-y-auto p-3.5 space-y-3 bg-[#FAF7F2]">
                 {messages.map((msg) => (
                   <div
                     key={msg.id}
@@ -572,7 +605,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                     <div
                       className={`max-w-[88%] rounded-2xl p-3 shadow-xs text-xs sm:text-sm ${
                         msg.sender === 'user'
-                          ? 'bg-[#E05615] text-white rounded-br-xs'
+                          ? 'bg-[#17344a] text-white rounded-br-xs'
                           : 'bg-white border border-[#E0D5C7] text-[#24140E] rounded-bl-xs'
                       }`}
                     >
@@ -588,7 +621,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                       {/* Spanish phrase box with audio playback */}
                       {msg.spanishText && (
                         <div className="mt-2 p-2 bg-[#F6F0E6] border border-[#E6DAC8] rounded-xl flex items-start justify-between space-x-2 text-[#24140E]">
-                          <div className="space-y-0.5">
+                          <div className="space-y-1" lang="es">
                             {(() => {
                               const heading = getSpanishCardHeading(msg.queryPrompt, msg.spanishText, msg.englishText);
                               return (
@@ -602,7 +635,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                               {formatTeacherText(msg.spanishText)}
                             </div>
                             {msg.pronunciation && (
-                              <p className="text-[10px] text-[#7A6B60] italic">🗣 {msg.pronunciation}</p>
+                              <p className="text-xs text-[#625348] leading-relaxed"><strong>Pronunciation</strong> {msg.pronunciation}</p>
                             )}
                           </div>
                           <div className="flex items-center space-x-1 shrink-0">
@@ -621,8 +654,8 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                       {msg.englishText && (
                         <div className="mt-1.5 text-xs text-[#52443B] bg-white/70 p-2 rounded-lg border border-[#EFE5D8]">
                           <div className="flex items-start space-x-1.5">
-                            <span className="shrink-0 select-none">💡</span>
-                            <div className="flex-1 font-medium leading-relaxed">
+                            <span className="font-bold">Meaning</span>
+                            <div className="flex-1 font-medium leading-relaxed" lang="en">
                               {formatTeacherText(msg.englishText)}
                             </div>
                           </div>
@@ -652,9 +685,10 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                       )}
 
                       {/* Failed retry button */}
-                      {msg.failed && lastFailedQuery && (
+                      {msg.failed && msg.queryPrompt && (
                         <button
-                          onClick={() => handleSendMessage(lastFailedQuery)}
+                          disabled={isLocked || isLoading}
+                          onClick={() => handleSendMessage(msg.queryPrompt)}
                           className="mt-2 px-3 py-1 bg-[#E05615] text-white rounded-lg text-xs font-bold flex items-center space-x-1 hover:bg-[#C2410C] transition cursor-pointer"
                         >
                           <RotateCcw className="w-3 h-3" />
@@ -663,7 +697,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                       )}
                     </div>
 
-                    <span className="text-[10px] text-[#A89A8E] mt-1 px-1">
+                    <span className="text-[11px] text-[#665548] mt-1 px-1">
                       {msg.timestamp}
                     </span>
                   </div>
@@ -671,7 +705,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
 
                 {/* Loading typing indicator */}
                 {isLoading && (
-                  <div className="flex items-center space-x-2 bg-white border border-[#E0D5C7] rounded-2xl p-2.5 max-w-[200px] shadow-xs">
+                  <div role="status" className="flex items-center space-x-2 bg-white border border-[#E0D5C7] rounded-2xl p-2.5 max-w-[200px] shadow-xs">
                     <Bot className="w-4 h-4 text-[#E05615] animate-spin" />
                     <span className="text-xs text-[#7A6B60] font-medium animate-pulse">Camino está pensando...</span>
                   </div>
@@ -736,9 +770,9 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
               <div className="p-3 bg-white border-t border-[#EADFCF] flex items-center space-x-2">
                 <input
                   ref={inputRef}
-                  data-testid="chatbot-input"
+                  data-testid="chatbot-input" aria-label="Ask Camino" maxLength={500}
                   type="text"
-                  disabled={isLocked || isLoading}
+                  disabled={isLocked} readOnly={isLoading}
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   onKeyDown={handleKeyDown}
@@ -747,10 +781,10 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                       ? '🔒 Responde la pregunta para consultar...' 
                       : 'Pregunta sobre vocabulario o gramática...'
                   }
-                  className="flex-1 bg-[#FAF7F2] border border-[#E0D5C7] rounded-xl px-3 py-2 text-xs sm:text-sm text-[#24140E] placeholder:text-[#94877D] focus:outline-hidden focus:border-[#E05615] focus:ring-1 focus:ring-[#E05615] disabled:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-400"
+                  className="min-w-0 flex-1 bg-[#FAF7F2] border border-[#E0D5C7] rounded-xl px-3 py-2 text-xs sm:text-sm text-[#24140E] placeholder:text-[#94877D] focus:outline-hidden focus:border-[#E05615] focus:ring-1 focus:ring-[#E05615] disabled:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-400"
                 />
                 <button
-                  data-testid="chatbot-send-btn"
+                  data-testid="chatbot-send-btn" aria-label="Send message"
                   disabled={isLocked || isLoading || !inputValue.trim()}
                   onClick={() => handleSendMessage()}
                   className="p-2.5 rounded-xl bg-gradient-to-r from-[#C2410C] to-[#E05615] hover:from-[#A33408] hover:to-[#C2410C] text-white shadow-md disabled:opacity-40 disabled:cursor-not-allowed transition hover:scale-105 active:scale-95 cursor-pointer shrink-0"
@@ -766,7 +800,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
 
       {/* Floating Chatbot Trigger Button (Fixed in visible viewport near bottom-right) */}
       <div 
-        className={`fixed z-[70] select-none transition-all duration-300 ${
+        className={`camino-toggle fixed z-[70] select-none transition-all duration-300 ${
           isQuizActive
             ? 'bottom-5 right-5 sm:bottom-6 sm:right-6'
             : 'bottom-6 right-6 sm:bottom-8 sm:right-8'

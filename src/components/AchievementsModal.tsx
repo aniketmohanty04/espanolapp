@@ -1,20 +1,22 @@
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import React from 'react';
 import { useGame } from '../context/GameContext';
 import { INITIAL_ACHIEVEMENTS } from '../data/achievementsData';
-import { X, Trophy, Award, CheckCircle2, Lock } from 'lucide-react';
+import { X, Trophy, CheckCircle2, Lock } from 'lucide-react';
 
 interface AchievementsModalProps {
   onClose: () => void;
 }
 
 export const AchievementsModal: React.FC<AchievementsModalProps> = ({ onClose }) => {
+  const panel = useDialogFocus(true);
   const { progress } = useGame();
 
   const total = INITIAL_ACHIEVEMENTS.length;
   const unlockedCount = INITIAL_ACHIEVEMENTS.filter(a => Boolean(progress.achievements[a.id])).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
+    <div ref={panel} role="dialog" aria-label="Achievements" aria-modal="true" className="study-dialog fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
       <div className="relative w-full max-w-4xl bg-[#FAF7F2] border-2 border-[#EADFCF] rounded-3xl shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col text-[#24140E]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#EADFCF] flex items-center justify-between bg-white shrink-0">
@@ -36,6 +38,7 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({ onClose })
           </div>
 
           <button
+            data-dismiss aria-label="Close achievements"
             onClick={onClose}
             className="p-2 rounded-xl bg-[#FAF7F2] text-[#6B584D] hover:text-[#24140E] hover:bg-[#F2ECE1] border border-[#EADFCF] transition-colors"
           >

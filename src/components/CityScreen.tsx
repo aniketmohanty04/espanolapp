@@ -1,30 +1,20 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import { useGame } from '../context/GameContext';
-import { City, Level, DifficultyTier, PlayerCharacter } from '../types';
+import { City, Level, DifficultyTier } from '../types';
 import { LevelDetailsModal } from './LevelDetailsModal';
-import { Adventure3DScene, AdventureStation3D } from './Adventure3DScene';
-import { getNextCity } from '../data/citiesData';
-import confetti from 'canvas-confetti';
+import { ALL_CITIES } from '../data/citiesData';
 import { 
   ArrowLeft, 
   CheckCircle2, 
   Star, 
   Lock, 
-  Sparkles, 
   ShieldAlert, 
   Play, 
-  Trophy, 
   BookOpen, 
   ChevronRight,
-  Flame,
   Route,
   LayoutGrid,
-  Gamepad2,
-  Heart,
-  Gift,
-  Utensils,
   X,
-  Award
 } from 'lucide-react';
 
 interface TapasSpecialty {
@@ -143,61 +133,6 @@ const CITY_TAPAS_SPECIALTIES: Record<string, TapasSpecialty> = {
   }
 };
 
-/* Mini Player Avatar Pin Component */
-const PlayerAvatarPin: React.FC<{ character?: PlayerCharacter }> = ({ character }) => {
-  const skin = {
-    light: '#FDDCB5',
-    'medium-light': '#E8B98A',
-    medium: '#C8956C',
-    'medium-dark': '#9A6B4A',
-    dark: '#6B4226'
-  }[character?.skinTone || 'medium'] || '#E8B98A';
-
-  const hair = {
-    black: '#1A1A2E',
-    brown: '#5D4037',
-    blonde: '#F59E0B',
-    red: '#B91C1C',
-    gray: '#64748B'
-  }[character?.hairColor || 'brown'] || '#5D4037';
-
-  const outfit = {
-    casual: '#2563EB',
-    traveler: '#DC2626',
-    flamenco: '#E11D48',
-    sporty: '#16A34A',
-    elegant: '#7C3AED'
-  }[character?.outfit || 'traveler'] || '#DC2626';
-
-  return (
-    <div className="relative flex flex-col items-center animate-bounce select-none pointer-events-none z-30">
-      {/* Speech bubble indicator */}
-      <div className="mb-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-[10px] sm:text-xs font-black shadow-lg border-2 border-white whitespace-nowrap">
-        ¡Aquí estás!
-      </div>
-      {/* SVG Character Pin */}
-      <svg width="42" height="50" viewBox="0 0 44 52" className="filter drop-shadow-[0_6px_6px_rgba(0,0,0,0.6)]">
-        <ellipse cx="22" cy="49" rx="14" ry="3.5" fill="rgba(0,0,0,0.3)" />
-        <rect x="15" y="38" width="5" height="9" rx="2" fill="#1E293B" />
-        <rect x="24" y="38" width="5" height="9" rx="2" fill="#1E293B" />
-        <rect x="13" y="24" width="18" height="16" rx="4" fill={outfit} stroke="#991B1B" strokeWidth="1" />
-        <line x1="16" y1="24" x2="16" y2="38" stroke="#1D4ED8" strokeWidth="2.5" />
-        <line x1="28" y1="24" x2="28" y2="38" stroke="#1D4ED8" strokeWidth="2.5" />
-        <path d="M 13 26 Q 6 20 6 12" stroke={outfit} strokeWidth="4" strokeLinecap="round" fill="none" />
-        <circle cx="6" cy="11" r="3" fill={skin} />
-        <path d="M 31 26 Q 36 30 35 36" stroke={outfit} strokeWidth="3.5" strokeLinecap="round" fill="none" />
-        <circle cx="35" cy="37" r="2.5" fill={skin} />
-        <circle cx="22" cy="15" r="9" fill={skin} />
-        <circle cx="19" cy="14" r="1.5" fill="#1E293B" />
-        <circle cx="25" cy="14" r="1.5" fill="#1E293B" />
-        <path d="M 20 18 Q 22 20 24 18" stroke="#991B1B" strokeWidth="1" strokeLinecap="round" fill="none" />
-        <ellipse cx="22" cy="10" rx="9" ry="5" fill={hair} />
-        <path d="M 13 14 C 13 8 31 8 31 14" fill={hair} />
-      </svg>
-    </div>
-  );
-};
-
 interface CityScreenProps {
   city: City;
   onBackToMap: () => void;
@@ -211,9 +146,9 @@ export const CityScreen: React.FC<CityScreenProps> = ({
   onOpenLevel,
   onOpenBoss
 }) => {
-  const { progress, visitFestivalStall } = useGame();
+  const { progress } = useGame();
   const [selectedLevelForPreview, setSelectedLevelForPreview] = useState<Level | null>(null);
-  const [viewMode, setViewMode] = useState<'3d' | 'path' | 'grid'>('grid');
+  const [viewMode, setViewMode] = useState<'path' | 'grid'>('grid');
   const [showTapasModal, setShowTapasModal] = useState<boolean>(false);
   const [chestAlert, setChestAlert] = useState<{ title: string; message: string; coins: number } | null>(null);
 
@@ -222,15 +157,15 @@ export const CityScreen: React.FC<CityScreenProps> = ({
   const getTierBadge = (tier: DifficultyTier) => {
     switch (tier) {
       case 'easy':
-        return { label: 'Fácil (Easy)', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
+        return { label: 'Fácil (Easy)', color: 'bg-emerald-500/20 text-emerald-900 border-emerald-500/40' };
       case 'medium':
-        return { label: 'Medio (Medium)', color: 'bg-sky-500/20 text-sky-300 border-sky-500/40' };
+        return { label: 'Medio (Medium)', color: 'bg-sky-500/20 text-sky-900 border-sky-500/40' };
       case 'tough':
-        return { label: 'Exigente (Tough)', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+        return { label: 'Exigente (Tough)', color: 'bg-amber-500/20 text-amber-900 border-amber-500/40' };
       case 'hard':
-        return { label: 'Difícil (Hard)', color: 'bg-orange-500/20 text-orange-300 border-orange-500/40' };
+        return { label: 'Difícil (Hard)', color: 'bg-orange-500/20 text-orange-900 border-orange-500/40' };
       case 'hot':
-        return { label: 'Candente (Hot)', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40' };
+        return { label: 'Candente (Hot)', color: 'bg-rose-500/20 text-rose-900 border-rose-500/40' };
     }
   };
 
@@ -248,79 +183,12 @@ export const CityScreen: React.FC<CityScreenProps> = ({
 
   // Check if a level is unlocked (sequential progression: index 0 is always unlocked; index N is unlocked if index N-1 is completed)
   const isLevelUnlocked = useCallback((levelIndex: number): boolean => {
-    if (levelIndex <= 0) return true;
+    if (levelIndex === 0) return true;
     const prevLevel = city.levels[levelIndex - 1];
     if (!prevLevel) return false;
     return Boolean(progress.completedLevels[prevLevel.id]);
   }, [city.levels, progress.completedLevels]);
 
-  // 3D Adventure Stalls Layout (positions matching the square)
-  const STALL_POSITIONS = useMemo(() => [
-    { x: -8, z: 8 },
-    { x: 8, z: 8 },
-    { x: -14, z: 2 },
-    { x: -14, z: -6 },
-    { x: -8, z: -14 },
-    { x: 8, z: -14 },
-    { x: 14, z: -6 },
-    { x: 14, z: 2 },
-    { x: -4, z: 12 },
-    { x: 4, z: 12 },
-  ], []);
-
-  const TIER_COLORS: Record<DifficultyTier, number> = useMemo(() => ({
-    easy: 0x10b981,
-    medium: 0x38bdf8,
-    tough: 0xf59e0b,
-    hard: 0xf97316,
-    hot: 0xf43f5e
-  }), []);
-
-  const stations3D: AdventureStation3D[] = useMemo(() => {
-    return city.levels.map((lvl, idx) => {
-      const isCompleted = Boolean(progress.completedLevels[lvl.id]);
-      const isUnlocked = isLevelUnlocked(idx);
-      const pos = STALL_POSITIONS[idx] || { x: 0, z: 0 };
-
-      return {
-        id: lvl.id,
-        x: pos.x,
-        z: pos.z,
-        label: `Nivel ${lvl.levelNumber}: ${lvl.title}`,
-        subLabel: lvl.subtitle,
-        status: isCompleted ? 'completed' : isUnlocked ? 'unlocked' : 'locked',
-        color: TIER_COLORS[lvl.tier] || 0xf59e0b,
-        goodsColor: 0xffc94a,
-        onInteract: () => {
-          if (isUnlocked) {
-            setSelectedLevelForPreview(lvl);
-          }
-        }
-      };
-    });
-  }, [city.levels, progress.completedLevels, isLevelUnlocked, STALL_POSITIONS, TIER_COLORS]);
-
-  const nextCity = getNextCity(city.id);
-  const exitGateData = useMemo(() => ({
-    targetCityName: nextCity?.name || 'La Gran Fiesta',
-    isUnlocked: isBossPassed || allLevelsDone,
-    onWalkThrough: () => {
-      onBackToMap();
-    }
-  }), [nextCity?.name, isBossPassed, allLevelsDone, onBackToMap]);
-
-  const bossStationData = useMemo(() => city.bossMission ? {
-    label: city.bossMission.title,
-    bossName: city.bossMission.characterName,
-    isPassed: isBossPassed,
-    allLevelsDone,
-    completedCount: completedLevels.length,
-    onInteract: () => {
-      if (allLevelsDone || isBossPassed) {
-        onOpenBoss();
-      }
-    }
-  } : undefined, [city.bossMission, isBossPassed, allLevelsDone, completedLevels.length, onOpenBoss]);
 
   if (!isCityUnlocked) {
     return (
@@ -335,7 +203,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
           {city.name} aún no está desbloqueada
         </h2>
         <p className="text-sm text-[#7A6B60] max-w-md mb-6 leading-relaxed">
-          Para explorar {city.name} y acceder a sus 10 misiones, primero debes completar las misiones anteriores y derrotar al jefe de la ciudad previa.
+          Para explorar {city.name} y acceder a sus {city.levels.length} misiones, primero debes completar las misiones anteriores y derrotar al jefe de la ciudad previa.
         </p>
         <button
           onClick={onBackToMap}
@@ -368,18 +236,6 @@ export const CityScreen: React.FC<CityScreenProps> = ({
 
           {/* View Mode Toggle */}
           <div className="city-views" role="group" aria-label="City view">
-            <button
-              aria-pressed={viewMode === '3d'}
-              onClick={() => setViewMode('3d')}
-              className={`flex items-center space-x-1 px-3 py-1 rounded-full text-xs font-bold transition-all ${
-                viewMode === '3d'
-                  ? 'bg-white text-[#24140E] font-black shadow-xs'
-                  : 'text-[#7A6B60] hover:text-[#24140E]'
-              }`}
-            >
-              <Gamepad2 className="w-3.5 h-3.5" />
-              <span>3D Adventure</span>
-            </button>
             <button
               aria-pressed={viewMode === 'path'}
               onClick={() => setViewMode('path')}
@@ -414,7 +270,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
           <div className="max-w-2xl text-left">
             {/* City Tag Ribbon */}
             <div className="course-label flex-wrap mb-3">
-              <span>City {city.number} of 15</span>
+              <span>City {city.number} of {ALL_CITIES.length}</span>
               <span>•</span>
               <span>{city.landmark}</span>
             </div>
@@ -464,22 +320,6 @@ export const CityScreen: React.FC<CityScreenProps> = ({
         </div>
       </div>
 
-      {/* VIEW MODE 0: Playable 3D Town Adventure (Real-time Third-Person Exploration) */}
-      {viewMode === '3d' && (
-        <Adventure3DScene
-          cityName={city.name}
-          cityNumber={city.number}
-          totalCities={15}
-          regionName={city.region}
-          accentColor={city.accentColor}
-          moduleName={city.moduleName}
-          landmarkName={city.landmark}
-          stations={stations3D}
-          bossStation={bossStationData}
-          exitGate={exitGateData}
-          onBackToMap={onBackToMap}
-        />
-      )}
 
       {/* VIEW MODE 1: Warm Editorial Adventure Path */}
       {viewMode === 'path' && (
@@ -511,7 +351,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                       ? 'bg-emerald-50/40 border-emerald-200'
                       : isUnlocked
                       ? 'bg-[#FFFDF9] border-[#E05615]/50 shadow-xs'
-                      : 'bg-[#FAF7F2] border-[#E8DFD5] opacity-70'
+                      : 'bg-[#FAF7F2] border-[#E8DFD5]'
                   }`}
                 >
                   <div
@@ -520,7 +360,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                         ? 'bg-emerald-600 text-white border-emerald-200'
                         : isUnlocked
                         ? 'bg-[#E05615] text-white border-amber-200'
-                        : 'bg-[#EFE6D9] text-[#8C7A6B] border-[#E0D5C7]'
+                        : 'bg-[#EFE6D9] text-[#615344] border-[#E0D5C7]'
                     }`}
                   >
                     {isCompleted ? '✓' : level.levelNumber}
@@ -555,7 +395,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                           ? 'bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50 cursor-pointer'
                           : isUnlocked
                           ? 'bg-[#E05615] hover:bg-[#C2410C] text-white shadow-xs cursor-pointer'
-                          : 'bg-[#EFE6D9] text-[#8C7A6B] cursor-not-allowed'
+                          : 'bg-[#EFE6D9] text-[#615344] cursor-not-allowed'
                       }`}
                     >
                       {isCompleted ? 'Review' : isUnlocked ? 'Start' : 'Locked'}
@@ -577,12 +417,13 @@ export const CityScreen: React.FC<CityScreenProps> = ({
               <span>Curriculum Levels by Difficulty (BAESP101)</span>
             </h2>
             <span className="text-xs text-[#7A6B60] font-bold">
-              5 Tiers • 2 Levels per Tier
+              {city.levels.length} Levels
             </span>
           </div>
 
           {tiersOrder.map(tier => {
             const tierLevels = city.levels.filter(l => l.tier === tier);
+            if (!tierLevels.length) return null;
             const badge = getTierBadge(tier);
 
             return (
@@ -597,7 +438,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                     </span>
                   </div>
                   <span className="text-xs text-[#7A6B60] font-medium">
-                    {tierLevels.filter(l => Boolean(progress.completedLevels[l.id])).length} / 2 completed
+                    {tierLevels.filter(l => Boolean(progress.completedLevels[l.id])).length} / {tierLevels.length} completed
                   </span>
                 </div>
 
@@ -610,6 +451,15 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                     return (
                       <div
                         key={level.id}
+                        role="button"
+                        tabIndex={isUnlocked ? 0 : -1}
+                        aria-disabled={!isUnlocked}
+                        onKeyDown={event => {
+                          if (isUnlocked && (event.key === 'Enter' || event.key === ' ')) {
+                            event.preventDefault();
+                            setSelectedLevelForPreview(level);
+                          }
+                        }}
                         onClick={() => {
                           if (isUnlocked) {
                             setSelectedLevelForPreview(level);
@@ -617,7 +467,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                         }}
                         className={`p-4 rounded-2xl border-2 transition-all text-left flex flex-col justify-between ${
                           !isUnlocked
-                            ? 'bg-stone-100 border-stone-200 opacity-60 cursor-not-allowed select-none'
+                            ? 'bg-stone-100 border-stone-200 cursor-not-allowed select-none'
                             : isCompleted
                             ? 'bg-emerald-50/40 hover:bg-emerald-50/70 border-emerald-300 shadow-xs cursor-pointer group hover:scale-[1.01]'
                             : 'bg-white hover:bg-[#FFFDF9] border-[#E8DFD5] hover:border-amber-400 shadow-xs cursor-pointer group hover:scale-[1.01]'
@@ -626,7 +476,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                         <div>
                           <div className="flex items-center justify-between mb-1.5">
                             <span className="text-xs font-bold text-[#7A6B60] flex items-center space-x-1">
-                              {!isUnlocked && <Lock className="w-3 h-3 text-stone-500 mr-1 inline" />}
+                              {!isUnlocked && <Lock className="w-3 h-3 text-stone-700 mr-1 inline" />}
                               <span>Nivel {level.levelNumber}</span>
                             </span>
                             <div className="flex items-center space-x-1 text-amber-500">
@@ -644,7 +494,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                           </div>
 
                           <h3 className={`text-base font-black font-serif transition-colors ${
-                            !isUnlocked ? 'text-stone-500' : 'text-[#24140E] group-hover:text-[#E05615]'
+                            !isUnlocked ? 'text-stone-700' : 'text-[#24140E] group-hover:text-[#E05615]'
                           }`}>
                             {level.title}
                           </h3>
@@ -662,7 +512,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                           </span>
                           <div className={`flex items-center space-x-1 font-bold ${
                             !isUnlocked 
-                              ? 'text-stone-400' 
+                              ? 'text-stone-700'
                               : 'text-[#E05615] group-hover:translate-x-1 transition-transform'
                           }`}>
                             <span>{isCompleted ? 'Review' : isUnlocked ? 'Start' : 'Locked'}</span>
@@ -725,7 +575,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
               disabled={!allLevelsDone && !isBossPassed}
               className={`w-full py-3.5 px-6 rounded-2xl font-black text-sm sm:text-base shadow-md transition-all flex items-center justify-center space-x-2 border-2 ${
                 !allLevelsDone && !isBossPassed
-                  ? 'bg-[#EFE6D9] text-[#8C7A6B] border-[#E0D5C7] cursor-not-allowed'
+                  ? 'bg-[#EFE6D9] text-[#615344] border-[#E0D5C7] cursor-not-allowed'
                   : isBossPassed
                   ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500 cursor-pointer'
                   : 'bg-[#E05615] hover:bg-[#C2410C] text-white border-[#C2410C] cursor-pointer'

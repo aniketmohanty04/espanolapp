@@ -1,3 +1,4 @@
+import { resetCaminoKnowledge } from '../services/caminoKnowledgeService';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { PlayerProgress, PlayerCharacter, PlayerProfile, GameScreen, Question } from '../types';
 import { storageService, INITIAL_PROGRESS, DEFAULT_PROFILE } from '../services/storageService';
@@ -95,6 +96,7 @@ interface GameContextType {
   registerUser: (email: string, password: string, name: string) => Promise<{ success: boolean; error?: string }>;
   logoutUser: () => void;
   currentUserEmail: string | null;
+  isRemoteSyncReady: boolean;
 }
 
 export const LIFE_REFILL_COIN_COST = 500;
@@ -119,6 +121,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(() => {
     return authDatabaseService.getCurrentSessionEmail();
   });
+
+  useEffect(() => {
+    resetCaminoKnowledge();
+  }, [currentUserEmail]);
 
   const [progress, setProgress] = useState<PlayerProgress>(() => {
     const sessionEmail = authDatabaseService.getCurrentSessionEmail();
@@ -1131,7 +1137,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginUser,
         registerUser,
         logoutUser,
-        currentUserEmail
+        currentUserEmail,
+        isRemoteSyncReady
       }}
     >
       {children}
