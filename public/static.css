@@ -103,6 +103,8 @@ body.sp-body {
 .sp-btn:hover { background: #a43514; }
 .sp-img { width: 100%; height: auto; max-height: 420px; object-fit: cover; border-radius: 22px; display: block; margin: 24px 0; }
 .sp-footer-row { font-size: .85rem; color: var(--muted); }
+.sp-footer-links { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.sp-footer-links [aria-current="page"] { color: var(--accent); }
 
 /* 404 page */
 body.nf-body {

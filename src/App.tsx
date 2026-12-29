@@ -835,19 +835,10 @@ const GameMain: React.FC = () => {
       <footer className="border-t border-[#EADFCF] bg-[#FAF7F2] py-4 px-6 text-center text-xs text-[#7A6B60] space-y-2">
         <nav aria-label="Footer Navigation" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-bold">
           <a href="/" onClick={(e) => { e.preventDefault(); returnToHomepage(); }} className="hover:text-[#E05615]">Home</a>
-          <a href="/learn" onClick={(e) => { e.preventDefault(); closeAllSubpages(); openNextLearnTarget(); pushCleanRoute('/learn'); }} className="hover:text-[#E05615]">Start Learning</a>
-          <a href="/map" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setActiveCityId(null); setHomeViewMode('world-map'); pushCleanRoute('/map'); }} className="hover:text-[#E05615]">Spain Map</a>
-          <a href="/verbs" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowStudyPlan(true); pushCleanRoute('/verbs'); }} className="hover:text-[#E05615]">Verbs</a>
-          <a href="/vocabulary" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowNotebook(true); pushCleanRoute('/vocabulary'); }} className="hover:text-[#E05615]">Vocabulary</a>
-          <a href="/quiz" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setIsFestivalOpen(true); setActiveCityId(null); pushCleanRoute('/quiz'); }} className="hover:text-[#E05615]">Quizzes</a>
-          <a href="/learn?view=syllabus" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowSyllabus(true); pushCleanRoute('/learn?view=syllabus'); }} className="hover:text-[#E05615]">Syllabus</a>
-          <a href="/about" className="hover:text-[#E05615]">About</a>
-          <a href="/guide" className="hover:text-[#E05615]">Study Guide</a>
-          <a href="/privacy">Privacy</a>
-          <a href="/terms">Terms</a>
+          <a href="/privacy">Privacy Policy</a>
+          <a href="/faq">FAQ</a>
           <a href="/cookies">Cookies</a>
-          <a href="/faq" className="hover:text-[#E05615]">FAQ</a>
-          <a href="/settings" onClick={(e) => { e.preventDefault(); closeAllSubpages(); setShowSettings(true); pushCleanRoute('/settings'); }} className="hover:text-[#E05615]">Settings</a>
+          <a href="/terms">Terms</a>
         </nav>
         <p>
           ¡Aventura Española! • Based on the official <strong>BAESP101 Spanish Level I</strong> syllabus &amp; <strong>Nuevo Español sin Fronteras ESF 1</strong>.
