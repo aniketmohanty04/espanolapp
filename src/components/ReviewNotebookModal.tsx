@@ -9,7 +9,6 @@ import {
   BookOpen, 
   CheckCircle2, 
   RotateCcw, 
-  Sparkles, 
   Check, 
   AlertCircle
 } from 'lucide-react';
@@ -36,6 +35,17 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
   const mistakesList = Object.values(progress.incorrectQuestions);
   const pendingMistakes = mistakesList.filter(m => !m.mastered);
   const masteredMistakes = mistakesList.filter(m => m.mastered);
+
+  const filters = [
+    { id: 'pending', es: 'Por repasar', en: 'To review', count: pendingMistakes.length },
+    { id: 'mastered', es: 'Corregidas', en: 'Fixed', count: masteredMistakes.length },
+    { id: 'all', es: 'Todas', en: 'All', count: mistakesList.length }
+  ] as const;
+  const empty = {
+    pending: ['¡Todo al día!', 'All caught up!'],
+    mastered: ['Aún no hay respuestas corregidas.', 'No answers fixed yet.'],
+    all: ['Aquí verás tus errores.', 'Your mistakes will appear here.']
+  }[filter];
 
   const displayedList = filter === 'pending'
     ? pendingMistakes
@@ -81,20 +91,18 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-black text-[#24140E] font-serif flex items-center space-x-2">
-                <span>Cuaderno de Repaso y Errores</span>
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 font-black">
-                  {pendingMistakes.length} pendientes
-                </span>
+              <h2 className="text-lg font-serif text-[#24140E]">
+                <span lang="es">Repaso</span> / Review
               </h2>
-              <p className="text-xs text-[#7A6B60] font-medium">
-                Sistema de repaso espaciado: practica tus fallos hasta dominarlos (+25 XP por corrección).
+              <p className="text-sm text-[#7A6B60] font-medium">
+                <span lang="es" className="block">Corrige un error y gana 25 XP.</span>
+                Fix a mistake and earn 25 XP.
               </p>
             </div>
           </div>
 
           <button
-            data-dismiss aria-label="Close review notebook"
+            data-dismiss aria-label="Cerrar / Close review notebook"
             onClick={onClose}
             className="p-2 rounded-xl bg-[#FAF7F2] text-[#6B584D] hover:text-[#24140E] hover:bg-[#F2ECE1] border border-[#EADFCF] transition-colors"
           >
@@ -102,41 +110,20 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
           </button>
         </div>
 
-        {/* Filter tabs */}
-        <div className="px-6 py-2.5 bg-[#F5EDE2] border-b border-[#EADFCF] review-tabs grid grid-cols-3 gap-1 text-xs font-bold shrink-0">
-          <button
-            aria-pressed={filter === 'pending'}
-            onClick={() => setFilter('pending')}
-            className={`px-3 py-1.5 rounded-full transition-colors ${
-              filter === 'pending'
-                ? 'bg-rose-600 text-white font-black shadow-xs'
-                : 'bg-white text-[#7A6B60] border border-[#E0D5C7] hover:border-rose-400 hover:text-rose-700'
-            }`}
-          >
-            Pendientes ({pendingMistakes.length})
-          </button>
-          <button
-            aria-pressed={filter === 'mastered'}
-            onClick={() => setFilter('mastered')}
-            className={`px-3 py-1.5 rounded-full transition-colors ${
-              filter === 'mastered'
-                ? 'bg-emerald-600 text-white font-black shadow-xs'
-                : 'bg-white text-[#7A6B60] border border-[#E0D5C7] hover:border-emerald-400 hover:text-emerald-700'
-            }`}
-          >
-            Dominadas ({masteredMistakes.length})
-          </button>
-          <button
-            aria-pressed={filter === 'all'}
-            onClick={() => setFilter('all')}
-            className={`px-3 py-1.5 rounded-full transition-colors ${
-              filter === 'all'
-                ? 'bg-[#24140E] text-white font-black shadow-xs'
-                : 'bg-white text-[#7A6B60] border border-[#E0D5C7] hover:border-amber-400 hover:text-[#24140E]'
-            }`}
-          >
-            Todas ({mistakesList.length})
-          </button>
+        <div className="review-tabs px-6 py-2.5 bg-[#F5EDE2] border-b border-[#EADFCF] grid grid-cols-3 gap-1.5 shrink-0">
+          {filters.map(tab => (
+            <button
+              key={tab.id}
+              aria-pressed={filter === tab.id}
+              onClick={() => setFilter(tab.id)}
+              className={`rounded-xl text-sm font-bold transition-colors ${
+                filter === tab.id ? 'bg-[#24140E] text-white' : 'bg-white text-[#24140E] hover:bg-[#FAF7F2]'
+              }`}
+            >
+              <span lang="es" className="block">{tab.es}</span>
+              <span className="font-medium">{tab.en} ({tab.count})</span>
+            </button>
+          ))}
         </div>
 
         {/* Modal Body */}
@@ -144,16 +131,13 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
           {/* Active Practice Interactive Card */}
           {activePracticeQuestion && (
             <div className="p-5 sm:p-6 rounded-3xl bg-white border-2 border-amber-400 shadow-md space-y-4 animate-fadeIn">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black text-[#B45309] uppercase tracking-wider flex items-center space-x-1.5">
-                  <Sparkles className="w-4 h-4 text-[#E05615]" />
-                  <span>Modo Práctica de Repaso</span>
-                </span>
+              <div className="flex flex-wrap gap-2 items-center justify-between">
+                <span className="text-sm font-bold"><span lang="es">Práctica</span> / Practice</span>
                 <button
                   onClick={() => setActivePracticeQuestion(null)}
-                  className="text-xs text-[#8C7A6B] hover:text-[#24140E] font-bold"
+                  className="text-sm text-[#7A6B60] hover:text-[#24140E] font-bold"
                 >
-                  Cerrar Práctica ✕
+                  <span lang="es">Cerrar</span> / Close
                 </button>
               </div>
 
@@ -187,7 +171,8 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
                   disabled={practiceFeedback.show && practiceFeedback.isCorrect}
                   value={practiceAnswer}
                   onChange={e => setPracticeAnswer(e.target.value)}
-                  placeholder="Escribe la corrección..."
+                  aria-label="Tu respuesta / Your answer"
+                  placeholder="Tu respuesta / Your answer"
                   className="w-full p-4 rounded-2xl bg-white border-2 border-[#E8DFD5] text-[#24140E] text-sm focus:outline-none focus:border-[#E05615] font-semibold"
                 />
               )}
@@ -203,12 +188,12 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
                     {practiceFeedback.isCorrect ? (
                       <>
                         <Check className="w-4 h-4 text-emerald-600" />
-                        <span>¡Excelente! Pregunta dominada (+25 XP ganados).</span>
+                        <span><span lang="es">¡Correcto!</span> / Correct!</span>
                       </>
                     ) : (
                       <>
                         <AlertCircle className="w-4 h-4 text-rose-600" />
-                        <span>Aún no es correcto. Vuelve a intentarlo.</span>
+                        <span><span lang="es">Inténtalo otra vez.</span> / Try again.</span>
                       </>
                     )}
                   </div>
@@ -221,9 +206,9 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
                   type="button"
                   onClick={handleCheckPractice}
                   disabled={!practiceAnswer.trim() || (practiceFeedback.show && practiceFeedback.isCorrect)}
-                  className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#E05615] via-[#EA580C] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-xs sm:text-sm shadow-md transition-all cursor-pointer"
+                  className="px-5 py-3 rounded-xl bg-[#24140E] text-white font-bold text-sm disabled:opacity-50"
                 >
-                  Comprobar Repaso
+                  <span lang="es">Comprobar</span> / Check
                 </button>
               </div>
             </div>
@@ -231,18 +216,14 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
 
           {/* List of mistakes */}
           {displayedList.length === 0 ? (
-            <div className="p-12 text-center space-y-3">
-              <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center mx-auto text-2xl shadow-xs">
-                ✨
-              </div>
-              <h3 className="text-lg font-black text-[#24140E] font-serif">
-                {filter === 'pending' ? '¡Sin errores pendientes!' : 'No hay preguntas en este filtro'}
-              </h3>
-              <p className="text-xs text-[#7A6B60] max-w-sm mx-auto font-medium">
-                {filter === 'pending'
-                  ? '¡Excelente trabajo! Has dominado todas las preguntas o aún no has fallado ninguna.'
-                  : 'Continúa jugando para registrar tu historial de aprendizaje.'}
-              </p>
+            <div className="py-8 sm:py-12 text-center space-y-2" role="status">
+              {filter === 'pending' ? (
+                <CheckCircle2 size={32} className="mx-auto text-emerald-700 mb-4" />
+              ) : (
+                <BookOpen size={32} className="mx-auto text-[#7A6B60] mb-4" />
+              )}
+              <h3 lang="es" className="text-lg font-serif text-[#24140E]">{empty[0]}</h3>
+              <p className="text-sm text-[#7A6B60]">{empty[1]}</p>
             </div>
           ) : (
             displayedList.map(item => {
@@ -260,18 +241,19 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
                   }`}
                 >
                   <div className="space-y-1 max-w-lg">
-                    <div className="flex items-center space-x-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-black text-[#B45309]">
                         {city ? city.name : 'España'}
                       </span>
                       <span className="text-xs text-[#8C7A6B]">•</span>
                       <span className="text-xs text-[#7A6B60] font-medium">
-                        Fallada {item.failCount} {item.failCount === 1 ? 'vez' : 'veces'}
+                        <span lang="es">{item.failCount} {item.failCount === 1 ? 'error' : 'errores'}</span>
+                        {' / '}{item.failCount} {item.failCount === 1 ? 'mistake' : 'mistakes'}
                       </span>
                       {item.mastered && (
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-extrabold flex items-center space-x-1">
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>Dominada</span>
+                          <span><span lang="es">Corregida</span> / Fixed</span>
                         </span>
                       )}
                     </div>
@@ -286,14 +268,15 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
                   {liveQuestion ? (
                     <button
                       onClick={() => handleStartPractice(item.questionId)}
-                      className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#E05615] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] text-white font-black text-xs shrink-0 transition-transform hover:scale-105 active:scale-95 flex items-center justify-center space-x-1.5 self-start sm:self-center shadow-sm cursor-pointer"
+                      className="px-4 py-3 rounded-xl bg-[#24140E] text-white font-bold text-sm shrink-0 flex items-center justify-center gap-1 self-start sm:self-center"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>{item.mastered ? 'Repasar de nuevo' : 'Practicar y dominar'}</span>
+                      <span lang="es">{item.mastered ? 'Repetir' : 'Practicar'}</span>
+                      <span>/ {item.mastered ? 'Repeat' : 'Practice'}</span>
                     </button>
                   ) : (
                     <span className="px-3 py-1.5 rounded-full bg-stone-100 border border-stone-200 text-stone-500 text-xs font-bold self-start sm:self-center shrink-0">
-                      Actualizada / Eliminada
+                      <span lang="es">No disponible</span> / Unavailable
                     </span>
                   )}
                 </div>
