@@ -8,20 +8,22 @@ The curriculum aligns with the academic **BAESP101 Spanish Level I** syllabus (1
 
 ## Key Features & Screens
 
-1. **Welcome, Authentication & Character Creator (`AuthScreen`, `CharacterCreator`, `TutorialScreen`)**
-   - College ID/email and password registration & login backed by `/api/player`, plus Guest trial mode.
-   - Customizable traveler avatar (skin tone, hairstyle, outfit, accessories, name) with guided interactive tutorial.
+1. **Authentication & First-Time Guided Tour (`AuthScreen`, `TutorialScreen`)**
+   - College ID/email and password registration & login backed by `/api/player`.
+   - New registrations skip character customization and see the **Sofía guided tour** (`/game-art/sofia.webp`, 6-step keyboard-accessible modal overlay) **once** on first sign-up; returning logins (2nd time onward) go straight to the Spain hub (still replayable anytime from Settings).
 2. **Journey Hub & Illustrated World Map (`JourneyHub`, `WorldMap`, `CityScreen`)**
-   - Interactive Iberian peninsula map with 15 sequential cities plus **La Gran Fiesta** capstone experience.
-   - Per-city **Path** and **Levels** view toggle, tier previews (`LevelDetailsModal`), and progression sync.
-3. **Interactive Question Engine (`LevelModal`, `BossMissionModal`, `CityUnlockModal`)**
+   - Warm editorial hub with `Module 1`–`Module 5` tabs, vibrant 15-city carousel cards, interactive Iberian peninsula map, and inline **Camino AI** panel.
+   - Opens each city's learning path before lessons, with tier previews (`LevelDetailsModal`), boss mission readiness, and cloud progress sync.
+3. **Interactive Question Engine & Spanish I Bank (`LevelModal`, `BossMissionModal`, `CityUnlockModal`, [docs/spanish-i-practice.md](docs/spanish-i-practice.md))**
    - Supports multiple-choice, fill-in-the-blank (with on-screen Spanish accent bar `á é í ó ú ñ ¿ ¡`), word ordering, interactive dialogues, listening, speaking, and true/false questions.
+   - **Integrated Spanish I Bank**: **2,145 active MCQs** adapted from 42 papers (`1,140` inside the 150 city lessons, `523` in balanced 15–50 question boss missions, and `482` in Assignments practice) plus **118 reading questions** across 14 passages and **82 written prompts**.
+   - **Unfinished Lesson Saving**: Pauses and resumes in-progress lessons without losing answers.
    - **Teacher Question Fidelity & Keywords**: Teacher-published questions and keywords are delivered verbatim; when no teacher keywords exist on a question, the hint button shows `"No keyword provided by teacher (No coins deducted)"` and blocks any coin deduction.
-   - **Boss Missions**: Require an **80% mastery threshold** to unlock the next city and earn completion rewards.
+   - **Boss Missions**: Require an **80% mastery threshold** across balanced difficulty tiers to unlock the next city and earn completion rewards.
 4. **Coursework, Review & Assessment**
-   - **Assignments & Surprise Tests (`/quiz`, `AssignmentsPage`)**: Scheduled timed/open assignments (`MCQ`, `Fill-in-the-Blank`, `Written`, `Surprise Test`) synced live from your instructor's roster with server-side grading and submission review.
-   - **Cuaderno de Repaso (`ReviewNotebookModal`)**: Tracks incorrect answers with grammar explanations and spaced practice (`+25 XP` upon mastery).
-   - **Module Study Plan (`StudyPlanModal`)**: System-tracked progress checklist grouped across Modules 1–5 (`15 cities` / `150 levels` + boss missions).
+   - **Assignments & Spanish I Practice (`/quiz`, `AssignmentsPage`, `PracticeBook`, `ExamPractice`)**: Scheduled timed/open assignments (`MCQ`, `Fill-in-the-Blank`, `Written`, `Surprise Test`) synced live from your instructor's roster with server-side grading, alongside the **482 practice MCQs** and **82 written prompts** filterable by module, city, and topic with saved drafts.
+   - **Cuaderno de Repaso (`/vocabulary`, `ReviewNotebookModal`)**: Bilingual Spanish/English mistake notebook that tracks incorrect lesson **and** assignment answers with grammar explanations and spaced practice (`+25 XP` upon mastery), with mobile-first practice layout.
+   - **Module Study Plan (`/verbs`, `StudyPlanModal`)**: System-tracked progress checklist grouped across Modules 1–5 (`15 cities` / `150 levels` + boss missions).
    - **BAESP101 Syllabus Coverage & Final Exam (`SyllabusCoverageModal`, `FinalAssessmentModal`)**: 37-topic coverage tracker and cumulative 30-question Level I assessment.
 
 ---
@@ -86,7 +88,7 @@ All server state updates in `PUT /api/player` verify HMAC-signed session cookies
 ### 2. Teacher Admin Portal (`/admin/login?key=...` → `/admin/dashboard`)
 - **Layer 1 (Cloaked URL Portal Gate)**: Navigating to `/admin` or `/admin/login` without a valid `?key=` returns a `404` page (`NotFoundScreen`). With `?key=`, the client strips the key from browser history and exchanges it over `POST /api/admin/login` for a short-lived `HttpOnly` gate cookie.
 - **Layer 2 (Individual Instructor Login)**: Teachers sign in with their own instructor account (`role = 'admin'` in `player_progress` or fallback server credentials) to obtain a teacher session cookie.
-- **Capabilities**: Isolated per-teacher student roster, full curriculum & keyword editor across all 15 cities (plus JSON export/import & one-click factory reset), Assignments & Surprise Tests CRUD with student submission grading, interactive question tester, live cross-tab synchronization, and immutable `audit_log` tracking.
+- **Capabilities**: Redesigned editorial UI matching the Student portal (`src/components/admin.css`), with `Questions`, `Levels`, `Tester`, and `Assignments` tabs, full core + practice-bank question parity (`Practice bank` / `Practice override` badges), isolated per-teacher student roster, curriculum & keyword editor across all 15 cities (plus JSON export/import & one-click factory reset), Assignments & Surprise Tests CRUD with student submission grading, interactive question tester, live cross-tab synchronization, and immutable `audit_log` tracking.
 
 ### 3. Secret Master Super-Admin Console
 - Protected by a server-verified secret URL path (`SUPER_ADMIN_PATH`) checked via `GET /api/admin/superadmin?action=check-path` so the path string is never exposed in client bundles, HTML files, or `robots.txt`. Visiting `/superadmin` directly returns `404`.
@@ -97,10 +99,17 @@ All server state updates in `PUT /api/player` verify HMAC-signed session cookies
 
 ## Tech Stack & Project Structure
 
-- **Frontend**: React 19, TypeScript, Vite 8 (MPA HTML entries for `/`, `/learn`, `/map`, `/verbs`, `/vocabulary`, `/quiz`, `/settings`, `/admin`, `/admin/login`, `/admin/dashboard`), Tailwind CSS v4, Lucide React, Canvas Confetti
-- **Backend / Serverless**: Vercel serverless functions under [api/](api/), proxied locally during `npm run dev` via [vite.config.ts](vite.config.ts)
+- **Frontend**: React 19, TypeScript, Vite 8 (MPA HTML entries for `/`, `/learn`, `/map`, `/verbs`, `/vocabulary`, `/quiz`, `/settings`, `/admin`, `/admin/login`, `/admin/dashboard`), Tailwind CSS v4, Lucide React, Canvas Confetti, `@vercel/speed-insights`
+- **Backend / Serverless & Hosting**: Vercel serverless functions under [api/](api/), proxied locally during `npm run dev` via [vite.config.ts](vite.config.ts), with strict security headers and CSP in [vercel.json](vercel.json) (production Speed Insights loads from same-origin `/_vercel/speed-insights/script.js` under `script-src 'self'`). Note: [wrangler.jsonc](wrangler.jsonc) currently mirrors static `./dist` assets only and does not serve `/api/*`.
 - **Database & Edge**: Supabase PostgreSQL (strict `service_role` RLS in [supabase/schema.sql](supabase/schema.sql), [supabase/admin_rls.sql](supabase/admin_rls.sql), and [supabase/admin_role_and_audit.sql](supabase/admin_role_and_audit.sql)) + Supabase Edge Function [assess-pronunciation](supabase/functions/assess-pronunciation/index.ts)
-- **Local Visual Assets**: `public/game-art/` (`guide-carmen.webp`, `madrid-plaza.webp`, `sevilla-fiesta.webp`, `sevilla-landmark.webp`, `spain-route.svg`, `spain-anime-map.webp`, `spain-map.webp`, `spain-sunset.webp`, `spanish-cafe.webp`) + static public pages (`public/about/`, `public/faq/`, `public/guide/`, `public/syllabus/`)
+- **Local Visual & Static Assets**:
+  - `public/game-art/` (`sofia.webp`, `guide-carmen.webp`, `madrid-plaza.webp`, `postcard-barcelona.webp`, `postcard-madrid.webp`, `postcard-sevilla.webp`, `sevilla-fiesta.webp`, `sevilla-landmark.webp`, `spain-route.svg`, `spain-anime-map.webp`, `spain-map.webp`, `spain-sunset.webp`, `spanish-cafe.webp`)
+  - `public/practice/` (illustration assets for Spanish I practice prompts) and `public/fonts/`
+  - Static public pages: `public/about/`, `public/faq/`, `public/guide/`, `public/syllabus/`, `public/privacy/`, `public/terms/`, `public/cookies/`
+- **Documentation**:
+  - [docs/spanish-i-practice.md](docs/spanish-i-practice.md) — Spanish I question bank distribution across lessons, bosses, and practice
+  - [docs/CAMINO_AI_COMPANION.md](docs/CAMINO_AI_COMPANION.md) — Camino AI architecture and prompt guardrails
+  - [docs/FRONTEND_AUDIT.md](docs/FRONTEND_AUDIT.md) — Frontend audit notes
 
 ---
 
