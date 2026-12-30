@@ -30,7 +30,7 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
 
   const shuffledPracticeOptions = useMemo(() => {
     return activePracticeQuestion?.options ? shuffleArray(activePracticeQuestion.options) : [];
-  }, [activePracticeQuestion?.id, activePracticeQuestion?.options]);
+  }, [activePracticeQuestion]);
 
   const mistakesList = Object.values(progress.incorrectQuestions);
   const pendingMistakes = mistakesList.filter(m => !m.mastered);
@@ -115,7 +115,10 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
             <button
               key={tab.id}
               aria-pressed={filter === tab.id}
-              onClick={() => setFilter(tab.id)}
+              onClick={() => {
+                setActivePracticeQuestion(null);
+                setFilter(tab.id);
+              }}
               className={`rounded-xl text-sm font-bold transition-colors ${
                 filter === tab.id ? 'bg-[#24140E] text-white' : 'bg-white text-[#24140E] hover:bg-[#FAF7F2]'
               }`}
@@ -126,16 +129,16 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
           ))}
         </div>
 
-        {/* Modal Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-4 grow">
+        {/* Start each exercise at the top, even when opened deep in a long list. */}
+        <div key={activePracticeQuestion?.id ?? filter} className="p-5 sm:p-6 overflow-y-auto space-y-4 grow [@media(max-height:440px)]:py-2">
           {/* Active Practice Interactive Card */}
-          {activePracticeQuestion && (
+          {activePracticeQuestion ? (
             <div className="p-5 sm:p-6 rounded-3xl bg-white border-2 border-amber-400 shadow-md space-y-4 animate-fadeIn">
               <div className="flex flex-wrap gap-2 items-center justify-between">
                 <span className="text-sm font-bold"><span lang="es">Práctica</span> / Practice</span>
                 <button
                   onClick={() => setActivePracticeQuestion(null)}
-                  className="text-sm text-[#7A6B60] hover:text-[#24140E] font-bold"
+                  className="min-h-10 text-sm text-[#7A6B60] hover:text-[#24140E] font-bold"
                 >
                   <span lang="es">Cerrar</span> / Close
                 </button>
@@ -173,7 +176,7 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
                   onChange={e => setPracticeAnswer(e.target.value)}
                   aria-label="Tu respuesta / Your answer"
                   placeholder="Tu respuesta / Your answer"
-                  className="w-full p-4 rounded-2xl bg-white border-2 border-[#E8DFD5] text-[#24140E] text-sm focus:outline-none focus:border-[#E05615] font-semibold"
+                  className="w-full p-4 rounded-2xl bg-white border-2 border-[#E8DFD5] text-[#24140E] text-base focus:outline-none focus:border-[#E05615] font-semibold"
                 />
               )}
 
@@ -212,11 +215,8 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
                 </button>
               </div>
             </div>
-          )}
-
-          {/* List of mistakes */}
-          {displayedList.length === 0 ? (
-            <div className="py-8 sm:py-12 text-center space-y-2" role="status">
+          ) : displayedList.length === 0 ? (
+            <div className="py-8 sm:py-12 [@media(max-height:440px)]:py-1 text-center space-y-2" role="status">
               {filter === 'pending' ? (
                 <CheckCircle2 size={32} className="mx-auto text-emerald-700 mb-4" />
               ) : (
