@@ -22,6 +22,7 @@ import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
 import { subscribeSubAdminChanges } from '../services/adminControlChannel';
 import { speakSpanish as speakSpanishNative } from '../services/spanishSpeechService';
 import { SpanishPronunciationModal } from './SpanishPronunciationModal';
+import { paperQuestionIds, playableBoss, playableLevel } from '../data/spanishPractice/bank';
 import { 
   getActiveCurriculum, 
   isCustomCurriculumActive, 
@@ -861,7 +862,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     return cities.find(c => c.id === selectedCityId) || cities[0];
   }, [cities, selectedCityId]);
 
-  const selectedLevel = useMemo(() => {
+  const rawSelectedLevel = useMemo(() => {
     if (!selectedCity) return null;
     if (selectedLevelId === 'boss' && selectedCity.bossMission) {
       return {
@@ -880,6 +881,32 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     }
     return selectedCity.levels.find(l => l.id === selectedLevelId) || selectedCity.levels[0] || null;
   }, [selectedCity, selectedLevelId]);
+
+  // Compose read-time Spanish I practice bank questions so Admin matches Student counts & order exactly
+  // without persisting static practice bank copies into curr_admin::* snapshots.
+  const selectedLevel = useMemo(() => {
+    if (!selectedCity || !rawSelectedLevel) return null;
+    if (rawSelectedLevel.id === 'boss' && selectedCity.bossMission) {
+      return {
+        ...rawSelectedLevel,
+        questions: playableBoss(selectedCity.bossMission).questions
+      };
+    }
+    return playableLevel(rawSelectedLevel);
+  }, [selectedCity, rawSelectedLevel]);
+
+  const savedQuestionIds = useMemo(
+    () => new Set((rawSelectedLevel?.questions || []).map(q => q.id)),
+    [rawSelectedLevel]
+  );
+
+  const selectedPaperQuestionIds = useMemo(() => {
+    if (!selectedCity || !rawSelectedLevel) return new Set<string>();
+    if (rawSelectedLevel.id === 'boss' && selectedCity.bossMission) {
+      return paperQuestionIds(selectedCity.bossMission);
+    }
+    return paperQuestionIds(rawSelectedLevel);
+  }, [selectedCity, rawSelectedLevel]);
 
   /**
    * Keeps question keywords synchronized when a teacher edits core question fields:
@@ -1202,6 +1229,10 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
     const preparedQuestion: Question = {
       ...editingQuestion,
+      readingPassage:
+        editingQuestion.readingPassage && editingQuestion.prompt.startsWith(editingQuestion.readingPassage)
+          ? editingQuestion.readingPassage
+          : undefined,
       dialogue: syncedDialogue,
       sentencePieces: editingQuestion.type === 'word-order' ? editingQuestion.sentencePieces : undefined,
       vocabHintsSource: 'teacher',
@@ -1255,7 +1286,18 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   // Delete Question Action
   const handleDeleteQuestion = async (questionId: string) => {
     if (!selectedCity || !selectedLevel || isPublishingLiveRef.current || !curriculumReady()) return;
-    if (window.confirm('¿Estás seguro de eliminar esta pregunta?')) {
+    if (!savedQuestionIds.has(questionId)) {
+      setNotification({
+        message: 'Built-in Spanish I practice bank questions cannot be deleted. Click Edit to customize this question for your students.',
+        type: 'info'
+      });
+      return;
+    }
+    const isPracticeOverride = selectedPaperQuestionIds.has(questionId);
+    const confirmMsg = isPracticeOverride
+      ? 'Remove your override and restore the built-in Spanish I practice question?'
+      : '¿Estás seguro de eliminar esta pregunta?';
+    if (window.confirm(confirmMsg)) {
       curriculumMutationEpochRef.current += 1;
       const ok = deleteQuestion(selectedCity.id, selectedLevel.id, questionId, { skipAutoSync: true });
       if (ok) {
@@ -1665,12 +1707,12 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                 >
                   {selectedCity?.levels.map((lvl) => (
                     <option key={lvl.id} value={lvl.id}>
-                      Nivel {lvl.levelNumber}: {lvl.title} [{lvl.syllabusTopic}] ({lvl.questions.length} preguntas)
+                      Nivel {lvl.levelNumber}: {lvl.title} [{lvl.syllabusTopic}] ({playableLevel(lvl).questions.length} preguntas)
                     </option>
                   ))}
                   {selectedCity?.bossMission && (
                     <option value="boss">
-                      👑 Misión de Jefe: {selectedCity.bossMission.title} ({selectedCity.bossMission.questions.length} preguntas)
+                      👑 Misión de Jefe: {selectedCity.bossMission.title} ({playableBoss(selectedCity.bossMission).questions.length} preguntas)
                     </option>
                   )}
                 </select>
@@ -1722,7 +1764,16 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                     </span>
                   </div>
                   <p className="text-xs text-[#7A6B60]">
-                    Sílabo A1: <strong className="text-[#24140E]">{selectedLevel.syllabusTopic}</strong> • Recompensa: {selectedLevel.xpReward} XP
+                    Sílabo A1: <strong className="text-[#24140E]">{selectedLevel.syllabusTopic}</strong> • Recompensa: {selectedLevel.xpReward} XP •{' '}
+                    <strong className="text-[#24140E]">{selectedLevel.questions.length} questions</strong>
+                    {(() => {
+                      const extraCount = selectedLevel.questions.filter(
+                        q => selectedPaperQuestionIds.has(q.id) && !savedQuestionIds.has(q.id)
+                      ).length;
+                      return extraCount > 0
+                        ? ` (${selectedLevel.questions.length - extraCount} core + ${extraCount} practice bank)`
+                        : '';
+                    })()}
                   </p>
                 </div>
 
@@ -1769,20 +1820,35 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                   <p className="text-xs text-[#A89A8E]">{emptyHint}</p>
                 </div>
               ) : (
-                filteredQuestions.map((q, idx) => (
+                filteredQuestions.map((q, idx) => {
+                  const isPaperQuestion = selectedPaperQuestionIds.has(q.id);
+                  const isSavedQuestion = savedQuestionIds.has(q.id);
+                  const isBuiltInPractice = isPaperQuestion && !isSavedQuestion;
+                  const isPracticeOverride = isPaperQuestion && isSavedQuestion;
+                  return (
                   <div 
                     key={q.id}
                     className="bg-white rounded-2xl border border-[#E0D5C7] p-4 shadow-xs hover:border-[#E05615]/50 transition-all space-y-3"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-1 flex-1">
-                        <div className="flex items-center space-x-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="w-6 h-6 rounded-lg bg-[#FAF7F2] border border-[#E0D5C7] flex items-center justify-center font-bold text-xs text-[#6B584D]">
                             {idx + 1}
                           </span>
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200 uppercase">
                             {q.type}
                           </span>
+                          {isBuiltInPractice && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-50 text-sky-700 border border-sky-200 uppercase">
+                              Practice Bank
+                            </span>
+                          )}
+                          {isPracticeOverride && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 uppercase">
+                              Practice Override
+                            </span>
+                          )}
                           <span className="text-[10px] text-[#A89A8E] font-mono">
                             ID: {q.id}
                           </span>
@@ -1860,10 +1926,16 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                         </button>
 
                         <button
-                          disabled={isPublishingLive}
+                          disabled={isPublishingLive || isBuiltInPractice}
                           onClick={() => handleDeleteQuestion(q.id)}
-                          className="p-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 transition cursor-pointer disabled:opacity-50"
-                          title="Eliminar pregunta"
+                          className="p-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={
+                            isBuiltInPractice
+                              ? 'Built-in Spanish I practice bank question — click Edit to customize it'
+                              : isPracticeOverride
+                                ? 'Revert override to built-in practice question'
+                                : 'Eliminar pregunta'
+                          }
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1931,7 +2003,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                       )}
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -2038,7 +2111,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                       Syllabus: {lvl.syllabusTopic}
                     </span>
                     <div className="flex items-center space-x-2 text-[#7A6B60]">
-                      <span>{lvl.questions.length} questions</span>
+                      <span>{playableLevel(lvl).questions.length} questions</span>
                       <span>•</span>
                       <span>{lvl.xpReward} XP</span>
                     </div>

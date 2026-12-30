@@ -11,7 +11,7 @@ import papers from '../data/spanishPractice/papers.json';
 import bossRoutes from '../data/spanishPractice/bossQuestions.json';
 import routes from '../data/spanishPractice/cityQuestions.json';
 import directions from '../data/spanishPractice/lessonDirections.json';
-import { paperCount, playableBoss, playableLevel, questionsFor } from '../data/spanishPractice/bank';
+import { paperCount, paperQuestionIds, playableBoss, playableLevel, questionsFor } from '../data/spanishPractice/bank';
 import { progressKey, recordChoice } from '../data/spanishPractice/progress';
 import { bossKey, readBossAnswers, saveBossAnswers } from '../data/spanishPractice/bossProgress';
 
@@ -166,6 +166,37 @@ describe('Spanish I paper practice', () => {
     expect(result.questions).toHaveLength(1 + paperCount(first));
     expect(edited.questions).toHaveLength(1);
     expect(playableLevel({ ...edited, id: 'custom-level' }).questions).toBe(edited.questions);
+  });
+
+  it('exposes paperQuestionIds for Admin parity and deduplicates teacher overrides cleanly', () => {
+    const madrid = ALL_CITIES[0];
+    const lvl1 = madrid.levels[0];
+    const lvlPaperIds = paperQuestionIds(lvl1);
+    expect(lvlPaperIds.size).toBe(paperCount(lvl1));
+    expect(paperQuestionIds(madrid.bossMission).size).toBe(46);
+
+    const samplePaperId = [...lvlPaperIds][0];
+    const overridden = {
+      ...lvl1,
+      questions: [
+        ...lvl1.questions,
+        {
+          id: samplePaperId,
+          type: 'multiple-choice' as const,
+          prompt: 'Teacher override prompt',
+          options: ['Sí', 'No'],
+          correctAnswer: 'Sí',
+          explanation: 'Override explanation',
+          hints: [''],
+          syllabusRef: 'M1-SALUDOS',
+          difficulty: 'easy' as const
+        }
+      ]
+    };
+    const composed = playableLevel(overridden);
+    expect(composed.questions).toHaveLength(lvl1.questions.length + paperCount(lvl1));
+    expect(composed.questions.filter(q => q.id === samplePaperId)).toHaveLength(1);
+    expect(composed.questions.find(q => q.id === samplePaperId)?.prompt).toBe('Teacher override prompt');
   });
 
   it('links review questions to lesson contexts without replacing their paper stems', () => {

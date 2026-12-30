@@ -134,3 +134,8 @@ export function playableBoss(boss: BossMission): BossMission {
 export function paperCount(level: Level) {
   return lessons.get(level.id)?.length ?? 0;
 }
+
+export function paperQuestionIds(target: Level | BossMission): Set<string> {
+  const rows = ('tier' in target ? lessons.get(target.id) : bossBanks.get(target.cityId)) ?? [];
+  return new Set(rows.map(item => item.id));
+}
