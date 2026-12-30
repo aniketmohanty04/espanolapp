@@ -89,7 +89,8 @@ import {
   Calendar,
   Clock,
   Users,
-  XCircle
+  XCircle,
+  MapPin
 } from 'lucide-react';
 
 interface AdminScreenProps {
@@ -1978,16 +1979,33 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
            ================================================================= */}
         {activeTab === 'levels' && selectedCity && (
           <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-[#E0D5C7] shadow-xs">
-              <div className="flex items-center space-x-3">
-                <span className="text-2xl">{selectedCity.landmark}</span>
-                <div>
-                  <h3 className="font-serif font-black text-lg text-[#24140E]">
-                    Levels in {selectedCity.name}
-                  </h3>
-                  <p className="text-xs text-[#7A6B60]">
-                    Region: {selectedCity.region} • Module {selectedCity.moduleIndex} ({selectedCity.moduleName})
-                  </p>
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-[#e2e1db] shadow-xs">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div
+                  className="w-11 h-11 rounded-xl bg-[#f5f3ec] border border-[#e2e1db] text-[#122f46] flex items-center justify-center shrink-0"
+                  aria-hidden="true"
+                >
+                  <MapPin className="w-[18px] h-[18px]" strokeWidth={1.6} />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-serif font-semibold text-xl leading-tight text-[#122f46]">
+                      Levels in {selectedCity.name}
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-full bg-[#f5f3ec] border border-[#e2e1db] text-[11px] font-medium text-[#566779] tabular-nums">
+                      {selectedCity.levels.length} {selectedCity.levels.length === 1 ? 'level' : 'levels'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#566779]">
+                    <span className="font-medium text-[#2b4558]">{selectedCity.landmark}</span>
+                    <span aria-hidden="true" className="text-[#c5cfd2]">·</span>
+                    <span>{selectedCity.region}</span>
+                    <span aria-hidden="true" className="text-[#c5cfd2]">·</span>
+                    <span>
+                      Module {selectedCity.moduleIndex}:{' '}
+                      {selectedCity.moduleName.replace(/^Module\s*\d+\s*:\s*/i, '')}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -2011,10 +2029,10 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                   });
                   setLevelFormErrors([]);
                 }}
-                className="px-4 py-2 bg-[#E05615] hover:bg-[#C2410C] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition cursor-pointer"
+                className="admin-btn-primary shrink-0"
               >
-                <Plus className="w-4 h-4" />
-                <span>Add New Level</span>
+                <Plus className="w-4 h-4" strokeWidth={1.75} />
+                <span>Add level</span>
               </button>
             </div>
 
