@@ -33,7 +33,6 @@ import {
 } from 'lucide-react';
 
 interface JourneyHubProps {
-  onStartJourney: () => void;
   onOpenMap: () => void;
   onSelectCityPath: (cityId: string) => void;
   onPlayLevel: (cityId: string, levelId: string) => void;
@@ -99,7 +98,6 @@ const CITY_STEPPER_SUBTITLES: Record<string, string> = {
 };
 
 export const JourneyHub: React.FC<JourneyHubProps> = ({
-  onStartJourney,
   onOpenMap,
   onSelectCityPath,
   onPlayLevel,
@@ -436,7 +434,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
             <progress value={doneCount} max={lessonCount || 1} />
           </label>
           <div className="trip-actions">
-            <button onClick={() => onStartJourney()} className="aventura-primary">
+            <button onClick={() => onSelectCityPath(nextCity.id)} className="aventura-primary">
               {doneCount ? 'Continue learning' : 'Start your journey'} <ArrowRight size={19} />
             </button>
             <button onClick={onOpenMap} className="aventura-secondary"><MapPin size={18} /> View map</button>

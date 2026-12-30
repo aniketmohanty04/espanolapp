@@ -1,4 +1,4 @@
-import { canPlayLevel, lessonsComplete, nextCityToStudy } from './utils/courseProgress';
+import { canPlayLevel, nextCityToStudy } from './utils/courseProgress';
 import { subscribeCloudSync } from './services/cloudSync';
 import React, { useState, useEffect, useRef } from 'react';
 import { GameProvider, useGame } from './context/GameContext';
@@ -100,20 +100,6 @@ const GameMain: React.FC = () => {
     return 'journey-hub';
   });
 
-  const openNextLearnTarget = () => {
-    const p = progressRef.current;
-    if ((p.stats.lives ?? 3) <= 0) {
-      setShowOutOfLivesModal(true);
-      return;
-    }
-    const city = nextCityToStudy(ALL_CITIES, p);
-    if (!city) return;
-    const unfinished = city.levels.find(level => !p.completedLevels[level.id]);
-    setActiveCityId(city.id);
-    setActiveLevelId(unfinished?.id ?? null);
-    setActiveBossCityId(lessonsComplete(city, p) && !p.completedBosses[city.id]?.passed && city.bossMission ? city.id : null);
-  };
-
   const pushCleanRoute = (path: string) => {
     if (typeof window === 'undefined') return;
     const current = `${window.location.pathname}${window.location.search}`;
@@ -198,7 +184,7 @@ const GameMain: React.FC = () => {
       if (p === '/learn' && params.get('view') === 'syllabus') {
         setShowSyllabus(true);
       } else if (p === '/learn') {
-        openNextLearnTarget();
+        setActiveCityId(nextCityToStudy(ALL_CITIES, progressRef.current)?.id ?? null);
       } else if (p === '/map') {
         setHomeViewMode('world-map');
         if (cityParam && unlockedIds.includes(cityParam)) {
@@ -631,10 +617,6 @@ const GameMain: React.FC = () => {
         ) : (
           <JourneyHub
             key={currentUserEmail}
-            onStartJourney={() => {
-              openNextLearnTarget();
-              pushCleanRoute('/learn');
-            }}
             onOpenMap={() => {
               closeAllSubpages();
               setActiveCityId(null);

@@ -4,7 +4,8 @@ import { REWARD_CONFIG, useGame } from '../context/GameContext';
 import { BossMission, Question } from '../types';
 import { answerMatches, bossKey, readBossAnswers, saveBossAnswers } from '../data/spanishPractice/bossProgress';
 import { shuffleArray } from '../utils/shuffle';
-import { formatVocabHintTranslation, getQuestionVocabHints } from '../utils/vocabHintHelper';
+import { VocabularyHintDialog } from './VocabularyHintDialog';
+import { getQuestionVocabHints } from '../utils/vocabHintHelper';
 import { 
   X, 
   ShieldAlert, 
@@ -498,7 +499,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                         title={
                           currentVocabHints.length === 0
                             ? 'No keyword provided by teacher — No coins deducted'
-                            : 'Pista de vocabulario (500 monedas)'
+                            : vocabHintUnlocked ? 'Ver pista de vocabulario' : 'Pista de vocabulario (500 monedas)'
                         }
                       >
                         <Lightbulb
@@ -509,7 +510,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                         <span>
                           {currentVocabHints.length === 0
                             ? 'No keyword provided by teacher (No coins deducted)'
-                            : 'Vocab Hint (Pista de vocabulario • 500 🪙)'}
+                            : vocabHintUnlocked ? 'Vocab hint' : 'Vocab Hint (Pista de vocabulario • 500 🪙)'}
                         </span>
                       </button>
 
@@ -927,118 +928,20 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
         )}
       </div>
 
-      {/* Vocabulary Hint Modal for Boss Mission */}
       {showVocabHintModal && currentQuestion && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
-          <div className="relative w-full max-w-md bg-[#FFFBEB] border-4 border-amber-400 rounded-3xl shadow-2xl p-6 sm:p-7 text-center space-y-4 text-slate-900 animate-slideUp">
-            <button
-              onClick={() => {
-                setShowVocabHintModal(false);
-                setVocabHintError(null);
-              }}
-              className="absolute top-4 right-4 p-1.5 rounded-full bg-amber-200/60 hover:bg-amber-300 text-amber-900 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-
-            <div className="w-16 h-16 rounded-full bg-amber-400/30 border-2 border-amber-400 mx-auto flex items-center justify-center text-3xl shadow-inner">
-              💡
-            </div>
-
-            <div>
-              <h3 className="text-xl sm:text-2xl font-black text-slate-950 font-serif">
-                Pista de vocabulario
-              </h3>
-              <p className="text-xs text-slate-700 mt-1 font-medium">
-                Palabras clave esenciales para descifrar el enigma del jefe sin revelar la respuesta.
-              </p>
-            </div>
-
-            <div className="flex items-center justify-between px-4 py-2.5 rounded-2xl bg-amber-100/80 border border-amber-300 text-xs font-bold text-slate-800">
-              <span>Tu saldo actual:</span>
-              <span className="flex items-center space-x-1 font-mono font-black text-[#B45309]">
-                <Coins className="w-4 h-4 text-[#E05615] fill-amber-400" />
-                <span>{progress.stats.coins.toLocaleString()} 🪙</span>
-              </span>
-            </div>
-
-            {currentVocabHints.length === 0 ? (
-              <div className="space-y-3 text-left">
-                <div className="p-4 rounded-2xl bg-white border-2 border-amber-300/80 shadow-xs space-y-2 text-center">
-                  <span className="text-[11px] font-black text-[#B45309] uppercase tracking-wider block">
-                    Palabras clave (Keywords):
-                  </span>
-                  <p className="text-sm font-bold text-[#24140E] py-2">
-                    No keyword provided by teacher.
-                  </p>
-                  <p className="text-[11px] text-emerald-700 font-bold">
-                    No coins will be deducted for this question (0 🪙).
-                  </p>
-                </div>
-              </div>
-            ) : !vocabHintUnlocked ? (
-              <div className="space-y-3 pt-1">
-                <button
-                  disabled={isPurchasingHint}
-                  onClick={handlePurchaseVocabHint}
-                  className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 disabled:opacity-50 text-slate-950 font-black text-base shadow-lg border-2 border-amber-500 flex items-center justify-center space-x-2 transition-transform hover:scale-102 active:scale-98 cursor-pointer"
-                >
-                  <Coins className="w-5 h-5 text-amber-950 fill-amber-400" />
-                  <span>Desbloquear Pista (500 🪙)</span>
-                </button>
-
-                {vocabHintError && (
-                  <div className="p-3 rounded-xl bg-rose-100 border border-rose-300 text-rose-800 text-xs font-bold animate-fadeIn">
-                    ⚠️ {vocabHintError}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-3 text-left">
-                <div className="p-3 rounded-2xl bg-emerald-100/90 border border-emerald-400 text-emerald-950 text-xs font-bold flex items-center justify-between">
-                  <span className="flex items-center space-x-1.5">
-                    <span>✓</span>
-                    <span>¡Pista de vocabulario activa!</span>
-                  </span>
-                  <span className="text-[11px] font-mono text-emerald-900 bg-emerald-200/60 px-2 py-0.5 rounded-lg">
-                    Saldo: {progress.stats.coins.toLocaleString()} 🪙
-                  </span>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-white border-2 border-amber-300/80 shadow-xs space-y-2">
-                  <span className="text-[11px] font-black text-[#B45309] uppercase tracking-wider block">
-                    Palabras clave (Keywords):
-                  </span>
-                  <ul className="divide-y divide-amber-100 text-sm">
-                    {currentVocabHints.map((hint, idx) => {
-                      const cleanTranslation = formatVocabHintTranslation(currentQuestion, hint);
-                      return (
-                        <li key={idx} className="py-2 flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-950 font-mono text-base">{hint.word}</span>
-                          {cleanTranslation && (
-                            <span className="text-slate-600 font-medium italic text-sm">= {cleanTranslation}</span>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              </div>
-            )}
-
-            <div className="pt-2">
-              <button
-                onClick={() => {
-                  setShowVocabHintModal(false);
-                  setVocabHintError(null);
-                }}
-                className="text-xs font-bold text-slate-600 hover:text-slate-900 underline cursor-pointer"
-              >
-                Cerrar y volver al desafío
-              </button>
-            </div>
-          </div>
-        </div>
+        <VocabularyHintDialog
+          question={currentQuestion}
+          hints={currentVocabHints}
+          coins={progress.stats.coins}
+          unlocked={vocabHintUnlocked}
+          purchasing={isPurchasingHint}
+          error={vocabHintError}
+          onPurchase={handlePurchaseVocabHint}
+          onClose={() => {
+            setShowVocabHintModal(false);
+            setVocabHintError(null);
+          }}
+        />
       )}
 
       {currentQuestion && (
