@@ -6,7 +6,7 @@ import { LevelDetailsModal } from './LevelDetailsModal';
 import { lessonCheckpoint } from '../utils/lessonCheckpoint';
 import { ExamPractice } from './ExamPractice';
 import { playableBoss, playableLevel } from '../data/spanishPractice/bank';
-import { bossKey, bossAnswers } from '../data/spanishPractice/bossProgress';
+import { bossKey, readBossAnswers } from '../data/spanishPractice/bossProgress';
 import { ALL_CITIES } from '../data/citiesData';
 import { canPlayLevel, lessonsComplete } from '../utils/courseProgress';
 
@@ -36,7 +36,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
   const bossRecord = progress.completedBosses[city.id];
   const bossReady = lessonsComplete(city, progress) || bossRecord?.passed;
   const saved = bossReady && boss
-    ? bossAnswers(progress, boss, bossKey(currentUserEmail || progress.profile?.email || '', boss)).length : 0;
+    ? readBossAnswers(bossKey(currentUserEmail || progress.profile?.email || '', boss), boss).length : 0;
   const bossAction = saved ? 'Resume' : bossRecord?.passed ? 'Retry' : 'Start';
 
   if (!progress.unlockedCityIds.includes(city.id)) {
@@ -134,7 +134,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                   <p className="course-label"><Trophy size={15} aria-hidden /> Boss mission</p>
                   <h3>{boss.title}</h3>
                   <p>{boss.questions.length} questions · {bossRecord?.passed ? 'Passed with ' + bossRecord.scorePercent + '%' : '80% to pass'}</p>
-                  {saved > 0 && <p>{saved} of {boss.questions.length} answered</p>}
+                  {saved > 0 && <p>{saved} answered on this device</p>}
                 </div>
                 {bossReady ? (
                   <button className="path-open" onClick={onOpenBoss} aria-label={bossAction + ' boss mission in ' + city.name}>
