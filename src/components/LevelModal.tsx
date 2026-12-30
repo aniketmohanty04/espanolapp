@@ -4,11 +4,9 @@ import { useGame, useLifeCountdown } from '../context/GameContext';
 import { shuffleArray } from '../utils/shuffle';
 import { Level, Question, DialogueChoice } from '../types';
 import { formatVocabHintTranslation, getQuestionVocabHints } from '../utils/vocabHintHelper';
-import { 
-  SpanishWaiterIllustration, 
-  SpanishGuideIllustration, 
-  TravelerVictoryIllustration 
-} from './GameCharacters';
+import { TravelerVictoryIllustration } from './GameCharacters';
+import { visibleQuestionPrompt } from '../utils/visibleQuestionPrompt';
+import './lesson.css';
 import { 
   X, 
   CheckCircle, 
@@ -23,7 +21,6 @@ import {
   ArrowRight,
   MessageCircle,
   Clock,
-  Bot,
   Lock,
   Languages,
   Volume2
@@ -104,7 +101,8 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   const [isLevelFinished, setIsLevelFinished] = useState<boolean>(false);
   const [finalStars, setFinalStars] = useState<number>(3);
 
-  const cityLevels = getCityById(cityId)?.levels ?? [];
+  const city = getCityById(cityId);
+  const cityLevels = city?.levels ?? [];
   const cityFinished = cityLevels.length > 0 && cityLevels.every(item => progress.completedLevels[item.id]);
   const safeIndex = level.questions.length > 0 ? Math.min(currentIndex, level.questions.length - 1) : 0;
   const currentQuestion: Question | undefined = level.questions[safeIndex];
@@ -115,13 +113,6 @@ export const LevelModal: React.FC<LevelModalProps> = ({
     () => (currentQuestion ? getQuestionVocabHints(currentQuestion) : []),
     [currentQuestion]
   );
-
-  // Decide which character illustration to show
-  const isFoodOrCafe = level.syllabusTopic.includes('Comida') || 
-                       level.syllabusTopic.includes('Bebidas') || 
-                       level.description.toLowerCase().includes('café') || 
-                       level.description.toLowerCase().includes('tapas') || 
-                       currentQuestion?.type === 'dialogue';
 
   useEffect(() => {
     if (hasSubmitted && window.innerWidth <= 640) {
@@ -507,254 +498,96 @@ export const LevelModal: React.FC<LevelModalProps> = ({
 
         </div>
       ) : (
-        /* ========================================================
-            GAMEPLAY SCREENS: CONVERSATION MCQ & FILL-IN-THE-BLANK (PANELS 8 & 9)
-            ======================================================== */
-        <div className="relative w-full max-w-4xl border-4 border-amber-300 rounded-3xl shadow-2xl overflow-hidden my-auto flex flex-col bg-[#FAF7F2] text-[#24140E]" style={{ backgroundImage: 'linear-gradient(180deg, rgba(255,248,238,0.92), rgba(250,247,242,0.96)), url(/game-art/spanish-cafe.webp)', backgroundSize: 'cover', backgroundPosition: 'center' }}>
-          
-          {/* Top Game HUD Bar (Panels 8 & 9) */}
-          <div className="lesson-hud px-4 sm:px-6 py-3 bg-white/95 border-b-2 border-[#EADFCF] flex items-center justify-between backdrop-blur-md">
-            
-            {/* Left: 3 Red Hearts / Lives (Panels 8 & 9) */}
-            <div className="flex items-center space-x-1.5" title="Vidas restantes">
-              {[1, 2, 3].map(h => (
-                <Heart
-                  key={h}
-                  className={`w-6 h-6 transition-all ${
-                    h <= lives
-                      ? 'text-red-500 fill-red-500 drop-shadow-[0_0_6px_rgba(239,68,68,0.7)] animate-pulse'
-                      : 'text-stone-300 fill-stone-200'
-                  }`}
-                />
-              ))}
+        <div className="lesson-sheet" role="dialog" aria-labelledby="lesson-prompt">
+          <header className="lesson-hud">
+            <div className="lesson-lives" aria-label={`${lives} vidas restantes`} role="img">
+              {[1, 2, 3].map(h => <Heart key={h} size={20} stroke="none" fill={h <= lives ? '#df4948' : '#deddd7'} />)}
             </div>
-
-            {/* Question Progress Pill */}
-            <div className="px-3.5 py-1 rounded-full bg-[#FFF8EE] border border-amber-300 text-xs font-black text-[#B45309]">
-              Pregunta {currentIndex + 1} de {level.questions.length}
+            <span>Pregunta {safeIndex + 1} de {level.questions.length}</span>
+            <div className="lesson-stats">
+              <Coins size={17} color="#b36508" />
+              {progress.stats.coins.toLocaleString()}
+              <button type="button" onClick={onClose} title="Pausar o salir"><Pause size={18} /></button>
             </div>
-
-            {/* Right: Coins Counter & Pause Button (Panels 8 & 9) */}
-            <div className="flex items-center space-x-2.5">
-              <div className="flex items-center space-x-1.5 px-3.5 py-1 rounded-full bg-white border border-[#EADFCF] text-[#B45309] font-black text-xs sm:text-sm shadow-xs">
-                <Coins className="w-4 h-4 text-[#E05615] fill-amber-400/30" />
-                <span>{progress.stats.coins.toLocaleString()}</span>
-              </div>
-
-              {/* Pause / Close */}
-              <button
-                onClick={onClose}
-                className="p-2 rounded-xl bg-white hover:bg-[#F2ECE1] text-[#6B584D] hover:text-[#24140E] border border-[#E0D5C7] transition-colors"
-                title="Pausar o salir"
-              >
-                <Pause className="w-4 h-4" />
-              </button>
-            </div>
+          </header>
+          <div className="lesson-track">
+            <div style={{ transform: `scaleX(${(safeIndex + 1) / level.questions.length})` }} />
           </div>
-
-          {/* Progress Bar under HUD */}
-          <div className="w-full bg-[#EADFCF] h-1.5 overflow-hidden">
-            <div 
-              className="h-full bg-gradient-to-r from-[#E05615] to-[#F3B33D] transition-all duration-300"
-              style={{ width: `${((currentIndex + 1) / level.questions.length) * 100}%` }}
-            />
-          </div>
-
           {currentQuestion.readingPassage && (
-            <blockquote lang="es" className="mx-4 mt-5 rounded-xl border-l-4 border-sky-600 bg-white p-4 text-sm leading-relaxed text-slate-800 sm:mx-6">
-              {currentQuestion.readingPassage}
-            </blockquote>
+            <blockquote lang="es" className="lesson-reading">{currentQuestion.readingPassage}</blockquote>
           )}
 
-          {/* Main Gameplay Arena: Character on Left, Interactive Question on Right */}
-          <div className="lesson-arena p-4 sm:p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-            
-            {/* LEFT SIDE: Authentic Illustrated Spanish Character (Panels 8 & 9) */}
-            <div className="md:col-span-5 flex flex-col items-center justify-center relative">
-              
-              {/* Comic Speech Bubble (Panels 8 & 9) */}
-              <div className="lesson-bubble relative mb-3 max-w-[260px] p-3.5 rounded-2xl bg-white text-[#24140E] font-black text-sm sm:text-base shadow-md border-2 border-[#EADFCF] text-center animate-fadeIn">
-                <div className="flex items-center justify-center space-x-1.5 mb-1">
-                  <span className="text-[11px] font-black text-[#B45309] uppercase tracking-wider">
-                    {currentQuestion.dialogue?.npcName || (isFoodOrCafe ? 'Camarero Español' : 'Guía Sofía')}
-                  </span>
-                </div>
-
-                <p className="leading-snug">
-                  "{currentQuestion.readingPassage ? activeQuestionPrompt.slice(currentQuestion.readingPassage.length).trim() : activeQuestionPrompt}"
-                </p>
-
-                {/* Spanish TTS Speaker + ES/MX Variant Switcher */}
-                <div className="mt-2.5 pt-2 border-t border-[#EFE5D8] flex flex-wrap items-center justify-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      speakSpanish(activeQuestionPrompt, {
-                        lang: spanishVariant,
-                        rate: 0.88,
-                        onStart: () => setIsSpeaking(true),
-                        onEnd: () => setIsSpeaking(false),
-                        onError: () => setIsSpeaking(false)
-                      });
-                    }}
-                    className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
-                      isSpeaking
-                        ? 'bg-[#E05615] text-white border-[#C2410C] animate-pulse'
-                        : 'bg-[#FAF7F2] hover:bg-amber-50 text-[#B45309] border-[#E0D5C7]'
-                    }`}
-                    title={`Escuchar en español (${spanishVariant})`}
-                  >
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>{isSpeaking ? 'Escuchando…' : 'Escuchar'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSpanishVariant('es-ES')}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${
-                      spanishVariant === 'es-ES'
-                        ? 'bg-[#E05615] text-white border-[#C2410C]'
-                        : 'bg-white text-[#7A6B60] border-[#E0D5C7] hover:bg-[#FAF7F2]'
-                    }`}
-                    title="Español de España (es-ES)"
-                  >
-                    ES España
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSpanishVariant('es-MX')}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${
-                      spanishVariant === 'es-MX'
-                        ? 'bg-[#E05615] text-white border-[#C2410C]'
-                        : 'bg-white text-[#7A6B60] border-[#E0D5C7] hover:bg-[#FAF7F2]'
-                    }`}
-                    title="Español de México (es-MX)"
-                  >
-                    MX México
-                  </button>
-                </div>
-
-                {/* Speech Bubble Arrow pointing to character */}
-                <div className="hidden md:block absolute -bottom-2 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-t-[8px] border-t-white" />
-              </div>
-
-              {/* Character Illustration */}
-              <div className="hidden md:block">
-                {isFoodOrCafe ? <SpanishWaiterIllustration size={230} /> : <SpanishGuideIllustration size={230} />}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
-                {/* Pista de vocabulario (500 🪙, or free notice when teacher provided no keywords) */}
-                <button
+          <div className="lesson-arena">
+            <aside className="lesson-guide">
+              <img src="/game-art/sofia.webp" width="768" height="768" alt="Guía Sofía" />
+              <div className="lesson-tools">
+                <button className="lesson-hint"
+                  type="button"
                   onClick={() => {
                     setShowVocabHintModal(true);
                     setVocabHintError(null);
                   }}
-                  className={
-                    currentVocabHints.length === 0
-                      ? 'flex items-center space-x-1.5 px-4 py-1.5 rounded-full bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-bold border border-stone-300 transition-all shadow-xs cursor-pointer'
-                      : 'flex items-center space-x-1.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-400 via-amber-500 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-slate-950 text-xs font-black border border-amber-300 transition-all hover:scale-105 shadow-md cursor-pointer'
-                  }
-                  title={
-                    currentVocabHints.length === 0
-                      ? 'No keyword provided by teacher — No coins deducted'
-                      : 'Comprar pista de vocabulario por 500 monedas'
-                  }
+                  title={currentVocabHints.length === 0
+                    ? 'No keyword provided by teacher — No coins deducted'
+                    : 'Comprar pista de vocabulario por 500 monedas'}
+                  aria-label={currentVocabHints.length === 0
+                    ? 'No keyword provided by teacher (No coins deducted)'
+                    : 'Vocab Hint (Pista de vocabulario • 500 🪙)'}
                 >
-                  <Lightbulb
-                    className={`w-4 h-4 ${
-                      currentVocabHints.length === 0 ? 'text-stone-500' : 'text-slate-950 fill-amber-300'
-                    }`}
-                  />
-                  <span>
-                    {currentVocabHints.length === 0
-                      ? 'No keyword provided by teacher (No coins deducted)'
-                      : 'Vocab Hint (Pista de vocabulario • 500 🪙)'}
-                  </span>
+                  <Lightbulb />
+                  {currentVocabHints.length === 0
+                    ? <span>No keyword provided by teacher (No coins deducted)</span>
+                    : <>Vocab hint <span className="lesson-price"><Coins />500</span></>}
                 </button>
-
-                {/* Pronunciación Button (hear any word/option/sentence in ES or MX) */}
-                <button
-                  type="button"
-                  onClick={() => setShowPronunciationModal(true)}
-                  className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full text-xs font-black border transition-all shadow-md bg-[#FFF5D6] hover:bg-[#FDE68A] text-[#B45309] border-[#F3B33D] hover:scale-105 active:scale-95 cursor-pointer"
-                  title="Escuchar pronunciación de cualquier palabra u opción (ES / MX)"
-                >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  <span>Pronunciación</span>
+                <button type="button" className="lesson-pronunciation" onClick={() => setShowPronunciationModal(true)}
+                  title="Escuchar pronunciación de cualquier palabra u opción (ES / MX)">
+                  <Volume2 />Pronunciación
                 </button>
-
-                {/* Tutor IA Chatbot Button */}
-                <button
-                  type="button"
-                  data-testid="quiz-tutor-btn"
-                  onClick={() => {
-                    if (hasSubmitted) {
-                      setIsChatbotOpen(prev => !prev);
-                    }
-                  }}
-                  disabled={!hasSubmitted}
-                  className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full text-xs font-black border transition-all shadow-md ${
-                    !hasSubmitted
-                      ? 'bg-amber-100/90 text-amber-900 border-amber-300 opacity-75 cursor-not-allowed'
-                      : 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-600 text-white border-emerald-300 hover:scale-105 active:scale-95 shadow-emerald-500/20 cursor-pointer animate-pulse'
-                  }`}
-                  title={
-                    !hasSubmitted
-                      ? '🔒 Consulta al tutor bloqueada durante la pregunta activa. Responde para desbloquear.'
-                      : 'Preguntar a Camino (Tutor IA) sobre esta pregunta'
-                  }
-                >
-                  {!hasSubmitted ? (
-                    <Lock className="w-3.5 h-3.5 text-amber-700" />
-                  ) : (
-                    <Bot className="w-3.5 h-3.5 text-white" />
-                  )}
-                  <span>{hasSubmitted ? 'Preguntar al Tutor IA' : 'Tutor (Bloqueado)'}</span>
+                <button type="button" className="lesson-camino" data-testid="quiz-tutor-btn" disabled={!hasSubmitted}
+                  onClick={() => setIsChatbotOpen(prev => !prev)}
+                  aria-label={hasSubmitted ? 'Camino AI' : 'Camino AI · Tutor (Bloqueado)'}
+                  title={hasSubmitted ? 'Preguntar a Camino (Tutor IA) sobre esta pregunta' : 'Responde para desbloquear el tutor'}>
+                  <MessageCircle />Camino AI{!hasSubmitted && <Lock className="tool-lock" />}
                 </button>
-
-                {/* Full Question Translation Button ("Traducir pregunta al inglés") */}
-                <button
-                  type="button"
-                  data-testid="full-translation-btn"
-                  onClick={handleToggleFullTranslation}
-                  disabled={!hasSubmitted}
-                  className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full text-xs font-black border transition-all shadow-md ${
-                    !hasSubmitted
-                      ? 'bg-slate-100 text-slate-500 border-slate-300 opacity-70 cursor-not-allowed'
-                      : showFullTranslation
-                      ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-white border-amber-400 hover:scale-105 active:scale-95 cursor-pointer shadow-amber-500/20'
-                      : 'bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-600 hover:from-sky-500 hover:to-blue-600 text-white border-sky-300 hover:scale-105 active:scale-95 cursor-pointer shadow-blue-500/20'
-                  }`}
-                  title={
-                    !hasSubmitted
-                      ? '🔒 Traducción bloqueada durante la pregunta activa. Responde para desbloquear (0 monedas).'
-                      : showFullTranslation
-                      ? 'Ocultar traducción al inglés'
-                      : 'Traducir pregunta al inglés (0 monedas)'
-                  }
-                >
-                  {!hasSubmitted ? (
-                    <Lock className="w-3.5 h-3.5 text-slate-500" />
-                  ) : (
-                    <Languages className="w-3.5 h-3.5 text-white" />
-                  )}
-                  <span>
-                    {!hasSubmitted
-                      ? 'Traducir pregunta al inglés'
-                      : showFullTranslation
-                      ? 'Hide translation (Ocultar)'
-                      : 'Translate question (Traducir)'}
-                  </span>
+                <button type="button" className="lesson-translate" data-testid="full-translation-btn" disabled={!hasSubmitted}
+                  onClick={handleToggleFullTranslation} aria-pressed={showFullTranslation}
+                  aria-label={showFullTranslation ? 'Hide translation (Ocultar)' : 'Traducir pregunta al inglés'}
+                  title={hasSubmitted ? 'Traducir pregunta al inglés (0 monedas)' : 'Responde para desbloquear la traducción'}>
+                  <Languages />
+                  {showFullTranslation ? 'Ocultar traducción' : 'Traducir al inglés'}
+                  {!hasSubmitted && <Lock className="tool-lock" />}
                 </button>
               </div>
-            </div>
+            </aside>
 
-            {/* RIGHT SIDE: Interactive Question Area (Panels 8 & 9) */}
-            <div className="md:col-span-7 flex flex-col justify-between space-y-4">
-              
-              {/* Question Modality 1: Multiple Choice (Panel 8) */}
+            <div className="lesson-content">
+              <div className="lesson-prompt">
+                <img src="/game-art/sofia.webp" width="64" height="64" alt="" />
+                <div>
+                  <p>{currentQuestion.dialogue?.npcName || 'Guía Sofía'}{city && ` · ${city.name}`}</p>
+                  <h2 id="lesson-prompt" lang="es">{visibleQuestionPrompt(activeQuestionPrompt, currentQuestion.readingPassage)}</h2>
+                </div>
+              </div>
+              <div className="lesson-audio">
+                <button type="button" aria-busy={isSpeaking} onClick={() => speakSpanish(activeQuestionPrompt, {
+                  lang: spanishVariant,
+                  rate: 0.88,
+                  onStart: () => setIsSpeaking(true),
+                  onEnd: () => setIsSpeaking(false),
+                  onError: () => setIsSpeaking(false)
+                })} title={`Escuchar en español (${spanishVariant})`}>
+                  <Volume2 size={17} />{isSpeaking ? 'Escuchando…' : 'Escuchar'}
+                </button>
+                <div role="group" aria-label="Variante de español">
+                  <button type="button" onClick={() => setSpanishVariant('es-ES')} aria-pressed={spanishVariant === 'es-ES'}
+                    title="Español de España (es-ES)">España</button>
+                  <button type="button" onClick={() => setSpanishVariant('es-MX')} aria-pressed={spanishVariant === 'es-MX'}
+                    title="Español de México (es-MX)">México</button>
+                </div>
+              </div>
+
               {currentQuestion.type === 'multiple-choice' && currentQuestion.options && (
-                <div className="space-y-3">
+                <div className="lesson-options">
                   {shuffledOptions.map((option, idx) => {
                     const letter = String.fromCharCode(65 + idx); // A, B, C, D
                     const isSelected = selectedOption === option;
@@ -768,53 +601,18 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                     const isWrongSelection = hasSubmitted && isSelected && !isCorrect;
 
                     return (
-                      <div key={idx} className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          aria-pressed={isSelected}
-                          disabled={hasSubmitted}
-                          onClick={() => setSelectedOption(option)}
-                          className={`min-w-0 flex-1 p-3 sm:p-4 rounded-2xl [overflow-wrap:anywhere] border-2 text-left font-bold text-sm sm:text-base transition-all flex items-center justify-between shadow-xs active:scale-98 ${
-                            isAnswer
-                              ? 'bg-emerald-50 border-emerald-500 text-emerald-950 font-black shadow-xs'
-                              : isWrongSelection
-                              ? 'bg-rose-50 border-rose-500 text-rose-950'
-                              : isSelected
-                              ? 'bg-amber-50/80 border-[#E05615] text-[#24140E] shadow-xs font-bold'
-                              : 'bg-white hover:bg-[#FFFDF9] border-[#E8DFD5] hover:border-amber-400 text-[#24140E]'
-                          }`}
-                        >
-                          <div className="min-w-0 flex items-center space-x-3.5">
-                            {/* Circular Letter Badge */}
-                            <div className={`w-9 h-9 rounded-full font-black text-sm flex items-center justify-center shrink-0 shadow-xs ${
-                              isAnswer
-                                ? 'bg-emerald-600 text-white'
-                                : isSelected
-                                ? 'bg-[#E05615] text-white'
-                                : 'bg-[#FAF7F2] text-[#B45309] border border-[#E0D5C7]'
-                            }`}>
-                              {letter}
-                            </div>
-                            <span className="leading-tight">{option}</span>
-                          </div>
-
-                          <div className="flex items-center space-x-2 shrink-0">
-                            {/* Green checkmark on correct */}
-                            {isAnswer && (
-                              <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow font-black text-base shrink-0">
-                                ✓
-                              </div>
-                            )}
-                          </div>
+                      <div key={idx} className="lesson-option"
+                        data-state={isAnswer ? 'correct' : isWrongSelection ? 'wrong' : isSelected ? 'selected' : undefined}>
+                        <button type="button" aria-pressed={isSelected} disabled={hasSubmitted}
+                          onClick={() => setSelectedOption(option)}>
+                          <span className="lesson-letter">{letter}</span>
+                          <span>{option}</span>
+                          {isAnswer && <CheckCircle size={18} />}
+                          {isWrongSelection && <X size={18} />}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => speakSpanish(option, { lang: spanishVariant, rate: 0.88 })}
-                          aria-label={`Escuchar "${option}" (${spanishVariant})`}
-                          title="Escuchar"
-                          className="shrink-0 p-2.5 rounded-full bg-white text-[#92400E] border border-[#E0D5C7] hover:bg-amber-50"
-                        >
-                          <Volume2 className="w-4 h-4" />
+                        <button type="button" onClick={() => speakSpanish(option, { lang: spanishVariant, rate: 0.88 })}
+                          aria-label={`Escuchar "${option}" (${spanishVariant})`} title="Escuchar">
+                          <Volume2 size={17} />
                         </button>
                       </div>
                     );
@@ -1009,7 +807,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                       </div>
                       <div>
                         <span className="font-black text-[#B45309] block mb-0.5 text-xs">
-                          Respuesta de {currentQuestion.dialogue?.npcName || (isFoodOrCafe ? 'Camarero' : 'Guía')}:
+                          Respuesta de {currentQuestion.dialogue?.npcName || 'Guía Sofía'}:
                         </span>
                         <p className="text-[#524136] italic font-medium">
                           "{dialogueChosenChoice.npcResponse}"
@@ -1044,71 +842,42 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                     {currentQuestion.explanation}
                   </p>
 
-                  {/* Quick Translation Toggle in Feedback */}
-                  <div className="mt-3 pt-2.5 border-t border-black/10 flex flex-wrap items-center justify-between gap-2">
+                  <div className="mt-3 pt-2 border-t border-black/10 flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       data-testid="quiz-feedback-translate-btn"
+                      aria-expanded={showFullTranslation}
                       onClick={handleToggleFullTranslation}
-                      className="inline-flex items-center space-x-1.5 text-xs font-bold text-amber-950 bg-amber-100/90 hover:bg-amber-200 px-3.5 py-1.5 rounded-full border border-amber-300 transition-colors cursor-pointer shadow-xs active:scale-95"
+                      className="inline-flex items-center gap-2 min-h-10 text-sm font-semibold text-[#125852] hover:underline"
                     >
-                      <Languages className="w-3.5 h-3.5 text-[#E05615]" />
+                      <Languages size={18} />
                       <span>{showFullTranslation ? 'Ocultar traducción y reglas' : 'Traducir pregunta y ver reglas en inglés'}</span>
                     </button>
-                    <span className="text-[11px] font-semibold text-[#7A6B60]">0 🪙 (Gratuito tras responder)</span>
+                    <span className="text-xs text-[#566779]">Gratis</span>
                   </div>
                 </div>
               )}
 
-              {/* Full English Translation Card (Panel) */}
               {hasSubmitted && showFullTranslation && (
-                <div 
-                  data-testid="full-translation-panel"
-                  className="p-4 rounded-2xl bg-amber-50/95 border-2 border-amber-300 text-[#24140E] shadow-sm animate-fadeIn space-y-3"
-                >
-                  <div className="flex items-center justify-between pb-2 border-b border-amber-200/80">
-                    <div className="flex items-center space-x-2 text-amber-950 font-black text-xs sm:text-sm">
-                      <Languages className="w-4 h-4 text-[#E05615]" />
-                      <span>Traducción y Reglas en Inglés (English Translation & Rules):</span>
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="hide-translation-btn"
+                <div data-testid="full-translation-panel" className="p-4 rounded-2xl bg-white border border-[#e2e1db] space-y-3">
+                  <div className="flex gap-3 items-center justify-between">
+                    <h3 className="text-base font-semibold">Pregunta en inglés</h3>
+                    <button type="button" data-testid="hide-translation-btn"
                       onClick={() => setShowFullTranslation(false)}
-                      className="text-xs font-bold text-amber-800 hover:text-amber-950 px-2 py-0.5 rounded-lg hover:bg-amber-200/60 transition cursor-pointer"
-                    >
+                      className="text-sm font-semibold text-[#125852] hover:underline">
                       Ocultar traducción
                     </button>
                   </div>
-
-                  <div>
-                    <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wide block mb-0.5">
-                      Pregunta en inglés (Question in English):
-                    </span>
-                    <p className="text-sm sm:text-base font-bold text-[#24140E] leading-relaxed">
-                      "{questionEnglishText}"
-                    </p>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-amber-100/70 border border-amber-300">
-                    <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wide flex items-center space-x-1 mb-1">
-                      <Sparkles className="w-3.5 h-3.5 text-[#E05615] fill-amber-400" />
-                      <span>Regla Gramatical Oficial (Grammar Rule):</span>
-                    </span>
-                    <p className="text-xs sm:text-sm font-semibold text-[#24140E] leading-relaxed">
-                      {getEnglishGrammarExplanation(currentQuestion)}
-                    </p>
-                  </div>
-
-                  <div className="pt-1 text-[11px] text-[#7A6B60] font-medium flex items-center justify-between border-t border-amber-200/60">
-                    <span>💡 Explicación completa con reglas para principiantes.</span>
-                    <span className="text-emerald-700 font-bold">✓ Costo: 0 monedas</span>
+                  <p lang="en" className="text-base leading-relaxed">{questionEnglishText}</p>
+                  <div className="p-3 rounded-xl bg-[#e0efea]">
+                    <h3 className="text-sm font-semibold text-[#125852] mb-1">Regla gramatical</h3>
+                    <p lang="en" className="text-sm leading-relaxed">{getEnglishGrammarExplanation(currentQuestion)}</p>
                   </div>
                 </div>
               )}
 
               {/* Action Buttons: Check / Continue (Panels 8 & 9) */}
-              <div ref={lessonActions} className="lesson-actions pt-2 flex items-center justify-end space-x-3">
+              <div ref={lessonActions} className="lesson-actions">
                 {!hasSubmitted ? (
                   <button
                     onClick={handleCheckAnswer}
@@ -1118,63 +887,39 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                       (currentQuestion.type === 'word-order' && constructedWords.length === 0) ||
                       (currentQuestion.type === 'dialogue' && !dialogueChosenChoice && !selectedOption)
                     }
-                    className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-gradient-to-r from-[#E05615] via-[#EA580C] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] disabled:opacity-40 text-white font-black text-base shadow-md active:scale-95 transition-all"
+                    className="lesson-primary"
                   >
                     Comprobar (Check)
                   </button>
                 ) : isCorrect ? (
-                  <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full sm:w-auto">
-                    <button
-                      type="button"
-                      data-testid="quiz-action-tutor-btn"
-                      onClick={() => setIsChatbotOpen(prev => !prev)}
-                      className="w-full sm:w-auto px-5 py-3.5 rounded-full bg-gradient-to-r from-amber-500 via-amber-600 to-[#E05615] hover:from-amber-400 hover:to-[#C2410C] text-white font-black text-sm shadow-md active:scale-95 transition-all flex items-center justify-center space-x-2 cursor-pointer animate-pulse"
-                      title="Preguntar a Camino (Tutor IA) sobre esta respuesta y repasar gramática"
-                    >
-                      <Bot className="w-5 h-5 text-white" />
-                      <span>Preguntar al Tutor</span>
-                    </button>
-                    <button
-                      onClick={handleNextQuestion}
-                      className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-black text-base shadow-md active:scale-95 transition-all flex items-center justify-center space-x-2"
-                    >
-                      <span>Next</span>
-                      <ArrowRight className="w-5 h-5" />
-                    </button>
-                  </div>
+                  <button
+                    onClick={handleNextQuestion}
+                    className="lesson-primary"
+                  >
+                    <span>Next</span>
+                    <ArrowRight className="w-5 h-5" />
+                  </button>
                 ) : lives > 0 ? (
-                  <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full sm:w-auto">
-                    <button
-                      type="button"
-                      data-testid="quiz-action-tutor-btn"
-                      onClick={() => setIsChatbotOpen(prev => !prev)}
-                      className="w-full sm:w-auto px-5 py-3.5 rounded-full bg-gradient-to-r from-amber-500 via-amber-600 to-[#E05615] hover:from-amber-400 hover:to-[#C2410C] text-white font-black text-sm shadow-md active:scale-95 transition-all flex items-center justify-center space-x-2 cursor-pointer animate-pulse"
-                      title="Preguntar a Camino (Tutor IA) por qué la respuesta fue incorrecta"
-                    >
-                      <Bot className="w-5 h-5 text-white" />
-                      <span>Preguntar al Tutor</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setHasSubmitted(false);
-                        setIsCorrect(false);
-                        setIsChatbotOpen(false);
-                        setShowFullTranslation(false);
-                        setActiveQuizState({
-                          isActive: true,
-                          isAnswered: false,
-                          cityId,
-                          levelId: level.id,
-                          levelTitle: level.title,
-                          syllabusTopic: level.syllabusTopic
-                        });
-                      }}
-                      className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-[#F3B33D] hover:bg-[#F5BA31] text-[#24140E] font-black text-base shadow-md active:scale-95 transition-all flex items-center justify-center space-x-2"
-                    >
-                      <RotateCcw className="w-5 h-5" />
-                      <span>Retry</span>
-                    </button>
-                  </div>
+                  <button
+                    onClick={() => {
+                      setHasSubmitted(false);
+                      setIsCorrect(false);
+                      setIsChatbotOpen(false);
+                      setShowFullTranslation(false);
+                      setActiveQuizState({
+                        isActive: true,
+                        isAnswered: false,
+                        cityId,
+                        levelId: level.id,
+                        levelTitle: level.title,
+                        syllabusTopic: level.syllabusTopic
+                      });
+                    }}
+                    className="lesson-primary"
+                  >
+                    <RotateCcw className="w-5 h-5" />
+                    <span>Retry</span>
+                  </button>
                 ) : (
                   <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full sm:w-auto">
                     {/* Wait 15m Timer Pill */}

@@ -114,9 +114,30 @@ function additions(target: Level | BossMission) {
 // Compose the playable lesson at read time. Never write the extra questions
 // back into the teacher's editable curriculum or Supabase snapshots.
 function withQuestions<T extends Level | BossMission>(target: T): T {
-  const ids = new Set(target.questions.map(q => q.id));
-  const extra = additions(target).filter(q => !ids.has(q.id));
-  return extra.length ? { ...target, questions: [...target.questions, ...extra] } : target;
+  const bank = additions(target);
+  if (!bank.length) return target;
+
+  // Edits are saved as sparse overrides. Keep each one in its original slot so
+  // editing a later question does not change what a returning learner sees next.
+  const bankIds = new Set(bank.map(q => q.id));
+  const originals = target.questions.filter(q => !bankIds.has(q.id));
+  if (originals.length === target.questions.length) {
+    return { ...target, questions: [...originals, ...bank] };
+  }
+  const saved = new Map(target.questions.map(q => [q.id, q]));
+  // Reserve space for teacher edits if new core questions push a boss past the cap.
+  let freeSlots = 'tier' in target ? Infinity : Math.max(0, 50 - target.questions.length);
+  for (const question of bank) {
+    const override = saved.get(question.id);
+    if (override) originals.push(override);
+    else if (freeSlots > 0) {
+      originals.push(question);
+      freeSlots--;
+    }
+  }
+  if (originals.length === target.questions.length &&
+      originals.every((question, index) => question === target.questions[index])) return target;
+  return { ...target, questions: originals };
 }
 
 export function playableLevel(level: Level): Level {

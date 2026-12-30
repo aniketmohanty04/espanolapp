@@ -8,11 +8,8 @@ import { subscribeCloudSync } from '../services/cloudSync';
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useIdleSessionTimeout } from '../hooks/useIdleSessionTimeout';
-import {
-  areJsonValuesEqual,
-  broadcastCurriculumSyncSignal,
-  getFactoryDefaultCities
-} from '../services/adminCurriculumService';
+import { broadcastCurriculumSyncSignal, getFactoryDefaultCities } from '../services/adminCurriculumService';
+import { summarizeCurriculum } from '../services/curriculumSummary';
 import { notifySubAdminChange } from '../services/adminControlChannel';
 import {
   Shield,
@@ -208,95 +205,18 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
     setLoginError('Session expired after 4 minutes of inactivity. Please sign in again.');
   });
 
-  const factoryCityMap = useMemo(() => {
-    const map = new Map<string, any>();
-    for (const c of getFactoryDefaultCities()) {
-      map.set(c.id, c);
+  const defaults = useMemo(() => getFactoryDefaultCities(), []);
+  const summaries = useMemo(() => {
+    const byTeacher = new Map<string, ReturnType<typeof summarizeCurriculum>>();
+    const standard = summarizeCurriculum(defaults, defaults);
+    for (const admin of data?.admins ?? []) {
+      const saved = data?.raw.curriculumByAdmin[admin.email.trim().toLowerCase()];
+      byTeacher.set(admin.email, Array.isArray(saved) && saved.length
+        ? summarizeCurriculum(saved, defaults)
+        : standard);
     }
-    return map;
-  }, []);
-
-  const getModifiedCities = useCallback(
-    (adminEmail: string) => {
-      const rawSaved = data?.raw?.curriculumByAdmin?.[adminEmail];
-      const savedCities: any[] = Array.isArray(rawSaved) ? rawSaved : [];
-      const modified: { city: any; levelsCount: number; questionsCount: number; changedQuestions: number }[] = [];
-      for (const city of savedCities) {
-        const def = factoryCityMap.get(city?.id);
-        const savedLevels: any[] = Array.isArray(city?.levels) ? city.levels : [];
-        if (!def) {
-          const bossQs = Array.isArray(city?.bossMission?.questions) ? city.bossMission.questions.length : 0;
-          const qCount =
-            savedLevels.reduce(
-              (s, l) => s + (Array.isArray(l?.questions) ? l.questions.length : 0),
-              0
-            ) + bossQs;
-          modified.push({ city, levelsCount: savedLevels.length, questionsCount: qCount, changedQuestions: qCount });
-          continue;
-        }
-        let changedQuestions = 0;
-        const defLevels: any[] = Array.isArray(def.levels) ? def.levels : [];
-        if (!areJsonValuesEqual(savedLevels, defLevels)) {
-          const defLevelMap = new Map<string, any>(defLevels.map((l: any) => [l.id, l]));
-          const savedLevelIds = new Set(savedLevels.map((l: any) => l?.id));
-          for (const lvl of savedLevels) {
-            const defLvl = defLevelMap.get(lvl?.id);
-            const qs: any[] = Array.isArray(lvl?.questions) ? lvl.questions : [];
-            if (!defLvl) {
-              changedQuestions += qs.length;
-              continue;
-            }
-            const defQMap = new Map<string, any>((defLvl.questions || []).map((q: any) => [q.id, q]));
-            for (const q of qs) {
-              const dq = defQMap.get(q?.id);
-              if (!dq || !areJsonValuesEqual(q, dq)) {
-                changedQuestions += 1;
-              }
-            }
-            // Also count deleted factory questions
-            const savedQIds = new Set(qs.map((q: any) => q?.id));
-            for (const dq of defLvl.questions || []) {
-              if (!savedQIds.has(dq?.id)) changedQuestions += 1;
-            }
-          }
-          // Count questions inside deleted factory levels
-          for (const defLvl of defLevels) {
-            if (!savedLevelIds.has(defLvl?.id)) {
-              changedQuestions += Array.isArray(defLvl?.questions) ? defLvl.questions.length : 0;
-            }
-          }
-        }
-        // Also compare bossMission changes
-        const savedBoss = city?.bossMission;
-        const defBoss = def.bossMission;
-        const savedBossQs: any[] = Array.isArray(savedBoss?.questions) ? savedBoss.questions : [];
-        const defBossQs: any[] = Array.isArray(defBoss?.questions) ? defBoss.questions : [];
-        if (savedBoss || defBoss) {
-          if (!areJsonValuesEqual(savedBoss, defBoss)) {
-            const defBQMap = new Map<string, any>(defBossQs.map((q: any) => [q.id, q]));
-            const savedBQIds = new Set(savedBossQs.map((q: any) => q?.id));
-            for (const q of savedBossQs) {
-              const dq = defBQMap.get(q?.id);
-              if (!dq || !areJsonValuesEqual(q, dq)) changedQuestions += 1;
-            }
-            for (const dq of defBossQs) {
-              if (!savedBQIds.has(dq?.id)) changedQuestions += 1;
-            }
-          }
-        }
-        const qCount =
-          savedLevels.reduce(
-            (s, l) => s + (Array.isArray(l?.questions) ? l.questions.length : 0),
-            0
-          ) + savedBossQs.length;
-        if (changedQuestions > 0) {
-          modified.push({ city, levelsCount: savedLevels.length, questionsCount: qCount, changedQuestions });
-        }
-      }
-      return modified;
-    },
-    [data, factoryCityMap]
-  );
+    return byTeacher;
+  }, [data, defaults]);
 
   const selectedAdmin = useMemo(() => {
     if (!data || !selectedAdminEmail) return null;
@@ -685,7 +605,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                         {filteredAdmins.map((admin) => {
                           const safeAssignments = Array.isArray(admin.assignments) ? admin.assignments : [];
                           const subTotal = safeAssignments.reduce((s, a) => s + (a?.submissionCount || 0), 0);
-                          const actualEditedCities = getModifiedCities(admin.email).length;
+                          const actualEditedCities = summaries.get(admin.email)?.editedCount ?? 0;
                           return (
                             <tr
                               key={admin.email}
@@ -810,7 +730,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                 <div className="h-8 w-px bg-[#EFE5D8]" />
                 <div>
                   <span className="text-[#7A6B60] block">Cities Edited</span>
-                  <span className="font-bold text-base text-[#E05615] tabular-nums">{getModifiedCities(selectedAdmin.email).length}</span>
+                  <span className="font-bold text-base text-[#E05615] tabular-nums">{summaries.get(selectedAdmin.email)?.editedCount ?? 0}</span>
                 </div>
                 <div className="h-8 w-px bg-[#EFE5D8]" />
                 <button
@@ -874,7 +794,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                       : 'border-transparent text-[#7A6B60] hover:text-[#24140E]'
                   }`}
                 >
-                  Curriculum Overrides ({getModifiedCities(selectedAdmin.email).length})
+                  Curriculum
                 </button>
               </div>
 
@@ -1024,47 +944,45 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
 
               {/* Detail Tab 3: Curriculum Overrides */}
               {detailTab === 'curriculum' && (() => {
-                const modifiedCities = getModifiedCities(selectedAdmin.email);
+                const summary = summaries.get(selectedAdmin.email);
+                if (!summary) return null;
                 return (
                   <div className="overflow-x-auto">
-                    {modifiedCities.length === 0 ? (
-                      <div className="py-10 text-center text-xs text-[#7A6B60]">
-                        No custom curriculum overrides saved by this instructor.
-                      </div>
-                    ) : (
-                      <table className="w-full text-left border-collapse text-xs">
-                        <thead>
-                          <tr className="bg-[#FAF7F2] border-b border-[#E0D5C7] text-[11px] font-semibold uppercase tracking-wider text-[#7A6B60]">
-                            <th className="py-2.5 px-5">City</th>
-                            <th className="py-2.5 px-4">Region / ID</th>
-                            <th className="py-2.5 px-4 text-right">Levels</th>
-                            <th className="py-2.5 px-4 text-right">Total Questions</th>
-                            <th className="py-2.5 px-5 text-right">Modified Questions</th>
+                    <p className="px-5 py-3 text-xs text-[#566779]">
+                      {summary.editedCount === 0 && 'No custom curriculum overrides saved by this instructor. '}
+                      Totals include built-in questions. Select a city to see each lesson.
+                    </p>
+                    <table className="w-full text-left text-xs tabular-nums">
+                      <thead className="bg-[#FAF7F2] text-[#566779]">
+                        <tr>
+                          <th className="py-3 px-5">City</th>
+                          <th className="px-3 text-right">Lesson questions</th>
+                          <th className="px-3 text-right">Boss mission</th>
+                          <th className="px-3 text-right">Total questions</th>
+                          <th className="px-5 text-right">Modified questions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFE5D8]">
+                        {summary.cities.map(city => (
+                          <tr key={city.id} className="align-top">
+                            <td className="py-3 px-5">
+                              <details>
+                                <summary className="cursor-pointer font-semibold text-[#122f46]">{city.name}</summary>
+                                <ol className="mt-2 space-y-1 text-[#566779]">
+                                  {city.lessons.map(lesson => (
+                                    <li key={lesson.id}>Lesson {lesson.number} · {lesson.count} questions</li>
+                                  ))}
+                                </ol>
+                              </details>
+                            </td>
+                            <td className="p-3 text-right">{city.lessonCount}</td>
+                            <td className="p-3 text-right">{city.bossCount}</td>
+                            <td className="p-3 text-right font-semibold">{city.lessonCount + city.bossCount}</td>
+                            <td className="py-3 px-5 text-right">{city.changedQuestions}</td>
                           </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#EFE5D8]">
-                          {modifiedCities.map(({ city, levelsCount, questionsCount, changedQuestions }, idx) => (
-                            <tr key={city?.id || idx}>
-                              <td className="py-2.5 px-5 font-semibold text-[#24140E]">
-                                {city?.name || city?.title || `City ${idx + 1}`}
-                              </td>
-                              <td className="py-2.5 px-4 font-mono text-[#7A6B60]">
-                                {city?.id || '—'}
-                              </td>
-                              <td className="py-2.5 px-4 text-right tabular-nums text-[#24140E]">
-                                {levelsCount}
-                              </td>
-                              <td className="py-2.5 px-4 text-right tabular-nums text-[#24140E]">
-                                {questionsCount}
-                              </td>
-                              <td className="py-2.5 px-5 text-right tabular-nums font-semibold text-[#E05615]">
-                                {changedQuestions}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 );
               })()}

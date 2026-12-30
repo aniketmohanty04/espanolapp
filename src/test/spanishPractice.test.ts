@@ -1,6 +1,8 @@
 /// <reference types="node" />
 import { existsSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
+import { summarizeCurriculum } from '../services/curriculumSummary';
+import { visibleQuestionPrompt } from '../utils/visibleQuestionPrompt';
 import { ALL_CITIES, getAllQuestions, getLevelById, getQuestionById } from '../data/citiesData';
 import { SYLLABUS_MODULES } from '../data/syllabusData';
 import cities from '../data/spanishPractice/cities.json';
@@ -197,6 +199,52 @@ describe('Spanish I paper practice', () => {
     expect(composed.questions).toHaveLength(lvl1.questions.length + paperCount(lvl1));
     expect(composed.questions.filter(q => q.id === samplePaperId)).toHaveLength(1);
     expect(composed.questions.find(q => q.id === samplePaperId)?.prompt).toBe('Teacher override prompt');
+  });
+
+  it('matches Master Admin totals to every playable lesson and boss, with no edits for bank items', () => {
+    const report = summarizeCurriculum(JSON.parse(JSON.stringify(ALL_CITIES)), ALL_CITIES);
+    expect(report.editedCount).toBe(0);
+    expect(report.cities).toHaveLength(15);
+    for (const [index, city] of ALL_CITIES.entries()) {
+      const row = report.cities[index];
+      expect(row.changedQuestions).toBe(0);
+      expect(row.lessons.map(item => item.count)).toEqual(
+        city.levels.map(level => getLevelById(city.id, level.id)?.questions.length)
+      );
+      expect(row.bossCount).toBe(playableBoss(city.bossMission).questions.length);
+    }
+    expect(report.cities[0].lessons[0].count).toBe(11);
+    expect(report.cities[0].bossCount).toBe(50);
+  });
+
+  it('keeps teacher edits in the same slot and only counts each edit once', () => {
+    const city = structuredClone(ALL_CITIES[0]);
+    const level = city.levels[0];
+    const boss = city.bossMission;
+    const lessonBefore = playableLevel(level).questions;
+    const bossBefore = playableBoss(boss).questions;
+    level.questions.push({ ...lessonBefore[9], prompt: 'New lesson prompt' });
+    boss.questions.push({ ...bossBefore[49], prompt: 'New boss prompt' });
+    const saved = structuredClone(city);
+    const lessonAfter = playableLevel(city.levels[0]).questions;
+    const bossAfter = playableBoss(boss).questions;
+    expect(lessonAfter.map(q => q.id)).toEqual(lessonBefore.map(q => q.id));
+    expect(bossAfter.map(q => q.id)).toEqual(bossBefore.map(q => q.id));
+    expect(lessonAfter[9].prompt).toBe('New lesson prompt');
+    expect(bossAfter[49].prompt).toBe('New boss prompt');
+    const report = summarizeCurriculum([city], ALL_CITIES);
+    expect(report.editedCount).toBe(1);
+    expect(report.cities[0]).toMatchObject({ changedQuestions: 2, bossCount: 50 });
+    expect(city).toEqual(saved);
+    boss.questions.unshift({ ...boss.questions[0], id: 'extra-core' });
+    const capped = playableBoss(boss).questions;
+    expect(capped).toHaveLength(50);
+    expect(capped[49].prompt).toBe('New boss prompt');
+  });
+
+  it('only strips a reading passage if it is still present in the edited prompt', () => {
+    expect(visibleQuestionPrompt('La playa.\n\n¿Dónde?', 'La playa.')).toBe('¿Dónde?');
+    expect(visibleQuestionPrompt('¿Dónde?', 'La playa.')).toBe('¿Dónde?');
   });
 
   it('links review questions to lesson contexts without replacing their paper stems', () => {

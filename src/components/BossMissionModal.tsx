@@ -1,3 +1,4 @@
+import { visibleQuestionPrompt } from '../utils/visibleQuestionPrompt';
 import React, { useState, useEffect, useMemo } from 'react';
 import { REWARD_CONFIG, useGame } from '../context/GameContext';
 import { BossMission, Question } from '../types';
@@ -16,7 +17,7 @@ import {
   Sparkles,
   Lock,
   Lightbulb,
-  Bot,
+  MessageCircle,
   Languages,
   Volume2
 } from 'lucide-react';
@@ -512,24 +513,17 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                         </span>
                       </button>
 
-                      {/* Tutor IA Button in Boss Modal */}
                       <button
                         type="button"
-                        onClick={() => {
-                          if (hasSubmitted) {
-                            setIsChatbotOpen(prev => !prev);
-                          }
-                        }}
+                        className="lesson-camino inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#923a21] bg-[#fbe1d4] enabled:hover:bg-[#f6cbb7] disabled:text-[#91533e] disabled:bg-[#faeae1] disabled:cursor-not-allowed"
+                        data-testid="quiz-tutor-btn"
                         disabled={!hasSubmitted}
-                        className={`inline-flex items-center space-x-1 px-3 py-1 rounded-full text-xs font-black border transition-all shadow-sm ${
-                          !hasSubmitted
-                            ? 'bg-amber-100/80 text-amber-900 border-amber-300 opacity-75 cursor-not-allowed'
-                            : 'bg-gradient-to-r from-emerald-600 to-teal-700 text-white border-emerald-300 hover:scale-105 active:scale-95 cursor-pointer animate-pulse'
-                        }`}
-                        title={!hasSubmitted ? '🔒 Tutor bloqueado durante la pregunta' : 'Preguntar a Camino sobre este enigma'}
+                        onClick={() => setIsChatbotOpen(prev => !prev)}
+                        title={hasSubmitted ? 'Preguntar a Camino sobre este enigma' : 'Responde para desbloquear el tutor'}
                       >
-                        {!hasSubmitted ? <Lock className="w-3 h-3 text-amber-700" /> : <Bot className="w-3 h-3 text-white" />}
-                        <span>{hasSubmitted ? 'Tutor IA' : 'Tutor (🔒)'}</span>
+                        <MessageCircle size={16} />
+                        Camino AI
+                        {!hasSubmitted && <Lock size={14} />}
                       </button>
 
                       {/* Full Question Translation Button in Boss Modal */}
@@ -565,7 +559,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                     </div>
                   </div>
                   <p className="text-sm sm:text-base text-[#24140E] mt-1.5 font-bold leading-relaxed font-serif">
-                    {currentQuestion.readingPassage ? activeQuestionPrompt.slice(currentQuestion.readingPassage.length).trim() : activeQuestionPrompt}
+                    {visibleQuestionPrompt(activeQuestionPrompt, currentQuestion.readingPassage)}
                   </p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                     <button
@@ -860,24 +854,13 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                     Confirmar al Jefe
                   </button>
                 ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setIsChatbotOpen(prev => !prev)}
-                      className="flex items-center space-x-1.5 px-5 py-2.5 rounded-full bg-gradient-to-r from-amber-500 via-amber-600 to-[#E05615] hover:from-amber-400 hover:to-[#C2410C] text-white font-black text-sm shadow-md transition-all cursor-pointer animate-pulse"
-                      title="Preguntar a Camino (Tutor IA) sobre esta respuesta"
-                    >
-                      <Bot className="w-4 h-4 text-white" />
-                      <span>Preguntar al Tutor</span>
-                    </button>
-                    <button
-                      onClick={handleNext}
-                      className="flex items-center space-x-1.5 px-7 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm shadow-md transition-all"
-                    >
-                      <span>{currentIndex + 1 < bossMission.questions.length ? 'Siguiente Fase' : 'Veredicto Final'}</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
-                  </>
+                  <button
+                    onClick={handleNext}
+                    className="flex items-center space-x-1.5 px-7 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm shadow-md transition-all"
+                  >
+                    <span>{currentIndex + 1 < bossMission.questions.length ? 'Siguiente Fase' : 'Veredicto Final'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
                 )}
               </div>
             </div>

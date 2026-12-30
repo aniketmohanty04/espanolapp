@@ -479,9 +479,6 @@
   .boss-actions button { min-height: 46px; }
   .boss-layer button, .lesson-layer button, .exam-dialog button { touch-action: manipulation; white-space: normal; }
   .boss-layer input, .lesson-layer input, .exam-dialog select { font-size: 16px; }
-  .lesson-layer .lesson-arena { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 16px; }
-  .lesson-arena > div { min-width: 0; }
-  .lesson-arena .lesson-bubble { max-width: none; width: 100%; margin-bottom: 0; }
   .city-study .boss-card { padding: 17px 15px; gap: 12px; }
   .boss-card h3 { font-size: 1.13rem; }
   .boss-card .path-open { width: 100%; }
@@ -545,12 +542,6 @@
 .study-dialog [data-dismiss] { flex-shrink: 0; min-height: 40px; min-width: 40px; }
 body:has(.study-dialog, .lesson-layer, .boss-layer, [aria-label="Travel menu"]) { overflow: hidden; }
 @media (max-width: 540px) {
-  .lesson-hud { padding: 10px 8px; gap: 6px; flex-wrap: wrap; }
-  .lesson-hud > div:first-child { gap: 2px; }
-  .lesson-hud > div:first-child svg { width: 16px; height: 16px; margin: 0; }
-  .lesson-hud > div:nth-child(2) { padding-inline: 6px; font-size: .67rem; }
-  .lesson-hud > div:last-child { gap: 5px; margin-left: auto; }
-  .lesson-hud > div:last-child > div { margin: 0; padding-inline: 6px; }
   .study-dialog > div > div { padding-inline: 14px; }
   .study-dialog > div > div:first-child > div { min-width: 0; overflow-wrap: anywhere; }
   .study-dialog > div > div:first-child > div > div:first-child:not(:only-child):has(> svg:only-child) { display: none; }
@@ -561,7 +552,7 @@ body:has(.study-dialog, .lesson-layer, .boss-layer, [aria-label="Travel menu"]) 
 }
 
 .learner .bg-\[\#E05615\].text-white { background-color: #b54010; }
-.learner:has([aria-modal="true"]) .camino-toggle,
+.learner:has([aria-modal="true"], .lesson-camino) .camino-toggle,
 .learner:has([aria-modal="true"]) [data-testid="pip-chatbot-window"] { display: none; }
 .study-dialog { overflow-wrap: anywhere; }
 .study-tabs button, .review-tabs button { min-width: 0; padding: 6px 1px; min-height: 38px; justify-content: center; }
