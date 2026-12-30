@@ -64,7 +64,6 @@ import {
   fetchRegisteredStudents
 } from '../services/assignmentsService';
 import { 
-  Shield, 
   Lock, 
   Mail,
   LogOut, 
@@ -85,7 +84,6 @@ import {
   Database,
   Eye,
   X,
-  FileCode,
   Check,
   ClipboardList,
   Calendar,
@@ -99,30 +97,6 @@ interface AdminScreenProps {
   onPortalLocked?: () => void;
   initialScreen?: 'admin-login' | 'admin-dashboard' | 'admin';
 }
-
-const RLS_SQL = `-- 1. Habilitar RLS en todas las tablas y revocar acceso directo al cliente
-alter table public.player_progress enable row level security;
-alter table public.gemini_rate_limits enable row level security;
-revoke all on public.player_progress from anon, authenticated;
-
--- 2. Política estricta: solo el backend (service_role) opera sobre player_progress
-drop policy if exists "Aislamiento de Jugador" on public.player_progress;
-create policy "Aislamiento de Jugador" on public.player_progress
-  for all
-  using (auth.role() = 'service_role');
-
--- 3. Tabla para currículo personalizado y tareas (exclusivo para service_role / Admin)
-create table if not exists public.curriculum_content (
-  id text primary key default 'active_curriculum',
-  data jsonb not null,
-  updated_at timestamptz default now()
-);
-
-alter table public.curriculum_content enable row level security;
-revoke all on public.curriculum_content from anon, authenticated;
-
-create policy "Escritura exclusiva admin" on public.curriculum_content
-  for all to service_role using (true);`;
 
 export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortalLocked, initialScreen }) => {
   // Auth state — verifies Teacher Email & Password after URL ?key= unlocks the portal route
@@ -190,7 +164,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   }, [isAuthenticated]);
 
   // Navigation tab
-  const [activeTab, setActiveTab] = useState<'questions' | 'levels' | 'tester' | 'assignments' | 'security'>('questions');
+  const [activeTab, setActiveTab] = useState<'questions' | 'levels' | 'tester' | 'assignments'>('questions');
 
   const getCurrentAdminKey = () =>
     (getActiveAdminSession()?.email || getAdminEmail() || 'admin').trim().toLowerCase();
@@ -1649,17 +1623,6 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
             <ClipboardList />
             <span>Assignments</span>
           </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'security'}
-            onClick={() => setActiveTab('security')}
-            className="admin-tab"
-          >
-            <Shield />
-            <span>Security</span>
-          </button>
         </div>
       </header>
 
@@ -2281,98 +2244,6 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                   </div>
                 );
               })()}
-            </div>
-          </div>
-        )}
-
-        {/* =================================================================
-           TAB 4: SEGURIDAD Y POLÍTICAS RLS DE SUPABASE
-           ================================================================= */}
-        {activeTab === 'security' && (
-          <div className="space-y-6 max-w-4xl mx-auto">
-            <div className="bg-white p-6 rounded-3xl border border-[#E0D5C7] shadow-xs space-y-4">
-              <div className="flex items-center space-x-2 text-emerald-700">
-                <Shield className="w-6 h-6" />
-                <h3 className="font-serif font-black text-lg text-[#24140E]">
-                  Security Audit &amp; RLS Policy Checklist
-                </h3>
-              </div>
-              <p className="text-xs text-[#7A6B60] leading-relaxed">
-                This panel implements the essential security guidelines for educational apps with a Supabase cloud backend.
-              </p>
-
-              {/* 5 Security Checkpoints Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
-                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-1">
-                  <div className="flex items-center space-x-1.5 text-xs font-black text-emerald-900">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>1. Row-Level Security (RLS)</span>
-                  </div>
-                  <p className="text-[11px] text-emerald-950 leading-tight">
-                    Protected tables. Public anon keys cannot alter other users' records or modify the published curriculum.
-                  </p>
-                </div>
-
-                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-1">
-                  <div className="flex items-center space-x-1.5 text-xs font-black text-emerald-900">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>2. Access Control &amp; URL Tampering Protection</span>
-                  </div>
-                  <p className="text-[11px] text-emerald-950 leading-tight">
-                    Portal access restricted by server-signed HttpOnly JWT cookies. Tampering with URL IDs or routes is rejected.
-                  </p>
-                </div>
-
-                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-1">
-                  <div className="flex items-center space-x-1.5 text-xs font-black text-emerald-900">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>3. No Hardcoded Secrets</span>
-                  </div>
-                  <p className="text-[11px] text-emerald-950 leading-tight">
-                    Server-side PBKDF2-SHA256 verification and fail-closed environment variables (<code className="font-mono">ADMIN_SECRET_KEY</code>, <code className="font-mono">ADMIN_JWT_SECRET</code>).
-                  </p>
-                </div>
-
-                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-1">
-                  <div className="flex items-center space-x-1.5 text-xs font-black text-emerald-900">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>4. Strict Anti-XSS Validation</span>
-                  </div>
-                  <p className="text-[11px] text-emerald-950 leading-tight">
-                    HTML string sanitization, length checks, prototype-pollution filtering, and safe text rendering.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* SQL Snippet for Supabase Editor */}
-            <div className="bg-[#24140E] text-white p-6 rounded-3xl border border-[#3E281C] shadow-lg space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2">
-                  <FileCode className="w-5 h-5 text-sky-200" strokeWidth={1.5} />
-                  <h4 className="font-mono text-sm font-semibold text-sky-200">
-                    supabase/admin_rls.sql — Recommended Policies
-                  </h4>
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(RLS_SQL);
-                      setNotification({ message: 'SQL copied to clipboard.', type: 'success' });
-                    } catch {
-                      setNotification({ message: 'Could not copy SQL to clipboard. Please copy it manually.', type: 'error' });
-                    }
-                  }}
-                  className="px-3 py-1 bg-white/10 hover:bg-white/20 rounded-xl text-xs font-mono font-bold transition cursor-pointer"
-                >
-                  Copy SQL
-                </button>
-              </div>
-
-              <pre className="text-xs font-mono bg-black/40 p-4 rounded-xl overflow-x-auto text-[#EADFCF] leading-relaxed">
-                {RLS_SQL}
-              </pre>
             </div>
           </div>
         )}
