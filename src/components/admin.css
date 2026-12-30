@@ -1,0 +1,288 @@
+/* Scoped editorial Admin UI matching the Student UI tokens (public/static.css & src/journey.css).
+ * Built with /unslop principles (unslop by Damir Sokolovsky, @heydamir, CC BY 4.0):
+ * quiet warm-paper chrome, coastal navy ink, hairline borders, one terracotta accent, zero slop.
+ */
+
+.admin-ui {
+  --font-sans: var(--body-type);
+  --font-serif: var(--display-type);
+  --admin-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --admin-surface: #ffffff;
+  --admin-raised: #f5f3ec;
+  --admin-hover: #efeae0;
+  --admin-shadow-sm: 0 1px 2px rgba(18, 47, 70, 0.05);
+  --admin-shadow-md: 0 16px 48px rgba(18, 47, 70, 0.14);
+  font-family: var(--body-type);
+  color: var(--ink);
+  background-color: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-ui .font-serif {
+  font-family: var(--display-type);
+  letter-spacing: -0.025em;
+  font-weight: 600;
+}
+
+.admin-ui .font-sans {
+  font-family: var(--body-type);
+}
+
+/* Normalize overly heavy AI-template weights into calm editorial scale (400–600) */
+.admin-ui :is(.font-black, .font-extrabold) {
+  font-weight: 600;
+}
+
+/* Neutralize uppercase wide-tracked labels into readable sentence case */
+.admin-ui :is(.uppercase.tracking-wider, .uppercase.tracking-widest) {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* Brand mark matching the Student top bar */
+.admin-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  color: var(--ink);
+  font: 600 1.2rem/1 var(--display-type);
+  letter-spacing: -0.03em;
+}
+
+.admin-brand img {
+  width: 36px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+/* Sticky top header & tab rail */
+.admin-header {
+  background-color: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-header-row {
+  min-height: 60px;
+}
+
+.admin-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms var(--admin-ease), border-color 150ms var(--admin-ease), background-color 150ms var(--admin-ease);
+}
+
+.admin-tab:hover {
+  color: var(--ink);
+}
+
+.admin-tab[aria-selected='true'] {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--ink);
+}
+
+.admin-tab svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+  flex-shrink: 0;
+}
+
+/* Primary, secondary, navy, and quiet destructive controls */
+.admin-btn-primary,
+.admin-btn-secondary,
+.admin-btn-ink,
+.admin-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms var(--admin-ease), border-color 150ms var(--admin-ease), color 150ms var(--admin-ease), transform 120ms var(--admin-ease), opacity 150ms var(--admin-ease);
+}
+
+.admin-btn-primary {
+  background-color: var(--accent);
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: var(--admin-shadow-sm);
+}
+
+.admin-btn-primary:hover:enabled {
+  background-color: #a93212;
+}
+
+.admin-btn-ink {
+  background-color: var(--ink);
+  color: #ffffff;
+  border: 1px solid transparent;
+}
+
+.admin-btn-ink:hover:enabled {
+  background-color: var(--sea);
+}
+
+.admin-btn-secondary {
+  background-color: var(--admin-surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.admin-btn-secondary:hover:enabled {
+  background-color: var(--admin-raised);
+  border-color: #cfd3d0;
+}
+
+.admin-btn-danger {
+  background-color: var(--admin-surface);
+  color: #a32622;
+  border: 1px solid var(--line);
+}
+
+.admin-btn-danger:hover:enabled {
+  background-color: #fdf2f1;
+  border-color: #ecc9c6;
+}
+
+.admin-ui :is(.admin-btn-primary, .admin-btn-secondary, .admin-btn-ink, .admin-btn-danger):active:enabled {
+  transform: scale(0.98);
+}
+
+.admin-ui :is(.admin-btn-primary, .admin-btn-secondary, .admin-btn-ink, .admin-btn-danger):disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Focus rings matching the Student UI */
+.admin-ui :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--sea);
+  outline-offset: 2px;
+}
+
+/* Login card */
+.admin-login-card {
+  background-color: var(--admin-surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 8px 28px rgba(18, 47, 70, 0.06);
+}
+
+.admin-input {
+  width: 100%;
+  min-height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+  color: var(--ink);
+  font-size: 0.875rem;
+  transition: border-color 150ms var(--admin-ease), background-color 150ms var(--admin-ease);
+}
+
+.admin-input:focus {
+  border-color: var(--sea);
+  background-color: #ffffff;
+  outline: none;
+}
+
+/* Map legacy warm-brown / orange AdminScreen utility tokens cleanly onto the Student UI palette */
+.admin-ui .bg-\[\#FAF7F2\] { background-color: var(--paper); }
+.admin-ui .bg-\[\#FAF7F2\]\/60 { background-color: rgba(255, 252, 245, 0.72); }
+.admin-ui .hover\:bg-\[\#FAF7F2\]:hover { background-color: var(--admin-raised); }
+.admin-ui .hover\:bg-\[\#F2ECE1\]:hover { background-color: var(--admin-hover); }
+.admin-ui .bg-\[\#24140E\] { background-color: var(--ink); }
+.admin-ui .hover\:bg-\[\#3A2219\]:hover { background-color: var(--sea); }
+.admin-ui .bg-\[\#E05615\] { background-color: var(--accent); }
+.admin-ui .hover\:bg-\[\#C2410C\]:hover,
+.admin-ui .hover\:bg-\[\#c8490e\]:hover { background-color: #a93212; }
+.admin-ui .bg-\[\#FFF4E8\] { background-color: var(--admin-raised); }
+.admin-ui .hover\:bg-\[\#FFE8D1\]:hover { background-color: var(--admin-hover); }
+.admin-ui .bg-\[\#FFF5D6\] { background-color: var(--admin-raised); }
+.admin-ui .hover\:bg-\[\#FDE68A\]:hover { background-color: var(--admin-hover); }
+.admin-ui :is(.bg-orange-50, .bg-orange-100) { background-color: var(--admin-raised); }
+.admin-ui .hover\:bg-orange-50:hover { background-color: var(--admin-hover); }
+.admin-ui .border-orange-200 { border-color: var(--line); }
+
+.admin-ui .text-\[\#24140E\] { color: var(--ink); }
+.admin-ui :is(.text-\[\#4A3B32\], .text-\[\#4A3528\], .text-\[\#52443B\]) { color: #2b4558; }
+.admin-ui :is(.text-\[\#6B584D\], .text-\[\#7A6B60\], .text-\[\#8C7A6B\], .text-\[\#A89A8E\]) { color: var(--muted); }
+.admin-ui :is(.text-\[\#E05615\], .text-\[\#C2410C\], .text-\[\#9A3412\], .text-\[\#B45309\]) { color: var(--ink); }
+.admin-ui .hover\:text-\[\#E05615\]:hover { color: var(--accent); }
+.admin-ui .hover\:text-\[\#24140E\]:hover { color: var(--ink); }
+
+.admin-ui :is(
+  .border-\[\#E0D5C7\],
+  .border-\[\#D5C7B5\],
+  .border-\[\#EFE5D8\],
+  .border-\[\#EADFCF\],
+  .border-\[\#DFD2C0\],
+  .border-\[\#F2ECE1\],
+  .border-\[\#FAD6B8\],
+  .border-\[\#F3B33D\],
+  .border-\[\#3E281C\]
+) {
+  border-color: var(--line);
+}
+
+.admin-ui .divide-\[\#EFE5D8\] > :not(:first-child) {
+  border-color: var(--line);
+}
+
+.admin-ui .hover\:border-\[\#E05615\]\/50:hover {
+  border-color: #b7c3ca;
+}
+
+.admin-ui .focus\:ring-\[\#E05615\]:focus,
+.admin-ui .focus\:border-\[\#E05615\]:focus {
+  border-color: var(--sea);
+  --tw-ring-color: rgba(7, 105, 158, 0.25);
+}
+
+/* Soften modal overlays and surfaces (no harsh glass/backdrop blur) */
+.admin-ui .fixed.inset-0.bg-black\/60 {
+  background-color: rgba(16, 40, 62, 0.56);
+  backdrop-filter: none;
+}
+
+.admin-ui .fixed.inset-0 > :is(.rounded-3xl, .rounded-2xl) {
+  border-radius: 16px;
+  border-width: 1px;
+  border-color: var(--line);
+  box-shadow: var(--admin-shadow-md);
+}
+
+.admin-ui .rounded-3xl {
+  border-radius: 16px;
+}
+
+.admin-ui :is(.shadow-xl, .shadow-2xl) {
+  box-shadow: var(--admin-shadow-md);
+}
+
+.admin-ui .transition-all {
+  transition-property: color, background-color, border-color, opacity, transform;
+  transition-duration: 150ms;
+  transition-timing-function: var(--admin-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-ui *, .admin-ui *::before, .admin-ui *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

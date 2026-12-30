@@ -1,6 +1,7 @@
 import { subscribeCloudSync } from '../services/cloudSync';
 import { searchQuestions, emptyQuestionMessage, nextLevelNumber } from '../utils/curriculumChecks';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import './admin.css';
 import { 
   City, 
   Level, 
@@ -80,7 +81,6 @@ import {
   Volume2, 
   HelpCircle, 
   BookOpen, 
-  Sparkles,
   Layers,
   Database,
   Eye,
@@ -675,7 +675,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       if (syncRes.warning) {
         setNotification({ message: syncRes.warning, type: 'error' });
       } else if (syncRes.success) {
-        setNotification({ message: 'Assignment saved & published live to students!', type: 'success' });
+        setNotification({ message: 'Assignment saved and published live to students.', type: 'success' });
       } else {
         setNotification({ message: `Saved locally, but cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' });
       }
@@ -775,7 +775,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       if (res.warning) {
         setNotification({ message: res.warning, type: 'error' });
       } else if (res.success) {
-        setNotification({ message: 'All assignments synced live to Supabase!', type: 'success' });
+        setNotification({ message: 'All assignments synced live to Supabase.', type: 'success' });
       } else {
         setNotification({ message: `Cloud sync failed: ${res.error || 'Unknown error'}`, type: 'error' });
       }
@@ -869,7 +869,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         id: 'boss',
         cityId: selectedCity.id,
         levelNumber: 99,
-        title: `👑 ${selectedCity.bossMission.title}`,
+        title: selectedCity.bossMission.title,
         subtitle: `${selectedCity.bossMission.characterName} • ${selectedCity.bossMission.characterRole}`,
         tier: 'hot' as DifficultyTier,
         syllabusTopic: 'Boss Mission',
@@ -1047,7 +1047,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       refreshCurriculum();
       setNotification(
         cloudRes.success
-          ? { message: '✓ Currículo restablecido a los valores oficiales de fábrica y sincronizado.', type: 'success' }
+          ? { message: 'Currículo restablecido a los valores de fábrica y sincronizado.', type: 'success' }
           : { message: `Cloud reset failed: ${cloudRes.error || 'Unknown error'}`, type: 'error' }
       );
     } finally {
@@ -1073,7 +1073,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         refreshCurriculum();
         setNotification(
           resetRes.success
-            ? { message: '✓ Curriculum matches factory defaults and cloud overrides were cleared.', type: 'success' }
+            ? { message: 'Curriculum matches factory defaults and cloud overrides were cleared.', type: 'success' }
             : { message: `Cloud reset failed: ${resetRes.error || 'Unknown error'}`, type: 'error' }
         );
         return;
@@ -1081,7 +1081,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       const res = await syncCurriculumToCloud(active);
       if (res.success) {
         setNotification({
-          message: '✓ Published live! All users will now see your updated curriculum.',
+          message: 'Published live. All users now see your updated curriculum.',
           type: 'success'
         });
       } else {
@@ -1109,7 +1109,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     setNotification({
-      message: '✓ Copia de seguridad del currículo descargada con éxito.',
+      message: 'Copia de seguridad del currículo descargada.',
       type: 'success'
     });
   };
@@ -1147,7 +1147,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
           const cloudRes = await syncCurriculumToCloud(getActiveCurriculum());
           setNotification(
             cloudRes.success
-              ? { message: '✓ Currículo importado y publicado en vivo.', type: 'success' }
+              ? { message: 'Currículo importado y publicado en vivo.', type: 'success' }
               : { message: `Imported locally, cloud sync failed: ${cloudRes.error || 'Unknown error'}`, type: 'error' }
           );
         } finally {
@@ -1263,8 +1263,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         if (syncRes.success) {
           setNotification({
             message: isNewQuestion
-              ? '✓ Nueva pregunta añadida y publicada en vivo.'
-              : '✓ Pregunta actualizada y sincronizada en vivo.',
+              ? 'Nueva pregunta añadida y publicada en vivo.'
+              : 'Pregunta actualizada y sincronizada en vivo.',
             type: 'success'
           });
         } else {
@@ -1308,7 +1308,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
           const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
           setNotification(
             syncRes.success
-              ? { message: '✓ Pregunta eliminada y sincronizada en vivo.', type: 'info' }
+              ? { message: 'Pregunta eliminada y sincronizada en vivo.', type: 'info' }
               : { message: `Deleted locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
           );
         } finally {
@@ -1343,7 +1343,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
         setNotification(
           syncRes.success
-            ? { message: isNewLevel ? '✓ Nuevo nivel creado y publicado en vivo.' : '✓ Nivel actualizado y publicado en vivo.', type: 'success' }
+            ? { message: isNewLevel ? 'Nuevo nivel creado y publicado en vivo.' : 'Nivel actualizado y publicado en vivo.', type: 'success' }
             : { message: `Level saved locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
         );
       } finally {
@@ -1375,7 +1375,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
           const syncRes = await syncCurriculumToCloud(getActiveCurriculum());
           setNotification(
             syncRes.success
-              ? { message: '✓ Nivel eliminado y sincronizado en vivo.', type: 'info' }
+              ? { message: 'Nivel eliminado y sincronizado en vivo.', type: 'info' }
               : { message: `Deleted locally, cloud sync failed: ${syncRes.error || 'Unknown error'}`, type: 'error' }
           );
         } finally {
@@ -1391,104 +1391,104 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
      ========================================================================= */
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] flex flex-col justify-center items-center p-4">
-        <div className="max-w-md w-full bg-white rounded-3xl border border-[#E0D5C7] shadow-xl p-8 space-y-6">
-          <div className="text-center space-y-2">
-            <div className="w-16 h-16 bg-[#E05615]/10 rounded-2xl flex items-center justify-center mx-auto text-[#E05615] border border-[#E05615]/20 shadow-xs">
-              <Shield className="w-8 h-8" />
+      <div className="admin-ui min-h-screen flex flex-col">
+        <header className="admin-header">
+          <div className="max-w-7xl mx-auto px-4 sm:px-8 admin-header-row flex items-center justify-between gap-4">
+            <div className="admin-brand" translate="no">
+              <img src="/favicon.svg" width="36" height="34" alt="" />
+              <span>Aventura Española</span>
             </div>
-            <h1 className="text-2xl font-black font-serif text-[#24140E]">
-              Admin Portal
-            </h1>
-            <p className="text-xs text-[#7A6B60] leading-relaxed">
-              Secure management of the ¡Aventura Española! A1 curriculum, questions, answers, and levels.
-            </p>
+            <button
+              type="button"
+              onClick={onBackToGame}
+              className="admin-btn-secondary"
+            >
+              <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
+              <span>Back to app</span>
+            </button>
           </div>
+        </header>
 
-          <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 flex items-start space-x-2">
-            <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <div className="leading-tight">
-              <strong>Cryptographic Protection Active:</strong> Sign in with your individual Teacher Email and Password. Sessions expire automatically on inactivity or logout.
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
+          <div className="admin-login-card max-w-md w-full p-8 space-y-6">
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[#566779]">Spanish A1 · Instructor access</p>
+              <h1 className="font-serif text-3xl text-[#122f46] leading-tight">
+                Admin sign in
+              </h1>
+              <p className="text-sm text-[#566779] leading-relaxed">
+                Manage lessons, practice questions, student rosters and assignments for Aventura Española.
+              </p>
             </div>
-          </div>
 
-          {authError && (
-            <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 text-xs text-rose-800 flex items-start space-x-2">
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span>{authError}</span>
-            </div>
-          )}
+            {authError && (
+              <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" strokeWidth={1.5} />
+                <span>{authError}</span>
+              </div>
+            )}
 
-          <form onSubmit={handleTeacherLoginSubmit} className="space-y-4">
-            <div>
-              <label htmlFor="admin-teacher-email" className="block text-xs font-bold text-[#4A3B32] mb-1">
-                Teacher Email
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-[#7A6B60] absolute left-3.5 top-3" />
+            <form onSubmit={handleTeacherLoginSubmit} className="space-y-4">
+              <div>
+                <label htmlFor="admin-teacher-email" className="block text-xs font-medium text-[#122f46] mb-1.5">
+                  Teacher Email
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-[#566779] absolute left-3.5 top-1/2 -translate-y-1/2" strokeWidth={1.5} />
+                  <input
+                    id="admin-teacher-email"
+                    name="email"
+                    type="email"
+                    required
+                    autoComplete="username"
+                    value={teacherEmailInput}
+                    onChange={(e) => setTeacherEmailInput(e.target.value)}
+                    disabled={lockoutSeconds > 0 || isSubmittingAuth}
+                    placeholder="teacher@college.edu"
+                    className="admin-input pl-10 pr-4"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="admin-teacher-password" className="block text-xs font-medium text-[#122f46] mb-1.5">
+                  Teacher Password
+                </label>
                 <input
-                  id="admin-teacher-email"
-                  name="email"
-                  type="email"
+                  id="admin-teacher-password"
+                  name="password"
+                  type="password"
                   required
-                  autoComplete="username"
-                  value={teacherEmailInput}
-                  onChange={(e) => setTeacherEmailInput(e.target.value)}
+                  autoComplete="current-password"
+                  value={teacherPasswordInput}
+                  onChange={(e) => setTeacherPasswordInput(e.target.value)}
                   disabled={lockoutSeconds > 0 || isSubmittingAuth}
-                  placeholder="teacher@college.edu"
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
+                  placeholder="Enter your password"
+                  className="admin-input px-4"
                 />
               </div>
-            </div>
 
-            <div>
-              <label htmlFor="admin-teacher-password" className="block text-xs font-bold text-[#4A3B32] mb-1">
-                Teacher Password
-              </label>
-              <input
-                id="admin-teacher-password"
-                name="password"
-                type="password"
-                required
-                autoComplete="current-password"
-                value={teacherPasswordInput}
-                onChange={(e) => setTeacherPasswordInput(e.target.value)}
+              <button
+                type="submit"
                 disabled={lockoutSeconds > 0 || isSubmittingAuth}
-                placeholder="Enter your individual teacher password"
-                className="w-full px-4 py-2.5 rounded-xl border border-[#D5C7B5] bg-[#FAF7F2] text-sm focus:outline-none focus:ring-2 focus:ring-[#E05615]"
-              />
-            </div>
+                className="admin-btn-primary w-full min-h-[44px] text-sm"
+              >
+                <Lock className="w-4 h-4" strokeWidth={1.5} />
+                <span>
+                  {lockoutSeconds > 0
+                    ? `Locked (${lockoutSeconds}s)`
+                    : isSubmittingAuth
+                    ? 'Signing in'
+                    : 'Sign In as Teacher'}
+                </span>
+              </button>
+            </form>
 
-            <button
-              type="submit"
-              disabled={lockoutSeconds > 0 || isSubmittingAuth}
-              className="w-full py-3 bg-[#E05615] hover:bg-[#C2410C] text-white rounded-xl font-bold text-sm shadow-md transition-all flex items-center justify-center space-x-2 disabled:opacity-50 cursor-pointer"
-            >
-              <Lock className="w-4 h-4" />
-              <span>
-                {lockoutSeconds > 0
-                  ? `Locked (${lockoutSeconds}s)`
-                  : isSubmittingAuth
-                  ? 'Signing In...'
-                  : 'Sign In as Teacher'}
-              </span>
-            </button>
-          </form>
-
-          <div className="pt-2 border-t border-[#EFE5D8] flex items-center justify-between">
-            <button
-              onClick={onBackToGame}
-              className="text-xs text-[#7A6B60] hover:text-[#24140E] font-bold flex items-center space-x-1 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Game</span>
-            </button>
-
-            <span className="text-[10px] text-[#A89A8E]">
-              Server Key Verification • RLS Hardened
-            </span>
+            <p className="pt-4 border-t border-[#e2e1db] text-xs text-[#566779]">
+              Sessions expire automatically after inactivity or sign-out.
+            </p>
           </div>
-        </div>
+        </main>
       </div>
     );
   }
@@ -1497,7 +1497,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
      RENDER: AUTHENTICATED ADMIN DASHBOARD
      ========================================================================= */
   return (
-    <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] flex flex-col font-sans">
+    <div className="admin-ui min-h-screen flex flex-col">
       {/* Hidden File Input for JSON Import */}
       <input 
         type="file" 
@@ -1509,156 +1509,156 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
       {/* Floating Notification */}
       {notification && (
-        <div className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-2xl shadow-lg border text-sm font-bold flex items-center space-x-2 transition-all ${
-          notification.type === 'success' ? 'bg-emerald-50 text-emerald-900 border-emerald-300' :
-          notification.type === 'error' ? 'bg-rose-50 text-rose-900 border-rose-300' :
-          'bg-amber-50 text-amber-900 border-amber-300'
+        <div className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl shadow-md border text-sm font-medium flex items-center gap-2 transition-colors ${
+          notification.type === 'success' ? 'bg-emerald-50 text-emerald-900 border-emerald-200' :
+          notification.type === 'error' ? 'bg-rose-50 text-rose-900 border-rose-200' :
+          'bg-white text-[#122f46] border-[#e2e1db]'
         }`}>
-          {notification.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertTriangle className="w-4 h-4" />}
+          {notification.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" strokeWidth={1.5} /> : <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.5} />}
           <span>{notification.message}</span>
         </div>
       )}
 
       {/* Header Bar */}
-      <header className="bg-white border-b border-[#E0D5C7] sticky top-0 z-30 shadow-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-xl bg-[#E05615] text-white flex items-center justify-center shadow-xs">
-              <Shield className="w-5 h-5" />
+      <header className="admin-header sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 admin-header-row py-2 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="admin-brand" translate="no">
+              <img src="/favicon.svg" width="36" height="34" alt="" />
+              <span>Aventura Española</span>
             </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <h1 className="font-serif font-black text-base sm:text-lg text-[#24140E] leading-tight">
-                  Admin Dashboard
-                </h1>
+            <span className="hidden sm:inline-block h-5 w-px bg-[#e2e1db]" aria-hidden="true" />
+            <div className="hidden sm:block min-w-0">
+              <div className="text-xs font-medium text-[#122f46] leading-tight">Admin</div>
+              <div className="text-xs text-[#566779] truncate leading-tight">
+                {getActiveAdminSession()?.email || getAdminEmail()}
               </div>
-              <p className="text-[11px] text-[#7A6B60]">
-                Signed in as <span className="font-bold text-[#4A3B32]">{getActiveAdminSession()?.email || getAdminEmail()}</span>
-              </p>
             </div>
           </div>
 
           {/* Quick Action Toolbar */}
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={handlePublishLive}
-              disabled={isPublishingLive}
-              className="px-3 py-1.5 rounded-xl bg-[#E05615] hover:bg-[#c8490e] text-white text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer disabled:opacity-60 shadow-xs"
-              title="Publish current curriculum changes live to all users"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>{isPublishingLive ? 'Publishing...' : 'Publish Live'}</span>
-            </button>
-
-            <button
-              onClick={() => setConfirmResetOpen(true)}
-              disabled={isPublishingLive}
-              className="px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-800 text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer disabled:opacity-50"
-              title="Reset all curriculum to factory defaults"
-            >
-              <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
-              <span className="hidden sm:inline">Reset to Defaults</span>
-            </button>
-
-            <button
+              type="button"
               onClick={handleExportJson}
-              className="px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#F2ECE1] text-[#24140E] text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer"
+              className="admin-btn-secondary"
               title="Download JSON backup"
             >
-              <Download className="w-3.5 h-3.5 text-[#E05615]" />
-              <span className="hidden sm:inline">Export JSON</span>
+              <Download className="w-4 h-4 text-[#566779]" strokeWidth={1.5} />
+              <span className="hidden md:inline">Export JSON</span>
             </button>
 
             <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isPublishingLive}
-              className="px-3 py-1.5 rounded-xl border border-[#D5C7B5] bg-white hover:bg-[#F2ECE1] text-[#24140E] text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer disabled:opacity-50"
+              className="admin-btn-secondary"
               title="Upload JSON backup"
             >
-              <Upload className="w-3.5 h-3.5 text-blue-600" />
-              <span className="hidden sm:inline">Import JSON</span>
+              <Upload className="w-4 h-4 text-[#566779]" strokeWidth={1.5} />
+              <span className="hidden md:inline">Import JSON</span>
             </button>
 
-            <div className="h-6 w-px bg-[#E0D5C7] mx-1" />
+            <button
+              type="button"
+              onClick={() => setConfirmResetOpen(true)}
+              disabled={isPublishingLive}
+              className="admin-btn-danger"
+              title="Reset curriculum to factory defaults"
+            >
+              <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
+              <span className="hidden md:inline">Reset</span>
+            </button>
 
             <button
+              type="button"
               onClick={onBackToGame}
-              className="px-3.5 py-1.5 rounded-xl bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-bold flex items-center space-x-1.5 shadow-xs transition cursor-pointer"
+              className="admin-btn-ink"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Test in Game</span>
+              <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
+              <span className="hidden sm:inline">Open app</span>
             </button>
 
             <button
-              onClick={() => void handleLogout()}
-              className="p-1.5 rounded-xl border border-[#D5C7B5] bg-white hover:bg-rose-50 text-rose-600 transition cursor-pointer"
-              title="Sign Out of Admin Panel"
+              type="button"
+              onClick={handlePublishLive}
+              disabled={isPublishingLive}
+              className="admin-btn-primary"
+              title="Publish curriculum changes live to students"
             >
-              <LogOut className="w-4 h-4" />
+              <Upload className="w-4 h-4" strokeWidth={1.5} />
+              <span>{isPublishingLive ? 'Publishing' : 'Publish live'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="admin-btn-secondary px-2.5"
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <LogOut className="w-4 h-4 text-[#566779]" strokeWidth={1.5} />
             </button>
           </div>
         </div>
 
         {/* Tab Navigation */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex space-x-1 overflow-x-auto border-t border-[#F2ECE1]">
+        <div role="tablist" aria-label="Admin sections" className="max-w-7xl mx-auto px-4 sm:px-8 flex gap-1 overflow-x-auto border-t border-[#e2e1db]">
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'questions'}
             onClick={() => setActiveTab('questions')}
-            className={`px-4 py-2.5 text-xs font-bold flex items-center space-x-2 border-b-2 transition cursor-pointer ${
-              activeTab === 'questions'
-                ? 'border-[#E05615] text-[#E05615] bg-[#FAF7F2]/60'
-                : 'border-transparent text-[#6B584D] hover:text-[#24140E]'
-            }`}
+            className="admin-tab"
           >
-            <Edit3 className="w-4 h-4" />
-            <span>Question Manager ({selectedLevel?.questions.length || 0})</span>
+            <Edit3 />
+            <span>Questions</span>
+            <span className="text-xs text-[#566779] tabular-nums">{selectedLevel?.questions.length || 0}</span>
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'levels'}
             onClick={() => setActiveTab('levels')}
-            className={`px-4 py-2.5 text-xs font-bold flex items-center space-x-2 border-b-2 transition cursor-pointer ${
-              activeTab === 'levels'
-                ? 'border-[#E05615] text-[#E05615] bg-[#FAF7F2]/60'
-                : 'border-transparent text-[#6B584D] hover:text-[#24140E]'
-            }`}
+            className="admin-tab"
           >
-            <Layers className="w-4 h-4" />
-            <span>City Levels ({selectedCity?.levels.length || 0})</span>
+            <Layers />
+            <span>Levels</span>
+            <span className="text-xs text-[#566779] tabular-nums">{selectedCity?.levels.length || 0}</span>
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'tester'}
             onClick={() => setActiveTab('tester')}
-            className={`px-4 py-2.5 text-xs font-bold flex items-center space-x-2 border-b-2 transition cursor-pointer ${
-              activeTab === 'tester'
-                ? 'border-[#E05615] text-[#E05615] bg-[#FAF7F2]/60'
-                : 'border-transparent text-[#6B584D] hover:text-[#24140E]'
-            }`}
+            className="admin-tab"
           >
-            <Sparkles className="w-4 h-4 text-purple-600" />
-            <span>Interactive Tester</span>
+            <Eye />
+            <span>Tester</span>
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'assignments'}
             onClick={() => setActiveTab('assignments')}
-            className={`px-4 py-2.5 text-xs font-bold flex items-center space-x-2 border-b-2 transition cursor-pointer ${
-              activeTab === 'assignments'
-                ? 'border-[#E05615] text-[#E05615] bg-[#FAF7F2]/60'
-                : 'border-transparent text-[#6B584D] hover:text-[#24140E]'
-            }`}
+            className="admin-tab"
           >
-            <ClipboardList className="w-4 h-4 text-[#E05615]" />
-            <span>Assignments & Tests</span>
+            <ClipboardList />
+            <span>Assignments</span>
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'security'}
             onClick={() => setActiveTab('security')}
-            className={`px-4 py-2.5 text-xs font-bold flex items-center space-x-2 border-b-2 transition cursor-pointer ${
-              activeTab === 'security'
-                ? 'border-[#E05615] text-[#E05615] bg-[#FAF7F2]/60'
-                : 'border-transparent text-[#6B584D] hover:text-[#24140E]'
-            }`}
+            className="admin-tab"
           >
-            <Database className="w-4 h-4 text-emerald-600" />
-            <span>Security & RLS Policies</span>
+            <Shield />
+            <span>Security</span>
           </button>
         </div>
       </header>
@@ -1712,7 +1712,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                   ))}
                   {selectedCity?.bossMission && (
                     <option value="boss">
-                      👑 Misión de Jefe: {selectedCity.bossMission.title} ({playableBoss(selectedCity.bossMission).questions.length} preguntas)
+                      Boss mission: {selectedCity.bossMission.title} ({playableBoss(selectedCity.bossMission).questions.length} preguntas)
                     </option>
                   )}
                 </select>
@@ -1759,7 +1759,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                     <span className="font-serif font-black text-sm text-[#24140E]">
                       {selectedLevel.title}
                     </span>
-                    <span className="bg-orange-100 text-[#C2410C] text-[10px] font-bold px-2 py-0.5 rounded-md uppercase">
+                    <span className="bg-[#f5f3ec] text-[#122f46] border border-[#e2e1db] text-[11px] font-medium px-2 py-0.5 rounded-md">
                       {selectedLevel.tier}
                     </span>
                   </div>
@@ -1836,17 +1836,17 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                           <span className="w-6 h-6 rounded-lg bg-[#FAF7F2] border border-[#E0D5C7] flex items-center justify-center font-bold text-xs text-[#6B584D]">
                             {idx + 1}
                           </span>
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200 uppercase">
+                          <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#f5f3ec] text-[#122f46] border border-[#e2e1db]">
                             {q.type}
                           </span>
                           {isBuiltInPractice && (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-50 text-sky-700 border border-sky-200 uppercase">
-                              Practice Bank
+                            <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#edf6fa] text-[#07699e] border border-[#cde3ee]">
+                              Practice bank
                             </span>
                           )}
                           {isPracticeOverride && (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 uppercase">
-                              Practice Override
+                            <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#fdf6e7] text-[#8a520c] border border-[#ebd7ad]">
+                              Practice override
                             </span>
                           )}
                           <span className="text-[10px] text-[#A89A8E] font-mono">
@@ -1861,7 +1861,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                               type="button"
                               onClick={() => speakSpanish(q.type === 'dialogue' && q.dialogue?.prompt ? q.dialogue.prompt : q.prompt)}
                               title={`Escuchar pregunta en español (${spanishVariant})`}
-                              className="p-1 rounded-md text-[#E05615] hover:bg-orange-50 transition cursor-pointer"
+                              className="p-1 rounded-md text-[#07699e] hover:bg-[#edf6fa] transition cursor-pointer"
                             >
                               <Volume2 className="w-3.5 h-3.5" />
                             </button>
@@ -1892,7 +1892,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                             setTesterResult(null);
                             setActiveTab('tester');
                           }}
-                          className="p-1.5 rounded-lg border border-[#D5C7B5] bg-[#FAF7F2] hover:bg-purple-50 text-purple-700 transition cursor-pointer"
+                          className="p-1.5 rounded-lg border border-[#e2e1db] bg-[#fffcf5] hover:bg-[#f5f3ec] text-[#566779] hover:text-[#122f46] transition cursor-pointer"
                           title="Probar en el probador interactivo"
                         >
                           <Eye className="w-3.5 h-3.5" />
@@ -1982,18 +1982,18 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                     {/* Pedagogical Explanation Preview */}
                     <div className="bg-[#FAF7F2] rounded-xl p-2.5 text-xs text-[#52443B] space-y-0.5 border border-[#EFE5D8]">
                       <div>
-                        <strong>💡 Explicación: </strong>
+                        <strong>Explanation: </strong>
                         <span>{q.explanation}</span>
                       </div>
                       {q.englishExplanation && (
                         <div className="text-[11px] text-[#7A6B60]">
-                          <strong>Regla de Gramática: </strong>
+                          <strong>Grammar note: </strong>
                           <span>{q.englishExplanation}</span>
                         </div>
                       )}
                       {q.vocabHintsSource === 'teacher' && (
                         <div className="text-[11px] text-[#6B584D] pt-1">
-                          <strong>🔑 Keywords: </strong>
+                          <strong>Keywords: </strong>
                           {Array.isArray(q.vocabularyHints) && q.vocabularyHints.length > 0
                             ? q.vocabularyHints
                                 .map(h => (h.translation ? `${h.word} = ${h.translation}` : h.word))
@@ -2065,8 +2065,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                   <div className="space-y-2">
                     <div className="flex items-start justify-between">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-wider text-[#C2410C] bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200">
-                          Level {lvl.levelNumber} • {lvl.tier}
+                        <span className="text-[11px] font-medium text-[#122f46] bg-[#f5f3ec] px-2 py-0.5 rounded-md border border-[#e2e1db]">
+                          Level {lvl.levelNumber} · {lvl.tier}
                         </span>
                         <h4 className="font-serif font-black text-base text-[#24140E] mt-1">
                           {lvl.title}
@@ -2128,9 +2128,9 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         {activeTab === 'tester' && (
           <div className="max-w-2xl mx-auto space-y-6">
             <div className="bg-white p-6 rounded-3xl border border-[#E0D5C7] shadow-md space-y-4">
-              <div className="flex items-center space-x-2 text-purple-700">
-                <Sparkles className="w-5 h-5" />
-                <h3 className="font-serif font-black text-lg text-[#24140E]">
+              <div className="flex items-center space-x-2 text-[#122f46]">
+                <Eye className="w-5 h-5" strokeWidth={1.5} />
+                <h3 className="font-serif font-semibold text-lg text-[#122f46]">
                   Real-Time Question Tester
                 </h3>
               </div>
@@ -2173,7 +2173,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
                   setTesterResult({
                     correct: isCorrect,
-                    message: isCorrect ? '¡Correcto! Excelente dominio del español.' : 'Respuesta incorrecta. Revisa la explicación pedagógica.'
+                    message: isCorrect ? 'Correcto. Excelente dominio del español.' : 'Respuesta incorrecta. Revisa la explicación pedagógica.'
                   });
                 };
 
@@ -2181,7 +2181,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                   <div className="pt-4 border-t border-[#EFE5D8] space-y-4">
                     <div className="p-4 bg-[#FAF7F2] rounded-2xl border border-[#E0D5C7] space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider bg-orange-100 text-[#C2410C] px-2 py-0.5 rounded-md">
+                        <span className="text-[11px] font-medium bg-[#f5f3ec] text-[#122f46] border border-[#e2e1db] px-2 py-0.5 rounded-md">
                           {q.type}
                         </span>
                         <div className="flex items-center space-x-1.5">
@@ -2196,7 +2196,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                           <button
                             type="button"
                             onClick={() => speakSpanish(q.prompt)}
-                            className="px-2.5 py-1 bg-white hover:bg-orange-50 border border-[#D5C7B5] text-[#C2410C] rounded-lg text-xs font-bold flex items-center space-x-1 transition cursor-pointer"
+                            className="px-2.5 py-1 bg-white hover:bg-[#edf6fa] border border-[#e2e1db] text-[#07699e] rounded-lg text-xs font-medium flex items-center space-x-1 transition cursor-pointer"
                           >
                             <Volume2 className="w-3.5 h-3.5" />
                             <span>Escuchar</span>
@@ -2272,7 +2272,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                           {testerResult.correct ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertTriangle className="w-4 h-4 text-rose-600" />}
                           <span>{testerResult.message}</span>
                         </div>
-                        <p><strong>💡 Explicación: </strong>{q.explanation}</p>
+                        <p><strong>Explanation: </strong>{q.explanation}</p>
                         {q.englishExplanation && (
                           <p className="text-[11px] opacity-90"><strong>Regla: </strong>{q.englishExplanation}</p>
                         )}
@@ -2349,8 +2349,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
             <div className="bg-[#24140E] text-white p-6 rounded-3xl border border-[#3E281C] shadow-lg space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-2">
-                  <FileCode className="w-5 h-5 text-orange-400" />
-                  <h4 className="font-mono text-sm font-bold text-orange-400">
+                  <FileCode className="w-5 h-5 text-sky-200" strokeWidth={1.5} />
+                  <h4 className="font-mono text-sm font-semibold text-sky-200">
                     supabase/admin_rls.sql — Recommended Policies
                   </h4>
                 </div>
@@ -2359,7 +2359,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(RLS_SQL);
-                      setNotification({ message: '✓ SQL copiado al portapapeles', type: 'success' });
+                      setNotification({ message: 'SQL copied to clipboard.', type: 'success' });
                     } catch {
                       setNotification({ message: 'Could not copy SQL to clipboard. Please copy it manually.', type: 'error' });
                     }
@@ -2469,7 +2469,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                               <span className="text-[#6B584D]">{s.email}</span>
                             </span>
                             {alreadyAdded ? (
-                              <span className="text-[10px] font-bold text-emerald-700 shrink-0">✓ Added</span>
+                              <span className="text-[10px] font-medium text-emerald-700 shrink-0">Added</span>
                             ) : s.assignedToAdminEmail ? (
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0 cursor-not-allowed">
                                 Under {s.assignedToAdminName || s.assignedToAdminEmail}
@@ -2538,8 +2538,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                       <div className="space-y-2">
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-[#FFF4E8] text-[#C2410C] border border-[#FAD6B8]">
-                              {item.type === 'surprise-test' ? '⚡ Surprise Test' : item.type.toUpperCase()}
+                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#f5f3ec] text-[#122f46] border border-[#e2e1db]">
+                              {item.type === 'surprise-test' ? 'Surprise test' : item.type.charAt(0).toUpperCase() + item.type.slice(1)}
                             </span>
                             <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${statusColor}`}>
                               {statusLabel}
@@ -2626,8 +2626,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
           <div className="bg-white rounded-3xl border border-[#E0D5C7] shadow-2xl max-w-4xl w-full p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[#EFE5D8]">
               <div>
-                <h3 className="font-serif font-black text-lg text-[#24140E]">
-                  📊 Student Responses &amp; Roster
+                <h3 className="font-serif font-semibold text-lg text-[#122f46]">
+                  Student responses &amp; roster
                 </h3>
                 <p className="text-xs text-[#6B584D]">{viewingAssignmentSubmissions.title}</p>
               </div>
@@ -2658,7 +2658,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                       </p>
                     ) : missingList.length === 0 ? (
                       <p className="text-xs font-bold text-emerald-700">
-                        ✓ All students in your roster have submitted!
+                        All students in your roster have submitted.
                       </p>
                     ) : (
                       <div className="flex flex-wrap gap-1.5">
@@ -2778,7 +2778,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
           <div className="bg-white rounded-3xl border border-[#E0D5C7] shadow-2xl max-w-3xl w-full p-6 space-y-4 my-8 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[#EFE5D8]">
               <h3 className="font-serif font-black text-lg text-[#24140E]">
-                {isNewAssignment ? '📝 Create Assignment / Surprise Test' : '✏️ Edit Assignment'}
+                {isNewAssignment ? 'Create assignment' : 'Edit assignment'}
               </h3>
               <button
                 onClick={() => setEditingAssignment(null)}
@@ -2831,7 +2831,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                   <option value="written">Written Assignment</option>
                   <option value="mcq">Multiple Choice (MCQ)</option>
                   <option value="fill">Fill-in-the-Blank</option>
-                  <option value="surprise-test">⚡ Surprise Test (Mixed / Timed)</option>
+                  <option value="surprise-test">Surprise test (mixed / timed)</option>
                 </select>
               </div>
 
@@ -3054,7 +3054,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
           >
             <div className="flex items-center justify-between pb-3 border-b border-[#EFE5D8]">
               <h3 className="font-serif font-black text-lg text-[#24140E]">
-                {isNewQuestion ? '➕ Add New Question' : '✏️ Edit Question'}
+                {isNewQuestion ? 'Add question' : 'Edit question'}
               </h3>
               <button 
                 onClick={() => setEditingQuestion(null)}
@@ -3470,7 +3470,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
           <div className="bg-white rounded-3xl border border-[#E0D5C7] shadow-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[#EFE5D8]">
               <h3 className="font-serif font-black text-lg text-[#24140E]">
-                {isNewLevel ? '➕ Create New Level' : '✏️ Edit Level'}
+                {isNewLevel ? 'Create level' : 'Edit level'}
               </h3>
               <button 
                 onClick={() => setEditingLevel(null)}
@@ -3627,7 +3627,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                 Reset to Factory Defaults?
               </h3>
               <p className="text-xs text-[#7A6B60] leading-relaxed">
-                This action will remove all custom edits and immediately restore the original ¡Aventura Española! questions and levels.
+                This action will remove all custom edits and immediately restore the original Aventura Española questions and levels.
               </p>
             </div>
 
