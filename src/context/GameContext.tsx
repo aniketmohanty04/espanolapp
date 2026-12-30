@@ -474,16 +474,22 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const completeOnboarding = useCallback(() => {
-    setProgress(prev => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        onboardingStep: 5,
-        tutorialCompleted: true
+    setProgress(prev => {
+      const updated: PlayerProgress = {
+        ...prev,
+        profile: {
+          ...prev.profile,
+          onboardingStep: 5,
+          tutorialCompleted: true
+        }
+      };
+      if (currentUserEmail) {
+        void enqueueProgress(currentUserEmail, updated);
       }
-    }));
+      return updated;
+    });
     setCurrentScreen('world-map');
-  }, []);
+  }, [currentUserEmail, enqueueProgress]);
 
   const startAsGuest = useCallback((name: string) => {
     const guestId = `guest_${Date.now().toString(36)}`;
@@ -506,16 +512,25 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { user, progress: loadedProgress } = await authDatabaseService.login(email, password);
       setIsRemoteSyncReady(true);
       setCurrentUserEmail(user.email);
-      setProgress(loadedProgress);
-      
-      // Route user to where they left off
+      // From the 2nd login onward, never show the first-time guide again.
+      const nextProgress = loadedProgress.profile.tutorialCompleted === false
+        ? {
+            ...loadedProgress,
+            profile: { ...loadedProgress.profile, onboardingStep: 5, tutorialCompleted: true }
+          }
+        : loadedProgress;
+      setProgress(nextProgress);
+      if (nextProgress !== loadedProgress) {
+        void enqueueProgress(user.email, nextProgress);
+      }
+
       // Direct user straight to their progress where they left off
       setCurrentScreen('world-map');
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error al iniciar sesión.' };
     }
-  }, []);
+  }, [enqueueProgress]);
 
   // Database Auth: Register new user account and persist their initial progress directly to Supabase
   const registerUser = useCallback(async (email: string, password: string, name: string): Promise<{ success: boolean; error?: string }> => {
@@ -529,8 +544,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsRemoteSyncReady(true);
       setCurrentUserEmail(user.email);
       setProgress(registeredProgress);
-      // Direct registered player straight to their adventure where they start off
-      setCurrentScreen('world-map');
+      // Show the guided tour once for brand-new registrations only.
+      setCurrentScreen(registeredProgress.profile.tutorialCompleted ? 'world-map' : 'tutorial');
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error al registrar la cuenta.' };

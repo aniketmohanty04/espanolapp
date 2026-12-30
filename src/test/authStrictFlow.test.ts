@@ -19,9 +19,9 @@ describe('Strict Auth & Direct Game Progression Flow', () => {
     expect(res.progress.profile.displayName).toBe('Lucía la Conquistadora');
     expect(res.progress.profile.character.name).toBe('Lucía la Conquistadora');
     
-    // Onboarding should be marked complete (5) so user goes directly to gameplay, no personalization screen
+    // Onboarding skips personalization (step 5) while showing the first-time Sofía guide once
     expect(res.progress.profile.onboardingStep).toBe(5);
-    expect(res.progress.profile.tutorialCompleted).toBe(true);
+    expect(res.progress.profile.tutorialCompleted).toBe(false);
     expect(res.progress.profile.isGuest).toBe(false);
   });
 

@@ -519,26 +519,9 @@ const GameMain: React.FC = () => {
   }
 
   /* ========================================================
-     SCREEN 3: INTERACTIVE TUTORIAL SCREEN
-     ======================================================== */
-  if (currentScreen === 'tutorial') {
-    return (
-      <TutorialScreen
-        onComplete={() => {
-          completeOnboarding();
-          setCurrentScreen('world-map');
-        }}
-        onSkip={() => {
-          completeOnboarding();
-          setCurrentScreen('world-map');
-        }}
-      />
-    );
-  }
-
-  /* ========================================================
      MAIN ADVENTURE APP SHELL (WORLD MAP / CITY / FESTIVAL)
-     Where logged in clients resume their progress
+     Where logged in clients resume their progress; first-time
+     registrations display the Sofía guide as an overlay above it.
      ======================================================== */
   return (
     <div className="learner min-h-screen flex flex-col font-sans selection:bg-[#E05615] selection:text-white">
@@ -775,11 +758,23 @@ const GameMain: React.FC = () => {
         />
       )}
 
-      {/* Replayable Tutorial Modal (from Settings) */}
-      {showTutorialModal && (
+      {/* First-Time Registration Guide or Replayable Tutorial Modal (from Settings) */}
+      {(currentScreen === 'tutorial' || showTutorialModal) && (
         <TutorialScreen
-          onComplete={() => setShowTutorialModal(false)}
-          onSkip={() => setShowTutorialModal(false)}
+          onComplete={() => {
+            if (currentScreen === 'tutorial') {
+              completeOnboarding();
+            } else {
+              setShowTutorialModal(false);
+            }
+          }}
+          onSkip={() => {
+            if (currentScreen === 'tutorial') {
+              completeOnboarding();
+            } else {
+              setShowTutorialModal(false);
+            }
+          }}
         />
       )}
 

@@ -425,7 +425,7 @@ export const authDatabaseService = {
               },
               isGuest: false,
               onboardingStep: 5,
-              tutorialCompleted: true
+              tutorialCompleted: false
             }
           }
         : {
@@ -437,7 +437,7 @@ export const authDatabaseService = {
               character: { ...DEFAULT_CHARACTER, name: finalName },
               isGuest: false,
               onboardingStep: 5,
-              tutorialCompleted: true,
+              tutorialCompleted: false,
               createdAt: new Date().toISOString()
             }
           };
@@ -502,7 +502,7 @@ export const authDatabaseService = {
             },
             isGuest: false,
             onboardingStep: 5,
-            tutorialCompleted: true
+            tutorialCompleted: false
           }
         }
       : {
@@ -515,7 +515,7 @@ export const authDatabaseService = {
             character: { ...DEFAULT_CHARACTER, name: finalName },
             isGuest: false,
             onboardingStep: 5,
-            tutorialCompleted: true,
+            tutorialCompleted: false,
             createdAt: now
           }
         };
