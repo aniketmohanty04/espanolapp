@@ -15,6 +15,7 @@ export const REWARD_CONFIG = {
   FIRST_ATTEMPT_CORRECT_COINS: 100,
   COMPLETED_DIALOGUE_COINS: 250,
   CITY_COMPLETION_BONUS_COINS: 500,
+  BOSS_COMPLETION_XP: 200,
   ENGLISH_TRANSLATION_COST_COINS: 1000,
   VOCAB_HINT_COST_COINS: 500,
   BOSS_MASTERY_THRESHOLD_PERCENT: 80
@@ -845,8 +846,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const completedBosses = {
         ...prev.completedBosses,
         [cityId]: {
-          scorePercent,
-          passed,
+          scorePercent: Math.max(prev.completedBosses[cityId]?.scorePercent ?? 0, scorePercent),
+          passed: passed || Boolean(prev.completedBosses[cityId]?.passed),
           completedAt: new Date().toISOString()
         }
       };
@@ -873,7 +874,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             rewardedCities.push(cityId);
           }
 
-          newXp += 200;
+          newXp += REWARD_CONFIG.BOSS_COMPLETION_XP;
         }
       }
 

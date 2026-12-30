@@ -25,6 +25,7 @@ import { NotFoundScreen } from './components/NotFoundScreen';
 import { isAdminAuthenticated } from './services/adminAuthService';
 import { createPortalEntryCheck } from './services/portalEntry';
 import { loadCloudCurriculum } from './services/adminCurriculumService';
+import { playableBoss } from './data/spanishPractice/bank';
 import { getCityById, getLevelById, ALL_CITIES } from './data/citiesData';
 
 const SuperAdminScreen = React.lazy(() =>
@@ -49,6 +50,8 @@ const GameMain: React.FC = () => {
     currentScreen,
     setCurrentScreen,
     currentUserEmail,
+    logoutUser,
+    setIsChatbotOpen,
     isRemoteSyncReady,
     activeCityId, 
     setActiveCityId,
@@ -238,6 +241,20 @@ const GameMain: React.FC = () => {
 
   // Auth screen mode: login or register
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+
+  // Leave a public deep link intact for visitors, but always take an
+  // explicit student sign-out to the login form, including from Settings.
+  const signOut = () => {
+    closeAllSubpages();
+    setIsChatbotOpen(false);
+    setActiveCityId(null);
+    setHomeViewMode('journey-hub');
+    setAuthMode('login');
+    window.history.replaceState(null, '', '/');
+    setCurrentPathname('/');
+    logoutUser();
+    window.scrollTo(0, 0);
+  };
 
   // Live cloud curriculum sync revision (re-renders active city/level views when updated)
   const [, setCurriculumRevision] = useState<number>(0);
@@ -527,6 +544,7 @@ const GameMain: React.FC = () => {
     <div className="learner min-h-screen flex flex-col font-sans selection:bg-[#E05615] selection:text-white">
       {/* Top Navbar */}
       <Navbar
+        onSignOut={signOut}
         onOpenHub={() => {
           closeAllSubpages();
           setActiveCityId(null);
@@ -716,10 +734,10 @@ const GameMain: React.FC = () => {
       )}
 
       {/* Boss Mission Modal */}
-      {activeBossCity && (
+      {activeBossCity?.bossMission && (
         <BossMissionModal
-          key={activeBossCity.id}
-          bossMission={activeBossCity.bossMission}
+          key={currentUserEmail + ':' + activeBossCity.id}
+          bossMission={playableBoss(activeBossCity.bossMission)}
           cityName={activeBossCity.name}
           totalCityLevels={activeBossCity.levels.length}
           levelIds={activeBossCity.levels.map(l => l.id)}
@@ -812,6 +830,7 @@ const GameMain: React.FC = () => {
       {/* Settings Modal */}
       {showSettings && (
         <SettingsModal
+          onSignOut={signOut}
           onClose={returnToHomepage}
           onReplayTutorial={() => setShowTutorialModal(true)}
         />

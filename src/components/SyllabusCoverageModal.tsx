@@ -86,7 +86,7 @@ export const SyllabusCoverageModal: React.FC<SyllabusCoverageModalProps> = ({
         <div className="p-5 sm:p-6 overflow-y-auto space-y-4 grow">
           {/* Active Module Summary Box */}
           <div className="p-4 sm:p-5 rounded-2xl bg-white border-2 border-amber-300 shadow-xs space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-base font-black text-[#24140E] font-serif">
                 Module {activeModule.moduleNumber}: {activeModule.title}
               </h3>

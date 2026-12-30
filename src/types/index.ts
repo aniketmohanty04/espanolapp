@@ -72,6 +72,7 @@ export interface Question {
   id: string;
   type: QuestionType;
   prompt: string;
+  readingPassage?: string;
   englishPrompt?: string;
   audioText?: string;
   options?: string[];

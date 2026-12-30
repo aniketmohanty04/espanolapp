@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useGame } from '../context/GameContext';
+import { REWARD_CONFIG, useGame } from '../context/GameContext';
 import { BossMission, Question } from '../types';
+import { answerMatches, bossKey, readBossAnswers, saveBossAnswers } from '../data/spanishPractice/bossProgress';
 import { shuffleArray } from '../utils/shuffle';
 import { formatVocabHintTranslation, getQuestionVocabHints } from '../utils/vocabHintHelper';
 import { 
@@ -40,10 +41,15 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   onClose,
   onSuccess
 }) => {
-  const { recordBossCompleted, progress, purchaseVocabHint, setActiveQuizState, setIsChatbotOpen } = useGame();
+  const { recordBossCompleted, currentUserEmail, progress, purchaseVocabHint, setActiveQuizState, setIsChatbotOpen } = useGame();
 
+  const scrollArea = React.useRef<HTMLDivElement>(null);
+  const bossActions = React.useRef<HTMLDivElement>(null);
+  const storageKey = bossKey(currentUserEmail || progress.profile?.email || '', bossMission);
+  const [answers, setAnswers] = useState(() => readBossAnswers(storageKey, bossMission));
+  const [saveFailed, setSaveFailed] = useState(false);
   const [hasStarted, setHasStarted] = useState<boolean>(false);
-  const [currentIndex, setCurrentIndex] = useState<number>(0);
+  const [currentIndex, setCurrentIndex] = useState(answers.length);
   const [selectedOption, setSelectedOption] = useState<string>('');
   const [fillBlankInput, setFillBlankInput] = useState<string>('');
   const [constructedWords, setConstructedWords] = useState<string[]>([]);
@@ -51,7 +57,10 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   
   const [hasSubmitted, setHasSubmitted] = useState<boolean>(false);
   const [isCorrect, setIsCorrect] = useState<boolean>(false);
-  const [correctCount, setCorrectCount] = useState<number>(0);
+  const correctCount = answers.reduce((score, row, i) => {
+    const q = bossMission.questions[i];
+    return score + Number(q?.id === row.id && answerMatches(row.answer, q.correctAnswer));
+  }, 0);
   const [isFinished, setIsFinished] = useState<boolean>(false);
   const [resultSummary, setResultSummary] = useState<{
     passed: boolean;
@@ -96,14 +105,13 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
     : Math.max(1, totalCityLevels);
   const isBossUnlocked = cityCompletedLevelsCount >= requiredLevelCount || isBossPassed;
 
-  const isAnswerMatch = (candidate: string, expected: string | string[]): boolean => {
-    const norm = candidate.toLowerCase().trim();
-    if (!norm) return false;
-    if (Array.isArray(expected)) {
-      return expected.some(ans => ans.toLowerCase().trim() === norm);
-    }
-    return expected.toLowerCase().trim() === norm;
-  };
+  useEffect(() => {
+    if (scrollArea.current) scrollArea.current.scrollTop = 0;
+  }, [safeIndex, hasStarted, isFinished]);
+
+  useEffect(() => {
+    if (hasSubmitted) bossActions.current?.scrollIntoView({ block: 'nearest' });
+  }, [hasSubmitted]);
 
   const shuffledOptions = useMemo(() => {
     return currentQuestion?.options ? shuffleArray(currentQuestion.options) : [];
@@ -223,7 +231,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
 
     if (!userVal) return;
 
-    const correct = isAnswerMatch(userVal, currentQuestion.correctAnswer);
+    const correct = answerMatches(userVal, currentQuestion.correctAnswer);
 
     setIsCorrect(correct);
     setHasSubmitted(true);
@@ -242,8 +250,11 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
       explanation: currentQuestion.explanation
     });
 
-    if (correct) {
-      setCorrectCount(prev => prev + 1);
+    const updated = [...answers.slice(0, safeIndex), { id: currentQuestion.id, answer: userVal }];
+    setAnswers(updated);
+    // The final answer is confirmed with the verdict, never by loading a draft.
+    if (updated.length < bossMission.questions.length) {
+      setSaveFailed(!saveBossAnswers(storageKey, updated));
     }
   };
 
@@ -266,7 +277,8 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
       // Evaluate Boss Mastery (final question is already included in correctCount by handleCheck)
       const total = bossMission.questions.length;
       const finalCorrect = correctCount;
-      const scorePercent = total > 0 ? Math.round((finalCorrect / total) * 100) : 0;
+      const scorePercent = total > 0 ? Math.floor((finalCorrect * 100) / total) : 0;
+      saveBossAnswers(storageKey, []);
       const res = recordBossCompleted(bossMission.cityId, scorePercent);
       setResultSummary({
         passed: res.passed,
@@ -283,7 +295,9 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
     setIsChatbotOpen(false);
     setShowFullTranslation(false);
     setCurrentIndex(0);
-    setCorrectCount(0);
+    setAnswers([]);
+    setSaveFailed(false);
+    saveBossAnswers(storageKey, []);
     setIsFinished(false);
     setResultSummary(null);
     setHasStarted(false);
@@ -307,10 +321,10 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
+    <div ref={scrollArea} className="boss-layer fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
       <div className="relative w-full max-w-2xl bg-[#FAF7F2] border-2 border-[#EADFCF] text-[#24140E] rounded-3xl shadow-2xl overflow-hidden my-auto">
         {/* Boss Header Banner */}
-        <div className="px-6 py-4 border-b-2 border-[#EADFCF] flex items-center justify-between bg-gradient-to-r from-[#FFF4EC] via-[#FFF9F2] to-[#FAF7F2]">
+        <div className="boss-heading px-6 py-4 border-b-2 border-[#EADFCF] flex items-center justify-between bg-gradient-to-r from-[#FFF4EC] via-[#FFF9F2] to-[#FAF7F2]">
           <div className="flex items-center space-x-3">
             <span className="text-3xl">{bossMission.badgeIcon}</span>
             <div>
@@ -331,6 +345,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
           </div>
 
           <button
+            aria-label="Close boss mission"
             onClick={onClose}
             className="p-2 rounded-xl bg-white hover:bg-[#F2ECE1] text-[#6B584D] hover:text-[#24140E] border border-[#E0D5C7] transition-colors"
           >
@@ -338,6 +353,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
           </button>
         </div>
 
+        {saveFailed && <p role="alert" className="p-3 text-sm text-red-900">Cannot save on this device. Keep this mission open to finish.</p>}
         {/* Locked Screen: If 10 levels of this city are not yet completed */}
         {!isBossUnlocked ? (
           <div className="p-8 sm:p-10 space-y-6 text-center">
@@ -350,10 +366,10 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                 Acceso Bloqueado (Misión de Jefe)
               </span>
               <h3 className="text-2xl font-black text-[#24140E] font-serif mt-1">
-                Completa los 10 niveles de {cityName}
+                Completa los {requiredLevelCount} niveles de {cityName}
               </h3>
               <p className="text-sm text-[#6B584D] max-w-md mx-auto mt-2 leading-relaxed font-medium">
-                {bossMission.characterName} ({bossMission.characterRole}) solo acepta desafiar a viajeros que hayan completado los 10 niveles de preparación de {cityName}.
+                {bossMission.characterName} ({bossMission.characterRole}) solo acepta desafiar a viajeros que hayan completado los {requiredLevelCount} niveles de preparación de {cityName}.
               </p>
             </div>
 
@@ -418,25 +434,28 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                 <span>Condiciones de Victoria:</span>
               </div>
               <ul className="text-xs text-[#6B584D] space-y-1 pl-2 font-medium">
-                <li>• Responder {bossMission.questions.length} situaciones comunicativas en español.</li>
+                <li>• Responder {bossMission.questions.length} preguntas en español.</li>
                 <li>• Obtener al menos un <strong>80% de aciertos</strong> para desbloquear la siguiente ciudad.</li>
-                <li>• Recompensa: <strong>+{bossMission.coinReward} monedas</strong> y el trofeo <strong>{bossMission.badgeName}</strong>.</li>
+                <li>• Primera victoria: <strong>+{REWARD_CONFIG.CITY_COMPLETION_BONUS_COINS} monedas</strong> y el trofeo <strong>{bossMission.badgeName}</strong>.</li>
               </ul>
             </div>
 
+            {storageKey && <p className="text-sm font-medium">
+              {currentIndex ? currentIndex + ' answers saved on this device.' : 'You can pause and continue on this device.'}
+            </p>}
             <button
               onClick={() => {
                 setHasStarted(true);
               }}
               className="w-full sm:w-auto px-10 py-4 rounded-full bg-gradient-to-r from-[#E05615] via-[#EA580C] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] text-white font-black text-base shadow-md transition-all hover:scale-105 active:scale-95"
             >
-              Comenzar Desafío del Jefe (Start Boss Challenge)
+              {currentIndex ? 'Resume at question ' + (currentIndex + 1) : 'Start Boss Challenge'}
             </button>
           </div>
         ) : !isFinished ? (
           <div>
             {/* Boss Live Gauge */}
-            <div className="px-6 py-2.5 bg-[#FFF8EE] border-b border-[#EADFCF] flex items-center justify-between text-xs">
+            <div className="boss-gauge px-6 py-2.5 bg-[#FFF8EE] border-b border-[#EADFCF] flex items-center justify-between text-xs">
               <div className="flex items-center space-x-2 text-[#6B584D] font-medium">
                 <ShieldAlert className="w-4 h-4 text-[#C2410C]" />
                 <span>Umbral de Victoria: <strong className="text-[#24140E]">80% de aciertos</strong></span>
@@ -446,9 +465,14 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
               </div>
             </div>
 
-            <div className="p-5 sm:p-6 space-y-5">
+            <div className="boss-quiz p-5 sm:p-6 space-y-5">
+              {currentQuestion.readingPassage && (
+                <blockquote lang="es" className="rounded-xl border-l-4 border-sky-600 bg-white p-4 text-sm leading-relaxed">
+                  {currentQuestion.readingPassage}
+                </blockquote>
+              )}
               {/* NPC Boss Prompt Header with speech bubble */}
-              <div className="flex items-start space-x-4 p-4 rounded-2xl bg-white border-2 border-[#EADFCF] shadow-xs">
+              <div className="boss-question flex items-start space-x-4 p-4 rounded-2xl bg-white border-2 border-[#EADFCF] shadow-xs">
                 <div className="w-12 h-12 rounded-full bg-[#FFF3E8] border-2 border-[#FAD9C0] text-2xl flex items-center justify-center shrink-0">
                   {bossMission.badgeIcon}
                 </div>
@@ -541,7 +565,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                     </div>
                   </div>
                   <p className="text-sm sm:text-base text-[#24140E] mt-1.5 font-bold leading-relaxed font-serif">
-                    {activeQuestionPrompt}
+                    {currentQuestion.readingPassage ? activeQuestionPrompt.slice(currentQuestion.readingPassage.length).trim() : activeQuestionPrompt}
                   </p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                     <button
@@ -606,27 +630,10 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                   {shuffledOptions.map((opt, idx) => {
                     const letter = String.fromCharCode(65 + idx);
                     const isSelected = selectedOption === opt;
-                    const isAnswer = hasSubmitted && isAnswerMatch(opt, currentQuestion.correctAnswer);
+                    const isAnswer = hasSubmitted && answerMatches(opt, currentQuestion.correctAnswer);
                     const isWrongSelection = hasSubmitted && isSelected && !isCorrect;
 
-                    if (!currentQuestion) {
-    return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-        <div className="max-w-md w-full bg-[#FAF7F2] border-2 border-[#EADFCF] rounded-3xl p-6 text-center space-y-4">
-          <p className="text-sm font-bold text-[#24140E]">No questions available in this boss mission right now.</p>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2.5 rounded-full bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-black cursor-pointer"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
+                    return (
                       <div key={idx} className="flex items-center gap-2">
                         <button
                           type="button"
@@ -836,7 +843,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
               )}
 
               {/* Submit / Next Buttons */}
-              <div className="pt-3 border-t border-[#EADFCF] flex justify-end items-center space-x-2.5">
+              <div ref={bossActions} className="boss-actions pt-3 border-t border-[#EADFCF] flex justify-end items-center gap-2.5">
                 {!hasSubmitted ? (
                   <button
                     type="button"
@@ -895,13 +902,15 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
 
             {resultSummary?.passed && (
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4 bg-white p-4 rounded-2xl border-2 border-[#EADFCF] max-w-lg mx-auto shadow-xs">
-                <div className="flex items-center space-x-2 text-[#B45309] font-black text-sm">
-                  <Coins className="w-5 h-5 text-[#E05615]" />
-                  <span>+{bossMission.coinReward} Monedas de Bonificación</span>
-                </div>
+                {resultSummary.bonusCoins > 0 && (
+                  <div className="flex items-center space-x-2 text-[#B45309] font-black text-sm">
+                    <Coins className="w-5 h-5 text-[#E05615]" />
+                    <span>+{resultSummary.bonusCoins} Monedas de Bonificación</span>
+                  </div>
+                )}
                 <div className="flex items-center space-x-2 text-sky-800 font-bold text-sm">
                   <Sparkles className="w-5 h-5 text-sky-600" />
-                  <span>+{bossMission.xpReward} XP</span>
+                  <span>+{REWARD_CONFIG.BOSS_COMPLETION_XP} XP</span>
                 </div>
                 <div className="flex items-center space-x-2 text-purple-800 font-bold text-sm">
                   <Trophy className="w-5 h-5 text-purple-600" />
@@ -1020,24 +1029,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
                   <ul className="divide-y divide-amber-100 text-sm">
                     {currentVocabHints.map((hint, idx) => {
                       const cleanTranslation = formatVocabHintTranslation(currentQuestion, hint);
-                      if (!currentQuestion) {
-    return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-        <div className="max-w-md w-full bg-[#FAF7F2] border-2 border-[#EADFCF] rounded-3xl p-6 text-center space-y-4">
-          <p className="text-sm font-bold text-[#24140E]">No questions available in this boss mission right now.</p>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2.5 rounded-full bg-[#E05615] hover:bg-[#C2410C] text-white text-xs font-black cursor-pointer"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
+                      return (
                         <li key={idx} className="py-2 flex items-center justify-between gap-2">
                           <span className="font-bold text-slate-950 font-mono text-base">{hint.word}</span>
                           {cleanTranslation && (

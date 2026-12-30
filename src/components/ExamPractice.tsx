@@ -1,0 +1,93 @@
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { BookOpenCheck, ChevronRight, NotebookPen, X } from 'lucide-react';
+import { useGame } from '../context/GameContext';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { questionsFor } from '../data/spanishPractice/bank';
+import cities from '../data/spanishPractice/cities.json';
+import { progressKey, readAttempts, recordChoice } from '../data/spanishPractice/progress';
+import './examPractice.css';
+
+type PracticeModule = typeof import('./PracticeBook');
+
+
+export function ExamPractice({ cityId }: { cityId?: string }) {
+  const { currentUserEmail, progress } = useGame();
+  const owner = (currentUserEmail || progress?.profile?.email || '').trim().toLowerCase();
+  const storageKey = progressKey(owner, cityId);
+  if (cityId && !cities.some(c => c.id === cityId)) return null;
+  return <PracticeLauncher key={storageKey || cityId} owner={owner} storageKey={storageKey} cityId={cityId} />;
+}
+
+function PracticeLauncher({ owner, storageKey, cityId }: { owner: string; storageKey: string; cityId?: string }) {
+  const [open, setOpen] = useState(false);
+  const [book, setBook] = useState<PracticeModule>();
+  const [error, setError] = useState(false);
+  const [attempts, setAttempts] = useState(() => readAttempts(storageKey));
+  const [saveFailed, setSaveFailed] = useState(false);
+  const panel = useDialogFocus(open);
+  const city = cities.find(c => c.id === cityId);
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previous; };
+  }, [open]);
+
+  useEffect(() => {
+    if (!storageKey) return;
+    const refresh = (e: StorageEvent) => {
+      if (e.key === storageKey) setAttempts(readAttempts(storageKey));
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, [storageKey]);
+
+  function answer(ids: string[], choice?: number, correct?: number) {
+    const previous = storageKey && !saveFailed ? readAttempts(storageKey) : attempts;
+    const updated = recordChoice(previous, ids, choice, correct);
+    setAttempts(updated);
+    if (!storageKey) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(updated));
+      setSaveFailed(false);
+    } catch { setSaveFailed(true); }
+  }
+
+  function start() {
+    setOpen(true);
+    setError(false);
+    if (!book) import('./PracticeBook').then(setBook).catch(() => setError(true));
+  }
+
+  const mcq = questionsFor().length;
+  const drafts = city?.written ?? cities.reduce((n, c) => n + c.written, 0);
+  const title = city ? city.name + ' writing' : 'Spanish I practice';
+  const done = city ? 0 : questionsFor().filter(q => attempts[q.id]?.choice !== undefined).length;
+  return <>
+    <section aria-label={title}>
+      <button type="button" onClick={start} className="exam-invite" aria-haspopup="dialog">
+        {city ? <NotebookPen aria-hidden size={27} /> : <BookOpenCheck aria-hidden size={26} />}
+        <span>
+          <strong>{city ? 'Writing practice' : title}</strong>
+          <small>{!city && mcq.toLocaleString('en-US') + ' MCQs · '}{drafts} written {drafts === 1 ? 'assignment' : 'assignments'} · {!city && done ? done === mcq ? 'Complete' : done + ' answered' : 'Self-study'}</small>
+        </span>
+        <ChevronRight aria-hidden="true" size={22} />
+      </button>
+    </section>
+    {open && createPortal(
+      <div className="exam-shade">
+        <div ref={panel} className="exam-dialog" role="dialog" aria-modal="true" aria-labelledby="exam-title">
+          <header>
+            <h2 id="exam-title">{title}</h2>
+            <button type="button" aria-label="Close practice" data-dismiss onClick={() => setOpen(false)}><X size={20} /></button>
+          </header>
+          {saveFailed && <p role="alert">Couldn’t save your answers on this device.</p>}
+          {error ? <p role="alert">Couldn’t open practice. <button onClick={start}>Try again</button></p>
+            : book ? <book.PracticeBook owner={owner} cityId={cityId} attempts={attempts} onAnswer={answer} />
+            : <p role="status">Opening your practice book…</p>}
+        </div>
+      </div>, document.body)}
+  </>;
+}

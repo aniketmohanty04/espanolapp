@@ -24,6 +24,7 @@ import { formatLifeTimer } from './OutOfLivesModal';
 import { ALL_CITIES } from '../data/citiesData';
 
 interface NavbarProps {
+  onSignOut: () => void;
   onOpenHub?: () => void;
   onOpenMap: () => void;
   onOpenNotebook: () => void;
@@ -36,6 +37,7 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
+  onSignOut,
   onOpenHub,
   onOpenMap,
   onOpenNotebook,
@@ -46,7 +48,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenFestival,
   onOpenLivesModal
 }) => {
-  const { progress, logoutUser, currentUserEmail, setIsChatbotOpen } = useGame();
+  const { progress, currentUserEmail, setIsChatbotOpen } = useGame();
   const secondsUntilNextLife = useLifeCountdown();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -523,7 +525,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 onClick={() => {
                   setDrawerOpen(false);
-                  logoutUser();
+                  onSignOut();
                 }}
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-rose-50/50 hover:bg-rose-100/60 border-2 border-rose-200/80 hover:border-rose-300 transition-all group text-left shadow-xs cursor-pointer"
               >

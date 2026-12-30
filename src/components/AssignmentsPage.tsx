@@ -12,6 +12,7 @@ import {
   Send
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
+import { ExamPractice } from './ExamPractice';
 import {
   AssignmentItem,
   AssignmentSubmission,
@@ -227,6 +228,8 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
               Complete written exercises, multiple-choice quizzes, fill-in-the-blank worksheets, and surprise tests assigned by your instructor before their deadline.
             </p>
           </div>
+
+          <ExamPractice />
 
           {!effectiveEmail || effectiveEmail === 'guest' ? (
             <div className="rounded-2xl bg-white p-6 text-center text-sm">

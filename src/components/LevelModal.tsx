@@ -62,6 +62,8 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   const secondsUntilNextLife = useLifeCountdown();
 
   const [currentIndex, setCurrentIndex] = useState<number>(0);
+  const lessonScroller = React.useRef<HTMLDivElement>(null);
+  const lessonActions = React.useRef<HTMLDivElement>(null);
   const [selectedOption, setSelectedOption] = useState<string>('');
   const [fillBlankInput, setFillBlankInput] = useState<string>('');
   const [constructedWords, setConstructedWords] = useState<string[]>([]);
@@ -121,8 +123,15 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                        level.description.toLowerCase().includes('tapas') || 
                        currentQuestion?.type === 'dialogue';
 
+  useEffect(() => {
+    if (hasSubmitted && window.innerWidth <= 640) {
+      lessonActions.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [hasSubmitted]);
+
   // Initialize question state on index or question-content sync change
   useEffect(() => {
+    if (lessonScroller.current) lessonScroller.current.scrollTop = 0;
     setSelectedOption('');
     setFillBlankInput('');
     setHasSubmitted(false);
@@ -390,7 +399,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
+    <div ref={lessonScroller} className="lesson-layer fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
       
       {/* ========================================================
           LEVEL FINISHED SCREEN (PANEL 11)
@@ -551,14 +560,20 @@ export const LevelModal: React.FC<LevelModalProps> = ({
             />
           </div>
 
+          {currentQuestion.readingPassage && (
+            <blockquote lang="es" className="mx-4 mt-5 rounded-xl border-l-4 border-sky-600 bg-white p-4 text-sm leading-relaxed text-slate-800 sm:mx-6">
+              {currentQuestion.readingPassage}
+            </blockquote>
+          )}
+
           {/* Main Gameplay Arena: Character on Left, Interactive Question on Right */}
-          <div className="p-4 sm:p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+          <div className="lesson-arena p-4 sm:p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
             
             {/* LEFT SIDE: Authentic Illustrated Spanish Character (Panels 8 & 9) */}
             <div className="md:col-span-5 flex flex-col items-center justify-center relative">
               
               {/* Comic Speech Bubble (Panels 8 & 9) */}
-              <div className="relative mb-3 max-w-[260px] p-3.5 rounded-2xl bg-white text-[#24140E] font-black text-sm sm:text-base shadow-md border-2 border-[#EADFCF] text-center animate-fadeIn">
+              <div className="lesson-bubble relative mb-3 max-w-[260px] p-3.5 rounded-2xl bg-white text-[#24140E] font-black text-sm sm:text-base shadow-md border-2 border-[#EADFCF] text-center animate-fadeIn">
                 <div className="flex items-center justify-center space-x-1.5 mb-1">
                   <span className="text-[11px] font-black text-[#B45309] uppercase tracking-wider">
                     {currentQuestion.dialogue?.npcName || (isFoodOrCafe ? 'Camarero Español' : 'Guía Sofía')}
@@ -566,7 +581,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                 </div>
 
                 <p className="leading-snug">
-                  "{activeQuestionPrompt}"
+                  "{currentQuestion.readingPassage ? activeQuestionPrompt.slice(currentQuestion.readingPassage.length).trim() : activeQuestionPrompt}"
                 </p>
 
                 {/* Spanish TTS Speaker + ES/MX Variant Switcher */}
@@ -619,15 +634,13 @@ export const LevelModal: React.FC<LevelModalProps> = ({
                 </div>
 
                 {/* Speech Bubble Arrow pointing to character */}
-                <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-t-[8px] border-t-white" />
+                <div className="hidden md:block absolute -bottom-2 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-t-[8px] border-t-white" />
               </div>
 
               {/* Character Illustration */}
-              {isFoodOrCafe ? (
-                <SpanishWaiterIllustration size={230} />
-              ) : (
-                <SpanishGuideIllustration size={230} />
-              )}
+              <div className="hidden md:block">
+                {isFoodOrCafe ? <SpanishWaiterIllustration size={230} /> : <SpanishGuideIllustration size={230} />}
+              </div>
 
               <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
                 {/* Pista de vocabulario (500 🪙, or free notice when teacher provided no keywords) */}
@@ -1095,7 +1108,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
               )}
 
               {/* Action Buttons: Check / Continue (Panels 8 & 9) */}
-              <div className="pt-2 flex items-center justify-end space-x-3">
+              <div ref={lessonActions} className="lesson-actions pt-2 flex items-center justify-end space-x-3">
                 {!hasSubmitted ? (
                   <button
                     onClick={handleCheckAnswer}

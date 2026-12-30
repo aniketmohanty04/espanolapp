@@ -15,11 +15,13 @@ import {
 } from 'lucide-react';
 
 interface SettingsModalProps {
+  onSignOut: () => void;
   onClose: () => void;
   onReplayTutorial?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ 
+  onSignOut,
   onClose,
   onReplayTutorial 
 }) => {
@@ -28,7 +30,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     exportSaveFile, 
     importSaveFile, 
     resetAllProgress,
-    logoutUser,
     currentUserEmail,
     setIsChatbotOpen,
     setCurrentScreen 
@@ -89,7 +90,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {currentUserEmail ? <UserCheck className="w-4 h-4" /> : <User className="w-4 h-4" />}
                 </div>
                 <div>
-                  <div className="flex items-center space-x-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <p className="font-black text-[#24140E]">
                       {currentUserEmail ? 'Cuenta Registrada' : 'Modo Invitado'}
                     </p>
@@ -99,7 +100,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {currentUserEmail ? 'Sesión iniciada' : 'Progreso Local'}
                     </span>
                   </div>
-                  <p className="text-xs text-[#7A6B60]">
+                  <p className="text-xs [overflow-wrap:anywhere] text-[#7A6B60]">
                     {currentUserEmail 
                       ? currentUserEmail
                       : 'Tu progreso solo está en este navegador'}
@@ -112,12 +113,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 onClick={() => {
                   onClose();
-                  logoutUser();
+                  onSignOut();
                 }}
                 className="w-full py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-black border border-rose-300 flex items-center justify-center space-x-1.5 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
-                <span>Cerrar Sesión ({currentUserEmail})</span>
+                <span>Cerrar Sesión (Sign out)</span>
               </button>
             ) : (
               <button

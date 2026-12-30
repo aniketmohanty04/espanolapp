@@ -1,0 +1,137 @@
+[
+  {
+    "id": "madrid",
+    "name": "Madrid",
+    "module": 1,
+    "written": 3,
+    "cityMcq": 76,
+    "practiceMcq": 7,
+    "bossMcq": 46
+  },
+  {
+    "id": "toledo",
+    "name": "Toledo",
+    "module": 1,
+    "written": 1,
+    "cityMcq": 76,
+    "practiceMcq": 51,
+    "bossMcq": 47
+  },
+  {
+    "id": "salamanca",
+    "name": "Salamanca",
+    "module": 1,
+    "written": 1,
+    "cityMcq": 76,
+    "practiceMcq": 176,
+    "bossMcq": 46
+  },
+  {
+    "id": "segovia",
+    "name": "Segovia",
+    "module": 2,
+    "written": 5,
+    "cityMcq": 76,
+    "practiceMcq": 57,
+    "bossMcq": 47
+  },
+  {
+    "id": "sevilla",
+    "name": "Sevilla",
+    "module": 2,
+    "written": 8,
+    "cityMcq": 76,
+    "practiceMcq": 112,
+    "bossMcq": 47
+  },
+  {
+    "id": "granada",
+    "name": "Granada",
+    "module": 2,
+    "written": 12,
+    "cityMcq": 76,
+    "practiceMcq": 34,
+    "bossMcq": 47
+  },
+  {
+    "id": "cordoba",
+    "name": "Córdoba",
+    "module": 3,
+    "written": 1,
+    "cityMcq": 76,
+    "practiceMcq": 4,
+    "bossMcq": 37
+  },
+  {
+    "id": "malaga",
+    "name": "Málaga",
+    "module": 3,
+    "written": 1,
+    "cityMcq": 76,
+    "practiceMcq": 2,
+    "bossMcq": 12
+  },
+  {
+    "id": "cadiz",
+    "name": "Cádiz",
+    "module": 3,
+    "written": 2,
+    "cityMcq": 76,
+    "practiceMcq": 115,
+    "bossMcq": 47
+  },
+  {
+    "id": "valencia",
+    "name": "Valencia",
+    "module": 4,
+    "written": 27,
+    "cityMcq": 76,
+    "practiceMcq": 44,
+    "bossMcq": 47
+  },
+  {
+    "id": "barcelona",
+    "name": "Barcelona",
+    "module": 4,
+    "written": 7,
+    "cityMcq": 76,
+    "practiceMcq": 4,
+    "bossMcq": 42
+  },
+  {
+    "id": "zaragoza",
+    "name": "Zaragoza",
+    "module": 4,
+    "written": 8,
+    "cityMcq": 76,
+    "practiceMcq": 2,
+    "bossMcq": 17
+  },
+  {
+    "id": "bilbao",
+    "name": "Bilbao",
+    "module": 5,
+    "written": 1,
+    "cityMcq": 76,
+    "practiceMcq": 5,
+    "bossMcq": 12
+  },
+  {
+    "id": "san-sebastian",
+    "name": "San Sebastián",
+    "module": 5,
+    "written": 4,
+    "cityMcq": 76,
+    "practiceMcq": 3,
+    "bossMcq": 12
+  },
+  {
+    "id": "santiago",
+    "name": "Santiago de Compostela",
+    "module": 5,
+    "written": 1,
+    "cityMcq": 76,
+    "practiceMcq": 1,
+    "bossMcq": 17
+  }
+]

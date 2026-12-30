@@ -1,4 +1,5 @@
 import { City, Level, Question, PlayerProgress } from '../types';
+import { playableBoss, playableLevel } from './spanishPractice/bank';
 import { MODULE1_CITIES } from './cities/module1Cities';
 import { MODULE2_CITIES } from './cities/module2Cities';
 import { MODULE3_CITIES } from './cities/module3Cities';
@@ -41,7 +42,8 @@ export function getCityByNumber(number: number): City | undefined {
 export function getLevelById(cityId: string, levelId: string): Level | undefined {
   const city = getCityById(cityId);
   if (!city) return undefined;
-  return city.levels.find(l => l.id === levelId);
+  const level = city.levels.find(l => l.id === levelId);
+  return level && playableLevel(level);
 }
 
 export function getNextCity(currentCityId: string): City | undefined {
@@ -54,10 +56,10 @@ export function getAllQuestions(): Question[] {
   const questions: Question[] = [];
   for (const city of ALL_CITIES) {
     for (const level of city.levels) {
-      questions.push(...level.questions);
+      questions.push(...playableLevel(level).questions);
     }
     if (city.bossMission) {
-      questions.push(...city.bossMission.questions);
+      questions.push(...playableBoss(city.bossMission).questions);
     }
   }
   return questions;
@@ -66,11 +68,11 @@ export function getAllQuestions(): Question[] {
 export function getQuestionById(questionId: string): Question | undefined {
   for (const city of ALL_CITIES) {
     for (const level of city.levels) {
-      const q = level.questions.find(item => item.id === questionId);
+      const q = playableLevel(level).questions.find(item => item.id === questionId);
       if (q) return q;
     }
     if (city.bossMission) {
-      const bq = city.bossMission.questions.find(item => item.id === questionId);
+      const bq = playableBoss(city.bossMission).questions.find(item => item.id === questionId);
       if (bq) return bq;
     }
   }
