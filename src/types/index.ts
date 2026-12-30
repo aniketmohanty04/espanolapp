@@ -218,6 +218,11 @@ export interface CompletedBossRecord {
   completedAt: string;
 }
 
+export interface BossCheckpoint {
+  missionId: string;
+  answers: { id: string; answer: string }[];
+}
+
 export interface LessonCheckpoint {
   questionIds: string[];
   answered: number;
@@ -267,6 +272,7 @@ export interface PlayerProgress {
   unlockedCityIds: string[];
   completedLevels: Record<string, CompletedLevelRecord>;
   lessonCheckpoints?: Record<string, LessonCheckpoint>;
+  bossCheckpoints?: Record<string, BossCheckpoint>;
   completedBosses: Record<string, CompletedBossRecord>;
   purchasedTranslations: string[]; // Question IDs
   purchasedVocabHints: string[]; // Question IDs for "Pista de vocabulario" (500 coins each)

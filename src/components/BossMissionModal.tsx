@@ -2,7 +2,7 @@ import { visibleQuestionPrompt } from '../utils/visibleQuestionPrompt';
 import React, { useState, useEffect, useMemo } from 'react';
 import { REWARD_CONFIG, useGame } from '../context/GameContext';
 import { BossMission, Question } from '../types';
-import { answerMatches, bossKey, readBossAnswers, saveBossAnswers } from '../data/spanishPractice/bossProgress';
+import { answerMatches, bossKey, bossAnswers, saveBossAnswers } from '../data/spanishPractice/bossProgress';
 import { shuffleArray } from '../utils/shuffle';
 import { VocabularyHintDialog } from './VocabularyHintDialog';
 import { getQuestionVocabHints } from '../utils/vocabHintHelper';
@@ -43,15 +43,14 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
   onClose,
   onSuccess
 }) => {
-  const { recordBossCompleted, currentUserEmail, progress, purchaseVocabHint, setActiveQuizState, setIsChatbotOpen } = useGame();
+  const { recordBossCompleted, recordBossAnswer, currentUserEmail, progress, purchaseVocabHint, setActiveQuizState, setIsChatbotOpen } = useGame();
 
   const scrollArea = React.useRef<HTMLDivElement>(null);
   const bossActions = React.useRef<HTMLDivElement>(null);
   const storageKey = bossKey(currentUserEmail || progress.profile?.email || '', bossMission);
-  const [answers, setAnswers] = useState(() => readBossAnswers(storageKey, bossMission));
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [answers, setAnswers] = useState(() => bossAnswers(progress, bossMission, storageKey));
   const [hasStarted, setHasStarted] = useState<boolean>(false);
-  const [currentIndex, setCurrentIndex] = useState(answers.length);
+  const [currentIndex, setCurrentIndex] = useState(Math.max(0, Math.min(answers.length, bossMission.questions.length - 1)));
   const [selectedOption, setSelectedOption] = useState<string>('');
   const [fillBlankInput, setFillBlankInput] = useState<string>('');
   const [constructedWords, setConstructedWords] = useState<string[]>([]);
@@ -106,6 +105,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
     ? levelIds.length
     : Math.max(1, totalCityLevels);
   const isBossUnlocked = cityCompletedLevelsCount >= requiredLevelCount || isBossPassed;
+  const verdictReady = answers.length > 0 && answers.length === bossMission.questions.length;
 
   useEffect(() => {
     if (scrollArea.current) scrollArea.current.scrollTop = 0;
@@ -254,10 +254,7 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
 
     const updated = [...answers.slice(0, safeIndex), { id: currentQuestion.id, answer: userVal }];
     setAnswers(updated);
-    // The final answer is confirmed with the verdict, never by loading a draft.
-    if (updated.length < bossMission.questions.length) {
-      setSaveFailed(!saveBossAnswers(storageKey, updated));
-    }
+    recordBossAnswer(bossMission.cityId, { missionId: bossMission.id, answers: updated }, currentQuestion, correct);
   };
 
   const handleNext = () => {
@@ -298,7 +295,6 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
     setShowFullTranslation(false);
     setCurrentIndex(0);
     setAnswers([]);
-    setSaveFailed(false);
     saveBossAnswers(storageKey, []);
     setIsFinished(false);
     setResultSummary(null);
@@ -355,7 +351,6 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
           </button>
         </div>
 
-        {saveFailed && <p role="alert" className="p-3 text-sm text-red-900">Cannot save on this device. Keep this mission open to finish.</p>}
         {/* Locked Screen: If 10 levels of this city are not yet completed */}
         {!isBossUnlocked ? (
           <div className="p-8 sm:p-10 space-y-6 text-center">
@@ -443,15 +438,16 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
             </div>
 
             {storageKey && <p className="text-sm font-medium">
-              {currentIndex ? currentIndex + ' answers saved on this device.' : 'You can pause and continue on this device.'}
+              {answers.length ? `${answers.length} of ${bossMission.questions.length} answered` : 'Pause and resume on any device with this account.'}
             </p>}
             <button
               onClick={() => {
                 setHasStarted(true);
+                if (verdictReady) handleNext();
               }}
               className="w-full sm:w-auto px-10 py-4 rounded-full bg-gradient-to-r from-[#E05615] via-[#EA580C] to-[#F3B33D] hover:from-[#C2410C] hover:to-[#E05615] text-white font-black text-base shadow-md transition-all hover:scale-105 active:scale-95"
             >
-              {currentIndex ? 'Resume at question ' + (currentIndex + 1) : 'Start Boss Challenge'}
+              {verdictReady ? 'View final result' : currentIndex ? 'Resume at question ' + (currentIndex + 1) : 'Start Boss Challenge'}
             </button>
           </div>
         ) : !isFinished ? (
