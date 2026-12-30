@@ -1,6 +1,8 @@
 import { resetCaminoKnowledge } from '../services/caminoKnowledgeService';
+import type { IncorrectQuestionRecord } from '../types';
+import { mergeAssignmentMistakes } from '../utils/assignmentReview';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { PlayerProgress, PlayerCharacter, PlayerProfile, GameScreen, Question } from '../types';
+import { PlayerProgress, PlayerCharacter, PlayerProfile, GameScreen, Question, LessonCheckpoint } from '../types';
 import { storageService, INITIAL_PROGRESS, DEFAULT_PROFILE } from '../services/storageService';
 import { authDatabaseService } from '../services/authDatabaseService';
 import { clearLocalAssignmentsCache } from '../services/assignmentsService';
@@ -64,7 +66,8 @@ interface GameContextType {
     cityId: string,
     levelId: string,
     isCorrect: boolean,
-    isFirstAttempt: boolean
+    isFirstAttempt: boolean,
+    checkpoint: LessonCheckpoint
   ) => { coinsAwarded: number; isDuplicate: boolean };
   recordDialogueCompleted: (dialogueId: string) => { coinsAwarded: number; isDuplicate: boolean };
   purchaseTranslation: (questionId: string) => { success: boolean; reason?: string };
@@ -80,6 +83,7 @@ interface GameContextType {
     scorePercent: number
   ) => { passed: boolean; unlockedNextCityId?: string; bonusCoins: number };
   markMistakeMastered: (questionId: string) => void;
+  recordAssignmentMistakes: (mistakes: IncorrectQuestionRecord[], newAttempt?: boolean) => void;
   visitFestivalStall: (stallId: string, rewardCoins?: number) => void;
   recordFinalAssessment: (scorePercent: number) => { passed: boolean; certificateId: string };
   completeStudyDay: (dayNumber: number) => void;
@@ -346,9 +350,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: true };
   }, []);
 
-  // Save progress whenever it updates (immediate to local storage, debounced 800ms to Supabase cloud)
+  // Save answers immediately. Debounce less time-sensitive changes.
   const lastLocalWriteAtRef = useRef(0);
   const progressQueue = useRef(Promise.resolve(true));
+  const lastStudyState = useRef(progress);
   const pendingSave = useRef<{ email: string; snapshot: PlayerProgress } | null>(null);
 
   const enqueueProgress = useCallback((email: string, snapshot: PlayerProgress) => {
@@ -371,10 +376,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     storageService.saveProgress(progress);
+    const studyChanged = lastStudyState.current.lessonCheckpoints !== progress.lessonCheckpoints ||
+      lastStudyState.current.incorrectQuestions !== progress.incorrectQuestions;
+    lastStudyState.current = progress;
     if (remoteSnapshot.current === progress) return;
     lastLocalWriteAtRef.current = Date.now();
     const emailToSave = currentUserEmail;
     if (emailToSave) {
+      if (studyChanged) {
+        void enqueueProgress(emailToSave, progress);
+        return;
+      }
       const saveTimer = setTimeout(() => {
         void enqueueProgress(emailToSave, progress);
       }, 800);
@@ -585,7 +597,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     cityId: string,
     levelId: string,
     isCorrect: boolean,
-    isFirstAttempt: boolean
+    isFirstAttempt: boolean,
+    checkpoint: LessonCheckpoint
   ): { coinsAwarded: number; isDuplicate: boolean } => {
     let coinsAwarded = 0;
     let isDuplicate = false;
@@ -656,6 +669,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           lastLifeLostAt: currentLives < 3 ? newLastLifeLostAt : undefined
         },
         rewardedQuestionFirstTries: rewardedList,
+        lessonCheckpoints: { ...prev.lessonCheckpoints, [levelId]: checkpoint },
         incorrectQuestions: incorrectMap
       };
     });
@@ -789,6 +803,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ) => {
     setProgress(prev => {
       const existing = prev.completedLevels[levelId];
+      const lessonCheckpoints = { ...prev.lessonCheckpoints };
+      delete lessonCheckpoints[levelId];
       const stars = scorePercent >= 90 ? 3 : scorePercent >= 70 ? 2 : 1;
 
       const completedLevels = {
@@ -825,6 +841,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           level: newLevel
         },
         completedLevels,
+        lessonCheckpoints,
         unlockedCityIds
       });
     });
@@ -936,6 +953,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return { passed, unlockedNextCityId, bonusCoins };
   }, []);
+
+  const recordAssignmentMistakes = useCallback((mistakes: IncorrectQuestionRecord[], newAttempt = false) => {
+    if (!currentUserEmail || !mistakes.length) return;
+    setProgress(prev => {
+      if (prev.profile.email?.trim().toLowerCase() !== currentUserEmail.trim().toLowerCase()) return prev;
+      const incorrectQuestions = mergeAssignmentMistakes(prev.incorrectQuestions, mistakes, newAttempt);
+      return incorrectQuestions === prev.incorrectQuestions ? prev : { ...prev, incorrectQuestions };
+    });
+  }, [currentUserEmail]);
 
   // Mark mistake as mastered in spaced review notebook (awards +25 XP only once per mistake)
   const markMistakeMastered = useCallback((questionId: string) => {
@@ -1139,6 +1165,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         recordLevelCompleted,
         recordBossCompleted,
         markMistakeMastered,
+        recordAssignmentMistakes,
         visitFestivalStall,
         recordFinalAssessment,
         completeStudyDay,

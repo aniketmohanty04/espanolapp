@@ -425,6 +425,23 @@ function recomputeUnlockedCitiesServer(
   return unlocked;
 }
 
+// Bookmarks are display state only. They never grant stars, unlocks or XP.
+function sanitizeLessonCheckpoints(raw: unknown, unlocked: string[]) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const checkpoints: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(raw)) {
+    if (!VALID_LEVEL_SET.has(key) || !unlocked.includes(key.slice(0, key.lastIndexOf('-'))) || !entry) continue;
+    const { questionIds, answered, firstTries, retry } = entry;
+    if (!Array.isArray(questionIds) || questionIds.length < 1 || questionIds.length > 200 ||
+        !questionIds.every(id => typeof id === 'string' && id.length > 0 && id.length <= 128) ||
+        !Number.isInteger(answered) || answered < 0 || answered > questionIds.length ||
+        !Number.isInteger(firstTries) || firstTries < 0 || firstTries > answered ||
+        typeof retry !== 'boolean' || (retry && answered === questionIds.length)) continue;
+    checkpoints[key] = { questionIds, answered, firstTries, retry };
+  }
+  return checkpoints;
+}
+
 export function validateAndReconcileServerProgress(
   existingRaw: any,
   incomingRaw: any
@@ -798,6 +815,7 @@ export function validateAndReconcileServerProgress(
     },
     unlockedCityIds: computedUnlocked,
     completedLevels: mergedCompletedLevels,
+    lessonCheckpoints: sanitizeLessonCheckpoints(incomingRaw.lessonCheckpoints ?? prev.lessonCheckpoints, computedUnlocked),
     completedBosses: mergedCompletedBosses,
     purchasedTranslations: validPurchasedTranslations,
     purchasedVocabHints: validPurchasedVocabHints,

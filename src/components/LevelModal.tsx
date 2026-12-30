@@ -2,6 +2,7 @@ import { getCityById } from '../data/citiesData';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useGame, useLifeCountdown } from '../context/GameContext';
 import { shuffleArray } from '../utils/shuffle';
+import { checkpointAfterAnswer, lessonCheckpoint } from '../utils/lessonCheckpoint';
 import { Level, Question, DialogueChoice } from '../types';
 import { VocabularyHintDialog } from './VocabularyHintDialog';
 import { getQuestionVocabHints } from '../utils/vocabHintHelper';
@@ -59,7 +60,8 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   } = useGame();
   const secondsUntilNextLife = useLifeCountdown();
 
-  const [currentIndex, setCurrentIndex] = useState<number>(0);
+  const [resume] = useState(() => lessonCheckpoint(level, progress));
+  const [currentIndex, setCurrentIndex] = useState(Math.max(0, Math.min(resume?.answered ?? 0, level.questions.length - 1)));
   const lessonScroller = React.useRef<HTMLDivElement>(null);
   const lessonActions = React.useRef<HTMLDivElement>(null);
   const [selectedOption, setSelectedOption] = useState<string>('');
@@ -98,7 +100,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   const lives = typeof progress.stats.lives === 'number' ? progress.stats.lives : 3;
 
   // Level completion
-  const [correctFirstTries, setCorrectFirstTries] = useState<number>(0);
+  const [correctFirstTries, setCorrectFirstTries] = useState(resume?.firstTries ?? 0);
   const [isLevelFinished, setIsLevelFinished] = useState<boolean>(false);
   const [finalStars, setFinalStars] = useState<number>(3);
 
@@ -107,6 +109,8 @@ export const LevelModal: React.FC<LevelModalProps> = ({
   const cityFinished = cityLevels.length > 0 && cityLevels.every(item => progress.completedLevels[item.id]);
   const safeIndex = level.questions.length > 0 ? Math.min(currentIndex, level.questions.length - 1) : 0;
   const currentQuestion: Question | undefined = level.questions[safeIndex];
+  // A student can leave after checking the final answer but before pressing Next.
+  const awaitingFinish = resume?.answered === level.questions.length;
   const activeQuestionPrompt = currentQuestion
     ? ((currentQuestion.type === 'dialogue' ? currentQuestion.dialogue?.prompt : undefined) || currentQuestion.prompt)
     : '';
@@ -126,9 +130,9 @@ export const LevelModal: React.FC<LevelModalProps> = ({
     if (lessonScroller.current) lessonScroller.current.scrollTop = 0;
     setSelectedOption('');
     setFillBlankInput('');
-    setHasSubmitted(false);
-    setIsCorrect(false);
-    setAttemptCount(0);
+    setHasSubmitted(awaitingFinish);
+    setIsCorrect(awaitingFinish);
+    setAttemptCount(resume?.retry && resume.answered === safeIndex ? 1 : 0);
     setDialogueChosenChoice(null);
     setShowVocabHintModal(false);
     setVocabHintError(null);
@@ -151,7 +155,7 @@ export const LevelModal: React.FC<LevelModalProps> = ({
       setConstructedWords([]);
       setAvailableWords([...currentQuestion.sentencePieces]);
     }
-  }, [safeIndex, currentQuestion?.id, activeQuestionPrompt, currentQuestion?.type]);
+  }, [safeIndex, currentQuestion?.id, activeQuestionPrompt, currentQuestion?.type, resume, awaitingFinish]);
 
   // Keep options / sentence pieces synced if admin edits the active question live before student submits
   useEffect(() => {
@@ -170,13 +174,13 @@ export const LevelModal: React.FC<LevelModalProps> = ({
     if (!currentQuestion) return;
     setActiveQuizState({
       isActive: true,
-      isAnswered: false,
+      isAnswered: awaitingFinish,
       cityId,
       levelId: level.id,
       levelTitle: level.title,
       syllabusTopic: level.syllabusTopic
     });
-  }, [safeIndex, currentQuestion?.id, activeQuestionPrompt, currentQuestion?.type, cityId, level.id, level.title, level.syllabusTopic, setActiveQuizState]);
+  }, [safeIndex, currentQuestion?.id, activeQuestionPrompt, currentQuestion?.type, cityId, level.id, level.title, level.syllabusTopic, setActiveQuizState, awaitingFinish]);
 
   // Clamp index safely if live sync removes trailing questions
   useEffect(() => {
@@ -255,7 +259,8 @@ export const LevelModal: React.FC<LevelModalProps> = ({
       explanation: currentQuestion.explanation
     });
 
-    recordQuestionResult(currentQuestion, cityId, level.id, correct, isFirstTry);
+    recordQuestionResult(currentQuestion, cityId, level.id, correct, isFirstTry,
+      checkpointAfterAnswer(level, safeIndex, correctFirstTries, correct, isFirstTry));
 
     if (correct) {
       if (isFirstTry) {

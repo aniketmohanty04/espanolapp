@@ -1,4 +1,5 @@
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { lessonCheckpoint } from '../utils/lessonCheckpoint';
 import React from 'react';
 import { Level, DifficultyTier } from '../types';
 import { useGame } from '../context/GameContext';
@@ -31,6 +32,7 @@ export const LevelDetailsModal: React.FC<LevelDetailsModalProps> = ({
   const record = progress.completedLevels[level.id];
   const hasLives = (progress.stats.lives ?? 3) > 0;
   const count = level.questions.length;
+  const checkpoint = lessonCheckpoint(level, progress);
 
   return (
     <div className="lesson-overlay">
@@ -53,7 +55,7 @@ export const LevelDetailsModal: React.FC<LevelDetailsModalProps> = ({
         <p>{level.subtitle || level.syllabusTopic}</p>
         <div className="level-info">
           <span><ChartNoAxesColumn size={17} /> {difficulty[level.tier]}</span>
-          <span><ListChecks size={17} /> {count} {count === 1 ? 'ejercicio' : 'ejercicios'}</span>
+          <span><ListChecks size={17} /> {checkpoint ? `${checkpoint.answered} de ${count}` : count} {count === 1 ? 'ejercicio' : 'ejercicios'}</span>
         </div>
         <div className="level-rewards">
           <span>Recompensas</span>
@@ -66,6 +68,7 @@ export const LevelDetailsModal: React.FC<LevelDetailsModalProps> = ({
           onStartLevel();
         }}>
           {!hasLives ? <><Heart size={18} /> Recargar vidas (0/3)</>
+            : checkpoint ? <><Play size={17} fill="currentColor" /> Continuar nivel</>
             : record ? <><RotateCcw size={17} /> Repasar Nivel</>
             : <><Play size={17} fill="currentColor" /> Comenzar Nivel</>}
         </button>

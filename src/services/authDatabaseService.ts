@@ -746,12 +746,15 @@ export const authDatabaseService = {
         : undefined;
 
       try {
+        const body = JSON.stringify({ expectedEmail: normEmail, progress, displayName: validDisplayName });
         const res = await fetch('/api/player', {
           method: 'PUT',
+          // Finish small saves even if the student immediately refreshes the page.
+          keepalive: new TextEncoder().encode(body).byteLength < 60_000,
           credentials: 'include',
           signal: AbortSignal.timeout(15000),
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ expectedEmail: normEmail, progress, displayName: validDisplayName })
+          body
         });
         return res.ok && (await res.json())?.success === true;
       } catch {

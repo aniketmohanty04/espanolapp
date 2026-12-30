@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpenCheck, ChevronRight, NotebookPen, X } from 'lucide-react';
 import { useGame } from '../context/GameContext';
+import { practiceMistake } from '../utils/assignmentReview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { questionsFor } from '../data/spanishPractice/bank';
 import cities from '../data/spanishPractice/cities.json';
@@ -20,6 +21,7 @@ export function ExamPractice({ cityId }: { cityId?: string }) {
 }
 
 function PracticeLauncher({ owner, storageKey, cityId }: { owner: string; storageKey: string; cityId?: string }) {
+  const { recordAssignmentMistakes } = useGame();
   const [open, setOpen] = useState(false);
   const [book, setBook] = useState<PracticeModule>();
   const [error, setError] = useState(false);
@@ -37,18 +39,31 @@ function PracticeLauncher({ owner, storageKey, cityId }: { owner: string; storag
 
   useEffect(() => {
     if (!storageKey) return;
+    // Import older, still-incorrect self-study answers once per student.
+    if (!cityId) {
+      const saved = readAttempts(storageKey);
+      recordAssignmentMistakes(questionsFor().flatMap(question => {
+        const attempt = saved[question.id];
+        return attempt?.choice !== undefined && !attempt.right
+          ? [practiceMistake(question, attempt.count)] : [];
+      }));
+    }
     const refresh = (e: StorageEvent) => {
       if (e.key === storageKey) setAttempts(readAttempts(storageKey));
     };
     window.addEventListener('storage', refresh);
     return () => window.removeEventListener('storage', refresh);
-  }, [storageKey]);
+  }, [storageKey, cityId, recordAssignmentMistakes]);
 
   function answer(ids: string[], choice?: number, correct?: number) {
     const previous = storageKey && !saveFailed ? readAttempts(storageKey) : attempts;
     const updated = recordChoice(previous, ids, choice, correct);
     setAttempts(updated);
     if (!storageKey) return;
+    if (choice !== undefined && choice !== correct && updated[ids[0]] !== previous[ids[0]]) {
+      const question = questionsFor().find(q => q.id === ids[0]);
+      if (question) recordAssignmentMistakes([practiceMistake(question, updated[question.id].count)], true);
+    }
     try {
       localStorage.setItem(storageKey, JSON.stringify(updated));
       setSaveFailed(false);

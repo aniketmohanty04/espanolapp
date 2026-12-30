@@ -2,7 +2,7 @@ import { useDialogFocus } from '../hooks/useDialogFocus';
 import React, { useState, useMemo } from 'react';
 import { useGame } from '../context/GameContext';
 import { getQuestionById, getCityById } from '../data/citiesData';
-import { Question } from '../types';
+import type { ReviewQuestion } from '../utils/assignmentReview';
 import { shuffleArray } from '../utils/shuffle';
 import { 
   X, 
@@ -21,7 +21,7 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
   const panel = useDialogFocus(true);
   const { progress, markMistakeMastered } = useGame();
   const [filter, setFilter] = useState<'pending' | 'mastered' | 'all'>('pending');
-  const [activePracticeQuestion, setActivePracticeQuestion] = useState<Question | null>(null);
+  const [activePracticeQuestion, setActivePracticeQuestion] = useState<ReviewQuestion | null>(null);
   const [practiceAnswer, setPracticeAnswer] = useState<string>('');
   const [practiceFeedback, setPracticeFeedback] = useState<{ isCorrect: boolean; show: boolean }>({
     isCorrect: false,
@@ -53,13 +53,10 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
     ? masteredMistakes
     : mistakesList;
 
-  const handleStartPractice = (questionId: string) => {
-    const q = getQuestionById(questionId);
-    if (q) {
-      setActivePracticeQuestion(q);
-      setPracticeAnswer('');
-      setPracticeFeedback({ isCorrect: false, show: false });
-    }
+  const handleStartPractice = (q: ReviewQuestion) => {
+    setActivePracticeQuestion(q);
+    setPracticeAnswer('');
+    setPracticeFeedback({ isCorrect: false, show: false });
   };
 
   const handleCheckPractice = () => {
@@ -145,7 +142,7 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
               </div>
 
               <div className="flex items-start justify-between gap-3">
-                <p className="text-base font-black text-[#24140E] font-serif leading-relaxed">
+                <p className="text-base font-black text-[#24140E] font-serif leading-relaxed whitespace-pre-line">
                   {activePracticeQuestion.prompt}
                 </p>
               </div>
@@ -228,9 +225,13 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
           ) : (
             displayedList.map(item => {
               const city = getCityById(item.cityId);
-              const liveQuestion = getQuestionById(item.questionId);
+              const liveQuestion = item.assignment ? {
+                id: item.questionId, prompt: item.prompt, options: item.assignment.options,
+                correctAnswer: item.assignment.correctAnswer,
+                explanation: item.explanation || 'Respuesta / Answer · ' + item.assignment.correctAnswer
+              } : getQuestionById(item.questionId);
               const promptText = liveQuestion?.prompt || item.prompt;
-              const explanationText = liveQuestion?.explanation || item.explanation;
+              const explanationText = item.assignment ? item.explanation : liveQuestion?.explanation || item.explanation;
               return (
                 <div
                   key={item.questionId}
@@ -243,7 +244,7 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
                   <div className="space-y-1 max-w-lg">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-black text-[#B45309]">
-                        {city ? city.name : 'España'}
+                        {item.assignment?.title || city?.name || 'España'}
                       </span>
                       <span className="text-xs text-[#8C7A6B]">•</span>
                       <span className="text-xs text-[#7A6B60] font-medium">
@@ -260,14 +261,14 @@ export const ReviewNotebookModal: React.FC<ReviewNotebookModalProps> = ({ onClos
                     <p className="text-sm font-black text-[#24140E] font-serif leading-relaxed">
                       {promptText}
                     </p>
-                    <p className="text-xs text-[#6B584D] line-clamp-2 font-medium">
+                    {explanationText && <p className="text-xs text-[#6B584D] line-clamp-2 font-medium">
                       {explanationText}
-                    </p>
+                    </p>}
                   </div>
 
                   {liveQuestion ? (
                     <button
-                      onClick={() => handleStartPractice(item.questionId)}
+                      onClick={() => handleStartPractice(liveQuestion)}
                       className="px-4 py-3 rounded-xl bg-[#24140E] text-white font-bold text-sm shrink-0 flex items-center justify-center gap-1 self-start sm:self-center"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />

@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronRight, Trophy, Info, Lock, Play, S
 import { useGame } from '../context/GameContext';
 import type { City } from '../types';
 import { LevelDetailsModal } from './LevelDetailsModal';
+import { lessonCheckpoint } from '../utils/lessonCheckpoint';
 import { ExamPractice } from './ExamPractice';
 import { playableBoss, playableLevel } from '../data/spanishPractice/bank';
 import { bossKey, readBossAnswers } from '../data/spanishPractice/bossProgress';
@@ -30,6 +31,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
   const preview = city.levels.find(level => level.id === previewId);
   const completed = city.levels.filter(level => progress.completedLevels[level.id]).length;
   const next = city.levels.find(level => !progress.completedLevels[level.id]);
+  const nextCheckpoint = next && lessonCheckpoint(playableLevel(next), progress);
   const boss = city.bossMission && playableBoss(city.bossMission);
   const bossRecord = progress.completedBosses[city.id];
   const bossReady = lessonsComplete(city, progress) || bossRecord?.passed;
@@ -71,7 +73,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
               {bossAction} boss mission <Trophy size={16} aria-hidden />
             </button>
           )}
-          {next && completed > 0 && (
+          {next && (completed > 0 || nextCheckpoint) && (
             <button className="city-resume" onClick={() => onOpenLevel(next.id)}>
               Continue with lesson {next.levelNumber} <ArrowRight size={16} aria-hidden />
             </button>
@@ -88,7 +90,9 @@ export const CityScreen: React.FC<CityScreenProps> = ({
             const record = progress.completedLevels[level.id];
             const unlocked = canPlayLevel(city, level.id, progress);
             const current = next === level;
-            const total = playableLevel(level).questions.length;
+            const lesson = playableLevel(level);
+            const total = lesson.questions.length;
+            const checkpoint = lessonCheckpoint(lesson, progress);
             return (
               <li key={level.id} className={record ? 'passed' : current ? 'current' : ''}
                 aria-current={current ? 'step' : undefined}>
@@ -101,7 +105,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                       </button>
                     ) : level.title}</h3>
                     <div className="path-meta">
-                      <span>{total} {total === 1 ? 'question' : 'questions'}</span>
+                      <span>{checkpoint ? `${checkpoint.answered} of ${total} answered` : `${total} ${total === 1 ? 'question' : 'questions'}`}</span>
                       {record && (
                         <span className="path-score" aria-label={record.stars + ' out of 3 stars'}>
                           {[1, 2, 3].map(star => <Star key={star} size={13} aria-hidden
@@ -112,8 +116,9 @@ export const CityScreen: React.FC<CityScreenProps> = ({
                   </div>
                   {unlocked ? (
                     <button className="path-open" onClick={() => onOpenLevel(level.id)}
-                      aria-label={(record ? 'Review' : 'Start') + ' lesson ' + level.levelNumber}>
-                      {record ? <>Review <ChevronRight aria-hidden size={16} /></>
+                      aria-label={(checkpoint ? 'Resume' : record ? 'Review' : 'Start') + ' lesson ' + level.levelNumber}>
+                      {checkpoint ? <>Resume <ChevronRight aria-hidden size={16} /></>
+                        : record ? <>Review <ChevronRight aria-hidden size={16} /></>
                         : <>Start <Play aria-hidden size={13} fill="currentColor" /></>}
                     </button>
                   ) : <Lock aria-label="Locked" className="path-lock" size={17} />}

@@ -218,6 +218,13 @@ export interface CompletedBossRecord {
   completedAt: string;
 }
 
+export interface LessonCheckpoint {
+  questionIds: string[];
+  answered: number;
+  firstTries: number;
+  retry: boolean;
+}
+
 export interface IncorrectQuestionRecord {
   questionId: string;
   cityId: string;
@@ -227,6 +234,11 @@ export interface IncorrectQuestionRecord {
   lastFailedAt: string;
   failCount: number;
   mastered: boolean;
+  assignment?: {
+    title: string;
+    options?: string[];
+    correctAnswer: string;
+  };
 }
 
 export interface Achievement {
@@ -254,6 +266,7 @@ export interface PlayerProgress {
   profile: PlayerProfile;
   unlockedCityIds: string[];
   completedLevels: Record<string, CompletedLevelRecord>;
+  lessonCheckpoints?: Record<string, LessonCheckpoint>;
   completedBosses: Record<string, CompletedBossRecord>;
   purchasedTranslations: string[]; // Question IDs
   purchasedVocabHints: string[]; // Question IDs for "Pista de vocabulario" (500 coins each)

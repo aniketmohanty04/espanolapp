@@ -12,6 +12,7 @@ import {
   Send
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
+import { assignmentMistakes } from '../utils/assignmentReview';
 import { ExamPractice } from './ExamPractice';
 import {
   AssignmentItem,
@@ -49,7 +50,7 @@ function formatDateTime(iso: string): string {
 }
 
 export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }) => {
-  const { currentUserEmail, progress } = useGame();
+  const { currentUserEmail, progress, recordAssignmentMistakes } = useGame();
   const effectiveEmail = (currentUserEmail || progress?.profile?.email || '').trim().toLowerCase();
   const userKey = effectiveEmail || 'guest';
   const studentDisplayName = progress?.profile?.displayName || effectiveEmail || 'Guest Student';
@@ -89,6 +90,12 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
       setLoadState(bundle.unavailable ? 'unavailable' : 'ready');
       setAssignments(bundle.assignments);
       setSubmissions(bundle.submissions);
+      if (!bundle.unavailable) {
+        recordAssignmentMistakes(bundle.assignments.flatMap(item => {
+          const submission = bundle.submissions[item.id];
+          return submission ? assignmentMistakes(item, submission) : [];
+        }));
+      }
       setActiveAssignmentId(prev => prev && bundle.assignments.some(a => a.id === prev) ? prev : null);
     };
     void syncAll();
@@ -97,7 +104,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
       accountRevision.current += 1;
       stop();
     };
-  }, [effectiveEmail, retry]);
+  }, [effectiveEmail, retry, recordAssignmentMistakes]);
 
   const activeAssignment = assignments.find(a => a.id === activeAssignmentId) || null;
 
@@ -176,6 +183,7 @@ export const AssignmentsPage: React.FC<AssignmentsPageProps> = ({ onBackToHome }
 
     if (res.success) {
       const finalSub = res.submission || sub;
+      recordAssignmentMistakes(assignmentMistakes(activeAssignment, finalSub));
       saveStudentSubmission(userKey, finalSub);
       setSubmissions(prev => ({ ...prev, [submittedId]: finalSub }));
       setSubmitError(prev => (prev?.assignmentId === submittedId ? null : prev));
