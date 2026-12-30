@@ -20,7 +20,8 @@ import { bossKey, readBossAnswers, saveBossAnswers } from '../data/spanishPracti
 const bank = [...questions, ...assignments];
 const bossQuestions = Object.values(bossRoutes).flatMap(tiers => Object.values(tiers).flat());
 const bossSet = new Set(bossQuestions);
-const outsideLessons = [...questionsFor(), ...questions.filter(q => bossSet.has(q.id))];
+const retired = questions.filter(q => q.duplicateOf);
+const outsideLessons = [...questionsFor(), ...questions.filter(q => bossSet.has(q.id)), ...retired];
 
 describe('Spanish I paper practice', () => {
   it('keeps unique IDs and valid paper/page references for all 42 sources', () => {
@@ -50,17 +51,58 @@ describe('Spanish I paper practice', () => {
     }
   });
 
-  it('allocates each original question once and only once', () => {
+  it('allocates every active question exactly once and keeps retired variants out of all three sets', () => {
     const ids = Object.values(routes).flatMap(levels => Object.values(levels).flat());
     expect(questions).toHaveLength(2280);
     expect(new Set(questions.map(q => JSON.stringify([q.skill, q.prompt, q.passage]))).size).toBe(2280);
     expect(ids).toHaveLength(1140);
     expect(new Set(ids).size).toBe(1140);
-    expect(questionsFor()).toHaveLength(617);
+    expect(questionsFor()).toHaveLength(482);
+    expect(retired).toHaveLength(135);
     expect(bossQuestions).toHaveLength(523);
     const union = [...ids, ...bossQuestions, ...questionsFor().map(q => q.id)];
-    expect(union.sort()).toEqual(questions.map(q => q.id).sort());
+    expect(union.sort()).toEqual(questions.filter(q => !q.duplicateOf).map(q => q.id).sort());
+    const playable = new Set(getAllQuestions().map(q => q.id));
+    for (const q of retired) expect(playable.has(q.duplicateOf!), q.id).toBe(true);
     expect(questionsFor('unknown')).toEqual([]);
+  });
+
+  it('avoids repeated stems with the same answer, including across reading passages', () => {
+    const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const seen = new Set<string>();
+    for (const q of questions.filter(q => !q.duplicateOf)) {
+      const key = [normalize(q.prompt), normalize(q.choices[q.correct])].join('|');
+      expect(seen.has(key), key).toBe(false);
+      seen.add(key);
+    }
+  });
+
+  it('keeps number targets unique across spelling, arithmetic, sequences and original city questions', () => {
+    const answers = new Set<string>();
+    const times = new Set(['13:15', '13:00', '04:00', '02:30', '06:45', '08:45']);
+    for (const city of ALL_CITIES) {
+      for (const unit of [...city.levels, city.bossMission]) {
+        for (const q of unit.questions) {
+          if (q.syllabusRef !== 'M1-NUM1' || typeof q.correctAnswer !== 'string') continue;
+          const answer = q.correctAnswer.toLowerCase().trim();
+          expect(answers.has(answer), q.id).toBe(false);
+          answers.add(answer);
+        }
+      }
+    }
+    for (const q of questions.filter(q => !q.duplicateOf)) {
+      if (q.topic === 'M1-NUM1') {
+        const answer = q.choices[q.correct].toLowerCase().trim();
+        expect(answers.has(answer), q.prompt + ' → ' + answer).toBe(false);
+        answers.add(answer);
+      }
+      if (q.topic === 'M3-HORA') {
+        expect(times.has(q.prompt), q.prompt).toBe(false);
+        times.add(q.prompt);
+      }
+    }
+    const numbers = getLevelById('madrid', 'madrid-4')!.questions;
+    expect(numbers.filter(q => q.correctAnswer === 'quince')).toHaveLength(1);
   });
 
   it('plays all 76 MCQs inside each city’s ten lessons and leaves original exercises intact', () => {
@@ -275,7 +317,7 @@ describe('Spanish I paper practice', () => {
     }
   });
 
-  it('balances every module and topic, with no future-module questions in city levels', () => {
+  it('keeps lesson quotas balanced against the complete source bank, with no future modules', () => {
     expect(Object.keys(routes)).toEqual(cities.map(c => c.id));
     const challenges = cities.flatMap(city => {
       const list = questionsFor(city.id);

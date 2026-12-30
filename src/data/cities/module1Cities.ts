@@ -940,8 +940,8 @@ export const MODULE1_CITIES: City[] = [
           {
             id: 'm1-tol-17',
             type: 'fill-blank',
-            prompt: 'Para 78 decimos: "setenta ____ ocho".',
-            englishPrompt: 'For 78 we say: "setenta y ocho".',
+            prompt: 'Para 83 decimos: "ochenta ____ tres".',
+            englishPrompt: 'For 83 we say: "ochenta y tres".',
             audioText: 'y',
             options: ['e', 'y', 'con', '-'],
             correctAnswer: 'y',
@@ -1066,13 +1066,13 @@ export const MODULE1_CITIES: City[] = [
           {
             id: 'm1-sal-2',
             type: 'fill-blank',
-            prompt: 'El número 50.000 en español se escribe: "cincuenta ______".',
-            englishPrompt: 'The number 50,000 in Spanish is written: "cincuenta mil".',
-            audioText: 'mil',
-            options: ['miles', 'cientos', 'mil', 'millones'],
-            correctAnswer: 'mil',
-            explanation: 'Las decenas y centenas de millar se forman con el número cardinal + mil: cincuenta mil, cien mil.',
-            hints: ['La palabra para mil.'],
+            prompt: 'Completa con letras el número de libros (50.000). La biblioteca tiene ______ libros.',
+            englishPrompt: 'Write 50,000 in Spanish to complete the sentence about the library’s books.',
+            audioText: 'cincuenta mil',
+            options: ['cinco mil', 'cincuenta mil', 'quinientos mil', 'cincuenta millones'],
+            correctAnswer: 'cincuenta mil',
+            explanation: '50.000 se lee «cincuenta mil». Multiplicamos cincuenta por mil.',
+            hints: ['Cuenta cuántos grupos de 1.000 libros hay.'],
             syllabusRef: 'M1-NUM1',
             difficulty: 'easy'
           }

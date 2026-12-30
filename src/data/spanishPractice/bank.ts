@@ -10,7 +10,10 @@ const texts: Record<string, string> = passages;
 // Review questions keep their original stems and answers. The directions
 // connect them to the spelling, dialogue or grammar focus of their lesson.
 const directions: Record<string, string> = lessonDirections;
-const byId = new Map(questions.map(q => [q.id, q]));
+// Retain the original source references, but never offer a retired variant
+// as practice simply because it was removed from a lesson or mission.
+const active = questions.filter(q => !q.duplicateOf);
+const byId = new Map(active.map(q => [q.id, q]));
 const cityBanks = new Map<string, PaperQuestion[]>();
 const lessons = new Map<string, PaperQuestion[]>();
 const allocated = new Set<string>();
@@ -44,7 +47,7 @@ for (const [city, tiers] of Object.entries(bossQuestions)) {
   bossBanks.set(city, rows);
 }
 
-const practice = questions.filter(q => !allocated.has(q.id));
+const practice = active.filter(q => !allocated.has(q.id));
 
 export function questionsFor(cityId?: string): readonly PaperQuestion[] {
   return cityId ? cityBanks.get(cityId) ?? [] : practice;

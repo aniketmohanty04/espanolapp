@@ -1,23 +1,23 @@
 # Spanish I question distribution
 
-The bank adapts 42 papers from Spanish I.zip, covering 113 pages across CAT 1, CAT 2 and FAT. It contains 2,280 multiple-choice questions and 82 written prompts. The reading section includes 123 questions with 14 short passages.
+The bank adapts 42 papers from Spanish I.zip, covering 113 pages across CAT 1, CAT 2 and FAT. Of 2,280 source MCQs, 2,145 are active. The remaining 135 are retained for source tracking only. The active bank includes 118 reading questions across 14 passages, alongside 82 written prompts.
 
-**Cities** contain 1,140 MCQs within the 150 existing lessons. Open an unlocked city, find the lesson on the learning path and select **Start** or **Review**. Selecting the lesson title shows its details. Each lesson opens with its original exercises and continues directly into seven or eight exam questions. Madrid lesson 1 has three original exercises followed by eight MCQs on greetings, so the first exam question is number 4 of 11.
+**Cities** contain 1,140 MCQs within the 150 existing lessons. Open an unlocked city, find the lesson on the learning path and select **Start** or **Review**. Selecting the lesson title shows its details. Each lesson opens with its original exercises and continues directly into seven or eight MCQs. Madrid lesson 1 has three original exercises followed by eight MCQs on greetings, so the first additional question is number 4 of 11.
 
 **Boss missions** use 523 additional MCQs from their own syllabus cities. The original 47 boss exercises are included in the 570 total. Every standard mission has 15 to 50 questions, needs 80% to pass, and gives the same weight to each of five difficulty tiers.
 
-**Assignments → Spanish I practice** has the remaining 617 MCQs and all 82 writing assignments. Filters cover module, city and topic. Each city also links to its writing tasks and uses the same saved drafts.
+**Assignments → Spanish I practice** has the remaining 482 MCQs and all 82 writing assignments. Filters cover module, city and topic. Each city also links to its writing tasks and uses the same saved drafts.
 
 ## Distribution by source module
 
 | Module | Lessons | Boss MCQs | Practice MCQs | Total MCQs |
 |---|---:|---:|---:|---:|
-| 1 | 372 | 139 | 234 | 745 |
-| 2 | 343 | 141 | 203 | 687 |
-| 3 | 218 | 96 | 121 | 435 |
-| 4 | 156 | 106 | 50 | 312 |
-| 5 | 51 | 41 | 9 | 101 |
-| **Total** | **1,140** | **523** | **617** | **2,280** |
+| 1 | 372 | 139 | 170 | 681 |
+| 2 | 343 | 141 | 164 | 648 |
+| 3 | 218 | 96 | 111 | 425 |
+| 4 | 156 | 106 | 29 | 291 |
+| 5 | 51 | 41 | 8 | 100 |
+| **Total** | **1,140** | **523** | **482** | **2,145** |
 
 ## Distribution by destination city
 
@@ -25,28 +25,28 @@ Each boss draws from questions classified for its city. The size is the largest 
 
 | City | Lessons added | Boss originals | Boss added | Boss total | Per tier | Practice MCQs | Writing |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Madrid | 76 | 4 | 46 | 50 | 10 | 7 | 3 |
-| Toledo | 76 | 3 | 47 | 50 | 10 | 51 | 1 |
-| Salamanca | 76 | 4 | 46 | 50 | 10 | 176 | 1 |
-| Segovia | 76 | 3 | 47 | 50 | 10 | 57 | 5 |
-| Sevilla | 76 | 3 | 47 | 50 | 10 | 112 | 8 |
-| Granada | 76 | 3 | 47 | 50 | 10 | 34 | 12 |
-| Córdoba | 76 | 3 | 37 | 40 | 8 | 4 | 1 |
-| Málaga | 76 | 3 | 12 | 15 | 3 | 2 | 1 |
-| Cádiz | 76 | 3 | 47 | 50 | 10 | 115 | 2 |
-| Valencia | 76 | 3 | 47 | 50 | 10 | 44 | 27 |
-| Barcelona | 76 | 3 | 42 | 45 | 9 | 4 | 7 |
+| Madrid | 76 | 4 | 46 | 50 | 10 | 1 | 3 |
+| Toledo | 76 | 3 | 47 | 50 | 10 | 17 | 1 |
+| Salamanca | 76 | 4 | 46 | 50 | 10 | 152 | 1 |
+| Segovia | 76 | 3 | 47 | 50 | 10 | 46 | 5 |
+| Sevilla | 76 | 3 | 47 | 50 | 10 | 99 | 8 |
+| Granada | 76 | 3 | 47 | 50 | 10 | 19 | 12 |
+| Córdoba | 76 | 3 | 37 | 40 | 8 | 2 | 1 |
+| Málaga | 76 | 3 | 12 | 15 | 3 | 1 | 1 |
+| Cádiz | 76 | 3 | 47 | 50 | 10 | 108 | 2 |
+| Valencia | 76 | 3 | 47 | 50 | 10 | 26 | 27 |
+| Barcelona | 76 | 3 | 42 | 45 | 9 | 1 | 7 |
 | Zaragoza | 76 | 3 | 17 | 20 | 4 | 2 | 8 |
-| Bilbao | 76 | 3 | 12 | 15 | 3 | 5 | 1 |
+| Bilbao | 76 | 3 | 12 | 15 | 3 | 4 | 1 |
 | San Sebastián | 76 | 3 | 12 | 15 | 3 | 3 | 4 |
 | Santiago de Compostela | 76 | 3 | 17 | 20 | 4 | 1 | 1 |
-| **Total** | **1,140** | **47** | **523** | **570** | **114** | **617** | **82** |
+| **Total** | **1,140** | **47** | **523** | **570** | **114** | **482** | **82** |
 
 Difficulty is an estimate within each city. The paper questions have no measured difficulty. Placement first samples topics across that city, then ranks items by skill, prompt and answer complexity, number of choices, and whether they require interpreting a text or explaining grammar. The ordered IDs in `bossQuestions.json` retain the allocation across builds. Each answer contributes one point. A teacher-edited mission keeps its own questions first and the player caps the combined list at 50. Custom lesson plans can change the tier mix.
 
 ## Added MCQs per lesson
 
-Each city keeps the same 76 paper IDs. The table counts only new questions. The path also shows the total including the original exercises.
+Each city has 76 additional MCQs. The table counts only new questions. The path also shows the total including the original exercises.
 
 | City | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | Added | With originals |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -70,7 +70,7 @@ Each city keeps the same 76 paper IDs. The table counts only new questions. The 
 
 The split uses quotas by source module, topic and syllabus city. Within those quotas, placement prioritizes the original city, lesson skills and the context of the prompt and answer. Examples include food and drink vocabulary in Bilbao, travel and directions in Santiago, and weather expressions in Málaga. No city draws on a later module. All cities include examples from every topic originally mapped to them.
 
-The bank in `src/data/spanishPractice/questions.json` stores each question once. Its city field is the original syllabus classification. The ordered lists in `cityQuestions.json` place the questions by city and lesson ID. Practice uses only the IDs left after both lesson and boss placement. Keep IDs stable when editing content.
+The bank in `src/data/spanishPractice/questions.json` stores each question once. Its city field is the original syllabus classification. The ordered lists in `cityQuestions.json` place the questions by city and lesson ID. Practice excludes every ID placed in a lesson or boss mission. It also excludes questions marked with `duplicateOf`, which points to the active exercise covering the same material. The review included near-identical prompts and repeated number targets across arithmetic, sequences and number spelling. Distinct tasks such as choosing a masculine or feminine nationality can still use the same word. Keep IDs stable when editing content.
 
 Placement prioritizes the target skill, then relevant review when the paper bank has too few direct matches. For example, Madrid’s alphabet lesson asks students to spell the words used in article and verb exercises. Toledo’s workshop dialogue has students respond to a shopkeeper’s questions about quantities and prices. The instructions in `lessonDirections.json` connect selected review items to these contexts. Each retains its original stem, choices and answer.
 
@@ -79,7 +79,7 @@ The lesson player adds questions when it opens a lesson. The teacher’s saved c
 ## Checks on the local build
 
 - The three MCQ sets have no missing IDs, repeats or overlaps. Each city has six lessons with eight additions and four with seven.
-- The build and all 342 automated tests passed. Lint reported warnings and the build warned about the size of the main bundle.
+- Run `npm test` to check placement, duplicate links, number targets, answer keys and topic quotas. Run `npm run build` to check the production bundle.
 - Local Chrome tests use a demo student and local fixtures to unlock cities. They cover city navigation, question counts, reading passages, assignment filters, images, retries, draft persistence, mobile sign-out and boss checkpoints. No live class records or AI requests are used.
 
 ## Syllabus reference
@@ -122,7 +122,7 @@ The lesson player adds questions when it opens a lesson. The teacher’s saved c
 
 ## Paper references
 
-Each exercise lists its sources under **Adapted from**. In the JSON files under `src/data/spanishPractice`, a source such as `0.2` denotes paper index 0 in `papers.json`, page 2. Keep this index stable. Each row below counts exercises referring to that paper, including shared items. All 113 pages have at least one reference.
+Each exercise lists its sources under **Adapted from**. In the JSON files under `src/data/spanishPractice`, a source such as `0.2` denotes paper index 0 in `papers.json`, page 2. Keep this index stable. Each row below counts all source exercises referring to that paper, including shared and retired items. All 113 pages have at least one reference.
 
 | Index | Paper | Pages represented | MCQs | Written |
 |---:|---|---:|---:|---:|
