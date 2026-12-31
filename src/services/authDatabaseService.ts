@@ -1,7 +1,7 @@
 import { PlayerProgress } from '../types';
 import { INITIAL_PROGRESS, DEFAULT_PROFILE, DEFAULT_CHARACTER } from './storageService';
 import { supabaseService } from './supabaseClient';
-import { reconcileProgression } from '../data/citiesData';
+import { reconcileProgression } from '../data/citiesCore';
 import { sanitizeEmail, sanitizeUsername, sanitizePassword } from '../utils/securitySanitizer';
 
 export interface DatabaseUser {
@@ -815,6 +815,8 @@ export const authDatabaseService = {
         });
         signal?.throwIfAborted();
         if (res.status === 401) {
+          // Discard the unused sign-out response immediately instead of leaving it until timeout.
+          void res.body?.cancel().catch(() => {});
           this.setCurrentSession(null);
           return null;
         }

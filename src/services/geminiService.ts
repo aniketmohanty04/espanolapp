@@ -14,12 +14,12 @@ import {
 
 // Default key empty: API key is securely injected via VITE_GEMINI_API_KEY environment variable
 export const DEFAULT_GEMINI_API_KEY = '';
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const GEMINI_MODEL = DEFAULT_GEMINI_MODEL;
 export const GEMINI_FALLBACK_MODELS = [
-  'gemini-3.5-flash-lite',
   'gemini-flash-lite-latest',
   'gemini-3.1-flash-lite',
+  'gemini-3.5-flash',
   'gemini-3-flash-preview'
 ];
 
@@ -159,7 +159,7 @@ export function getRateLimitUserId(): string {
 export async function checkGeminiRateLimit(): Promise<RateLimitStatus> {
   // Rate limiting is enforced strictly server-side inside /api/camino-chat (DB-backed atomic counter).
   // Frontend cannot choose arbitrary user IDs or bypass limits, and fails closed if backend fails.
-  const client = supabaseService.getClient();
+  const client = await supabaseService.getClient();
   if (!client) {
     return { allowed: false, remaining: 0, resetInSeconds: 60 };
   }

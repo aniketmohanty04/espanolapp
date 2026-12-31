@@ -1,4 +1,4 @@
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { DatabaseUser } from './authDatabaseService';
 import { PlayerProgress } from '../types';
 
@@ -141,18 +141,20 @@ export const supabaseService = {
   /**
    * Get the singleton Supabase client, or null if not configured
    */
-  getClient(): SupabaseClient | null {
+  async getClient(): Promise<SupabaseClient | null> {
     const config = this.getConfig();
     if (!config.isConfigured || !config.url || !config.anonKey) {
       return null;
     }
 
     const clientKey = `${config.url}::${config.anonKey}`;
-    if (cachedClient && lastClientKey === clientKey) {
-      return cachedClient;
-    }
-
     try {
+      // Production uses the same-origin APIs. Load the SDK only for a direct client operation.
+      const { createClient } = await import('@supabase/supabase-js');
+      const current = this.getConfig();
+      if (!current.isConfigured || current.url !== config.url || current.anonKey !== config.anonKey) return null;
+      if (cachedClient && lastClientKey === clientKey) return cachedClient;
+
       // Ensure URL has http(s) protocol
       let formattedUrl = config.url;
       if (!/^https?:\/\//i.test(formattedUrl)) {
@@ -289,7 +291,7 @@ export const supabaseService = {
    * Fetch a user and their progress by email from Supabase
    */
   async fetchRemoteUser(email: string): Promise<{ user: DatabaseUser; progress: PlayerProgress } | null> {
-    const client = this.getClient();
+    const client = await this.getClient();
     if (!client || !email) return null;
 
     try {
@@ -332,7 +334,7 @@ export const supabaseService = {
    * Never overwrites a valid display_name with 'Viajero', 'years', or empty string!
    */
   async saveRemoteUser(user: DatabaseUser, progress: PlayerProgress): Promise<{ success: boolean; error?: string }> {
-    const client = this.getClient();
+    const client = await this.getClient();
     if (!client) {
       return { success: false, error: 'Supabase no está configurado.' };
     }
@@ -372,7 +374,7 @@ export const supabaseService = {
    * GUARANTEES that password_hash is NEVER touched, altered, or deleted during gameplay!
    */
   async saveRemoteProgress(email: string, progress: PlayerProgress, displayName?: string): Promise<{ success: boolean; error?: string }> {
-    const client = this.getClient();
+    const client = await this.getClient();
     if (!client || !email) {
       return { success: false, error: 'Supabase no está configurado.' };
     }
@@ -412,7 +414,7 @@ export const supabaseService = {
     users: DatabaseUser[],
     getProgressFn: (email: string) => PlayerProgress | null
   ): Promise<{ success: boolean; syncedCount: number; error?: string }> {
-    const client = this.getClient();
+    const client = await this.getClient();
     if (!client) {
       return { success: false, syncedCount: 0, error: 'Supabase no está configurado.' };
     }

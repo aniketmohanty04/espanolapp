@@ -1704,7 +1704,10 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       if (u.includes('/rest/v1/player_progress')) {
         return {
           ok: true,
-          json: async () => [{ id: 'stu-1', email: 'student.vit@vit.ac.in', display_name: 'VIT Student', role: 'user' }]
+          json: async () => [
+            { id: 'teacher-shalini-1', email: 'shalini.supriya@vit.ac.in', display_name: 'Shalini Supriya', role: 'admin' },
+            { id: 'stu-1', email: 'student.vit@vit.ac.in', display_name: 'VIT Student', role: 'user' }
+          ]
         } as any;
       }
       if (u.includes('/rest/v1/audit_log')) {

@@ -2,7 +2,7 @@ import { useDialogFocus } from '../hooks/useDialogFocus';
 import { cityComplete } from '../utils/courseProgress';
 import React, { useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { ALL_CITIES } from '../data/citiesData';
+import { ALL_CITIES } from '../data/citiesCore';
 import {
   X,
   BookOpen,

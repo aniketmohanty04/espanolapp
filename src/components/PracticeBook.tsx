@@ -33,7 +33,7 @@ function WritingDesk({ task, owner }: { task: Assignment; owner: string }) {
   return <>
     <h3 lang="es">{task.title}</h3>
     <p>{task.prompt}</p>
-    {task.image && <img className="exam-illustration" src={'/practice/' + task.image + '.webp'} alt={task.title} />}
+    {task.image && <img className="exam-illustration" src={'/practice/' + task.image + '.webp'} alt={task.title} loading="lazy" decoding="async" />}
     <label className="exam-editor">Your draft
       <textarea lang={task.prompt.startsWith('Translate into English') ? 'en' : 'es'}
         rows={6} value={text} placeholder="Write here…" onChange={e => update(e.target.value)} />

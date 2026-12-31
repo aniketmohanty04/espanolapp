@@ -1,4 +1,4 @@
-import { resetCaminoKnowledge } from '../services/caminoKnowledgeService';
+import { resetCaminoKnowledgeSession } from '../utils/caminoCardHeading';
 import type { BossCheckpoint, IncorrectQuestionRecord } from '../types';
 import { mergeAssignmentMistakes } from '../utils/assignmentReview';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
@@ -9,7 +9,7 @@ import { clearLocalAssignmentsCache } from '../services/assignmentsService';
 import { resetLocalCurriculumCache } from '../services/adminCurriculumService';
 import { supabaseService } from '../services/supabaseClient';
 import { soundService } from '../services/soundService';
-import { getCityById, getNextCity, getQuestionById, reconcileProgression } from '../data/citiesData';
+import { getCityById, getNextCity, findCoreOrBankQuestionById, reconcileProgression } from '../data/citiesCore';
 import { getQuestionVocabHints } from '../utils/vocabHintHelper';
 import confetti from 'canvas-confetti';
 
@@ -132,7 +132,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   useEffect(() => {
-    resetCaminoKnowledge();
+    resetCaminoKnowledgeSession();
   }, [currentUserEmail]);
 
   const [progress, setProgress] = useState<PlayerProgress>(() => {
@@ -175,6 +175,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.location.search.includes('admin=') ||
       window.location.hash === '#admin'
     );
+
+    if (isAtAdminRoute) {
+      setIsRemoteSyncReady(true);
+      return;
+    }
 
     if (supabaseService.getConfig().isConfigured) {
       const controller = new AbortController();
@@ -781,7 +786,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Purchase vocabulary hint ("Pista de vocabulario") for 500 coins with anti-duplication
   const purchaseVocabHint = useCallback((questionId: string): { success: boolean; reason?: string; alreadyOwned?: boolean } => {
-    const targetQuestion = getQuestionById(questionId);
+    const targetQuestion = findCoreOrBankQuestionById(questionId);
     if (targetQuestion && getQuestionVocabHints(targetQuestion).length === 0) {
       return {
         success: false,

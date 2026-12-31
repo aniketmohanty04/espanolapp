@@ -312,7 +312,6 @@ export default async function handler(req: any, res: any) {
         isolatedSubRows,
         curriculumRow,
         isolatedCurrRows,
-        allAdminsRow,
         allPlayersRow
       ] = await Promise.all([
         supabaseGet('curriculum_content?id=eq.admin_teachership_rosters&select=data'),
@@ -323,9 +322,12 @@ export default async function handler(req: any, res: any) {
         supabaseGet('curriculum_content?id=like.asg_sub::*&select=id,data'),
         supabaseGet('curriculum_content?id=eq.curriculum_by_admin&select=data'),
         supabaseGet('curriculum_content?id=like.curr_admin::*&select=id,data'),
-        supabaseGet('player_progress?role=eq.admin&select=id,email,display_name,role,created_at'),
         supabaseGet('player_progress?select=id,email,display_name,role,created_at')
       ]);
+
+      const allAdminsRow = Array.isArray(allPlayersRow)
+        ? allPlayersRow.filter((p: any) => p?.role === 'admin')
+        : null;
 
       if (
         allAdminsRow === null ||
@@ -498,8 +500,8 @@ export default async function handler(req: any, res: any) {
         unrosteredStudents,
         allStudents,
         admins: adminSummaries,
-        // Raw data for drilldown (super-admin only)
-        raw: {
+        // The dashboard already has each teacher's roster, assignment summaries and submissions.
+        raw: req.query?.view === 'summary' ? { curriculumByAdmin } : {
           rosters,
           allAssignments,
           allSubmissions,

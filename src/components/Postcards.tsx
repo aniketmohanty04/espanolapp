@@ -2,9 +2,9 @@ import { useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, MapPin } from 'lucide-react';
 
 const cities = [
-  { name: 'Sevilla', greeting: '¡Hola!', image: '/game-art/postcard-sevilla.webp' },
-  { name: 'Barcelona', greeting: '¡Vamos!', image: '/game-art/postcard-barcelona.webp' },
-  { name: 'Madrid', greeting: '¡Buenas!', image: '/game-art/postcard-madrid.webp' },
+  { name: 'Sevilla', greeting: '¡Hola!', image: '/game-art/postcard-sevilla' },
+  { name: 'Barcelona', greeting: '¡Vamos!', image: '/game-art/postcard-barcelona' },
+  { name: 'Madrid', greeting: '¡Buenas!', image: '/game-art/postcard-madrid' },
 ];
 
 export function Postcards({ spanish = false, start = 0 }: { spanish?: boolean; start?: number }) {
@@ -33,10 +33,10 @@ export function Postcards({ spanish = false, start = 0 }: { spanish?: boolean; s
         touch.current = null;
       }}
     >
-      {cities.map((item, i) => (
-        <img key={item.name} className={i === index ? 'shown' : ''} src={item.image}
-          alt="" draggable={false} fetchPriority={i === start ? 'high' : 'low'} />
-      ))}
+      <img className="shown" src={city.image + '-800.webp'}
+        srcSet={`${city.image}-512.webp 512w, ${city.image}-800.webp 800w`}
+        sizes="(max-width: 840px) 92vw, (max-width: 1300px) 46vw, 600px"
+        width={800} height={642} alt="" draggable={false} fetchPriority="high" />
       <div className="postcard-strip">
         <span className="postcard-caption" lang="es" translate="no" aria-live="polite" aria-atomic="true">
           <MapPin size={19} aria-hidden="true" />

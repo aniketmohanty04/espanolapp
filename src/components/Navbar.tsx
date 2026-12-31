@@ -21,7 +21,7 @@ import {
   Heart,
 } from 'lucide-react';
 import { formatLifeTimer } from './OutOfLivesModal';
-import { ALL_CITIES } from '../data/citiesData';
+import { ALL_CITIES } from '../data/citiesCore';
 
 interface NavbarProps {
   onSignOut: () => void;

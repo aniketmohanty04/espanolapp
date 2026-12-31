@@ -128,6 +128,30 @@ describe('Serverless /api/camino-chat Proxy Endpoint', () => {
     expect(res.jsonBody?.source).toBe('gemini');
   });
 
+  it('stops retrying a stalled response body before the browser timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      process.env.GEMINI_API_KEY = crypto.randomUUID();
+      const upstream = vi.fn(async (_url: string, init: RequestInit) => ({
+        ok: true,
+        json: () => new Promise((_resolve, reject) => {
+          init.signal!.addEventListener('abort', () => reject(new Error('timeout')));
+        })
+      }));
+      vi.stubGlobal('fetch', upstream);
+      const res = createMockRes();
+      const pending = handler({ method: 'POST', body: { prompt: 'Hola' } }, res);
+      await vi.advanceTimersByTimeAsync(25_000);
+      await pending;
+      expect(res.statusCode).toBe(502);
+      expect(upstream).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('handles audio transcription action successfully', async () => {
     process.env.GEMINI_API_KEY = 'mock-secret-server-key';
 

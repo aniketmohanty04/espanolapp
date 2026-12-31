@@ -1,7 +1,7 @@
 import { cityComplete, nextCityToStudy } from '../utils/courseProgress';
 import React, { useEffect, useRef, useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { ALL_CITIES } from '../data/citiesData';
+import { ALL_CITIES } from '../data/citiesCore';
 import { City } from '../types';
 import {
   Lock,
@@ -142,7 +142,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
             <li><Flag />{unlockedCount} / {ALL_CITIES.length} Cities (Ciudades)</li>
           </ul>
         </div>
-        <img src="/game-art/postcard-barcelona.webp" alt="" />
+        <img src="/game-art/postcard-barcelona-800.webp"
+          srcSet="/game-art/postcard-barcelona-512.webp 512w, /game-art/postcard-barcelona-800.webp 800w"
+          sizes="(max-width: 900px) 0px, 42vw"
+          width={800} height={642} decoding="async" alt="" />
       </section>
 
       {/* Main Map Presentation */}
@@ -167,10 +170,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
               <span>Completed (Superada)</span>
             </span>
             <span className="flex items-center space-x-1.5 text-[#C2410C]">
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#E05615] opacity-75" />
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#E05615]" />
-              </span>
+              <span className="w-2.5 h-2.5 rounded-full bg-[#E05615]" />
               <span>Current (Actual)</span>
             </span>
             <span className="flex items-center space-x-1.5 text-(--sea)">

@@ -20,7 +20,7 @@ describe('Gemini Rate Limiter Service (Server-Enforced & Fail-Closed)', () => {
   });
 
   it('fails closed when backend / Supabase rate-limit store is unavailable', async () => {
-    vi.spyOn(supabaseService, 'getClient').mockReturnValue(null);
+    vi.spyOn(supabaseService, 'getClient').mockResolvedValue(null);
 
     const status = await checkGeminiRateLimit();
     expect(status.allowed).toBe(false);

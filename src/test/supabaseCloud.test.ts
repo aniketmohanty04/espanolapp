@@ -10,10 +10,10 @@ describe('Supabase Remote Cloud Database Integration', () => {
     authDatabaseService.clearAll();
   });
 
-  it('reports unconfigured state when no credentials are provided', () => {
+  it('reports unconfigured state when no credentials are provided', async () => {
     const config = supabaseService.getConfig();
     expect(config.isConfigured).toBe(false);
-    expect(supabaseService.getClient()).toBeNull();
+    expect(await supabaseService.getClient()).toBeNull();
     expect(authDatabaseService.isCloudConfigured()).toBe(false);
   });
 

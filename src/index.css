@@ -39,7 +39,7 @@
 body {
   background: #FAF7F2;
   color: #24140E;
-  font-family: 'Nunito', 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: var(--body-type, system-ui, sans-serif);
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
   margin: 0;
@@ -89,13 +89,13 @@ body {
    GAME TYPOGRAPHY
    ============================================ */
 .font-game-title {
-  font-family: 'Nunito', system-ui, sans-serif;
+  font-family: var(--body-type, system-ui, sans-serif);
   font-weight: 900;
   letter-spacing: -0.025em;
 }
 
 .font-game-body {
-  font-family: 'Nunito', 'Inter', system-ui, sans-serif;
+  font-family: var(--body-type, system-ui, sans-serif);
 }
 
 /* ============================================

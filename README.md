@@ -103,7 +103,7 @@ All server state updates in `PUT /api/player` verify HMAC-signed session cookies
 - **Backend / Serverless & Hosting**: Vercel serverless functions under [api/](api/), proxied locally during `npm run dev` via [vite.config.ts](vite.config.ts), with strict security headers and CSP in [vercel.json](vercel.json) (production Speed Insights loads from same-origin `/_vercel/speed-insights/script.js` under `script-src 'self'`). Note: [wrangler.jsonc](wrangler.jsonc) currently mirrors static `./dist` assets only and does not serve `/api/*`.
 - **Database & Edge**: Supabase PostgreSQL (strict `service_role` RLS in [supabase/schema.sql](supabase/schema.sql), [supabase/admin_rls.sql](supabase/admin_rls.sql), and [supabase/admin_role_and_audit.sql](supabase/admin_role_and_audit.sql)) + Supabase Edge Function [assess-pronunciation](supabase/functions/assess-pronunciation/index.ts)
 - **Local Visual & Static Assets**:
-  - `public/game-art/` (`sofia.webp`, `guide-carmen.webp`, `madrid-plaza.webp`, `postcard-barcelona.webp`, `postcard-madrid.webp`, `postcard-sevilla.webp`, `sevilla-fiesta.webp`, `sevilla-landmark.webp`, `spain-route.svg`, `spain-anime-map.webp`, `spain-map.webp`, `spain-sunset.webp`, `spanish-cafe.webp`)
+  - `public/game-art/` (`sofia.webp`, `madrid-plaza.webp`, `entry-sevilla.webp`, `entry-sevilla-wide.webp`, `postcard-barcelona*.webp`, `postcard-madrid*.webp`, `postcard-sevilla*.webp`, `spain-route.svg`, `spain-anime-map.webp`, `spain-sunset.webp`, `spanish-cafe.webp`)
   - `public/practice/` (illustration assets for Spanish I practice prompts) and `public/fonts/`
   - Static public pages: `public/about/`, `public/faq/`, `public/guide/`, `public/syllabus/`, `public/privacy/`, `public/terms/`, `public/cookies/`
 - **Documentation**:

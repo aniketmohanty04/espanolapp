@@ -15,7 +15,7 @@ import { uniqueIds, validQuestionList } from '../utils/curriculumChecks';
  */
 
 import { City, Level, Question, QuestionType, DifficultyTier } from '../types';
-import { ALL_CITIES } from '../data/citiesData';
+import { ALL_CITIES } from '../data/citiesCore';
 import { MODULE1_CITIES } from '../data/cities/module1Cities';
 import { MODULE2_CITIES } from '../data/cities/module2Cities';
 import { MODULE3_CITIES } from '../data/cities/module3Cities';

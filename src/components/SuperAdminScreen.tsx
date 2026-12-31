@@ -58,6 +58,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
   const [mainTab, setMainTab] = useState<MainTab>('instructors');
   const [detailTab, setDetailTab] = useState<DetailTab>('assignments');
   const [selectedAdminEmail, setSelectedAdminEmail] = useState<string | null>(null);
+  const [studentPage, setStudentPage] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Add / Update Sub-Admin modal state
@@ -240,6 +241,11 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
       (s) => s.email.toLowerCase().includes(q) || (s.displayName || '').toLowerCase().includes(q)
     );
   }, [data, searchQuery]);
+
+  const pageSize = 20;
+  const studentPages = Math.ceil(filteredUnrostered.length / pageSize);
+  const currentPage = Math.max(0, Math.min(studentPage, studentPages - 1));
+  const visibleStudents = filteredUnrostered.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
   // ── Checking ───────────────────────────────────────────────────────────────
   if (phase === 'checking') {
@@ -557,7 +563,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                     Sub-Admins ({data.admins.length})
                   </button>
                   <button
-                    onClick={() => { setMainTab('unrostered'); setSearchQuery(''); }}
+                    onClick={() => { setMainTab('unrostered'); setStudentPage(0); setSearchQuery(''); }}
                     className={`pb-3 text-xs font-semibold border-b-2 transition cursor-pointer ${
                       mainTab === 'unrostered'
                         ? 'border-[#E05615] text-[#24140E]'
@@ -574,7 +580,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                   <input
                     type="text"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => { setStudentPage(0); setSearchQuery(e.target.value); }}
                     placeholder={mainTab === 'instructors' ? 'Filter instructors…' : 'Filter students…'}
                     className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#D5C7B5] bg-[#FAF7F2] text-xs text-[#24140E] placeholder:text-[#A89A8E] focus:outline-none focus:ring-2 focus:ring-[#E05615]/30 focus:border-[#E05615]"
                   />
@@ -664,7 +670,7 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EFE5D8]">
-                        {filteredUnrostered.map((s) => (
+                        {visibleStudents.map((s) => (
                           <tr key={s.email} className="hover:bg-[#FAF7F2]/60">
                             <td className="py-3 px-5 font-semibold text-[#24140E]">
                               {s.displayName || '—'}
@@ -686,6 +692,15 @@ export const SuperAdminScreen: React.FC<SuperAdminScreenProps> = ({ onExit }) =>
                         ))}
                       </tbody>
                     </table>
+                  )}
+                  {studentPages > 1 && (
+                    <nav aria-label="Student pages" className="flex items-center justify-end gap-4 p-3 text-sm">
+                      <button type="button" className="px-3 py-2 disabled:opacity-40" disabled={currentPage === 0}
+                        onClick={() => setStudentPage(currentPage - 1)}>Previous</button>
+                      <span aria-live="polite">Page {currentPage + 1} of {studentPages}</span>
+                      <button type="button" className="px-3 py-2 disabled:opacity-40" disabled={currentPage + 1 >= studentPages}
+                        onClick={() => setStudentPage(currentPage + 1)}>Next</button>
+                    </nav>
                   )}
                 </div>
               )}

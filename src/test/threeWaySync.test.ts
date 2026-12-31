@@ -108,7 +108,7 @@ describe('instructor isolation', () => {
     vi.stubGlobal('fetch', async (input: string) => {
       const url = decodeURIComponent(input);
       if (url.includes('role=eq.admin')) return Response.json([{ id: 't', email: teacher, role: 'admin' }]);
-      if (url.includes('player_progress?select')) return Response.json([{ id: 's', email: student, role: 'user' }]);
+      if (url.includes('player_progress?select')) return Response.json([{ id: 't', email: teacher, role: 'admin' }, { id: 's', email: student, role: 'user' }]);
       if (url.includes('admin_teachership_rosters')) return Response.json(legacy);
       if (url.includes('like.roster_admin')) return Response.json(cleared ? roster : []);
       if (url.includes('eq.curriculum_by_admin')) return Response.json([{ data: { [teacher.toUpperCase()]: cities } }]);
@@ -148,7 +148,7 @@ describe('instructor isolation', () => {
       const url = decodeURIComponent(input);
       expect(url.startsWith('https://db.example.test/')).toBe(true);
       if (url.includes('role=eq.admin')) return Response.json([{ id: 't', email: teacher, role: 'admin' }]);
-      if (url.includes('player_progress?select')) return Response.json([{ id: 's', email: student, role: 'user' }]);
+      if (url.includes('player_progress?select')) return Response.json([{ id: 't', email: teacher, role: 'admin' }, { id: 's', email: student, role: 'user' }]);
       if (url.includes('like.roster_admin')) return Response.json([{ id: 'roster_admin::' + teacher, data: [student] }]);
       if (url.includes('.curr_admin::')) return Response.json([{ id: 'curr_admin::' + teacher, data: cities }]);
       if (url.includes('.asg_admin::')) return Response.json([{ id: 'asg_admin::' + teacher, data: [{ ...task, createdBy: teacher }] }]);
@@ -164,6 +164,9 @@ describe('instructor isolation', () => {
     for (const submitted of [false, true]) {
       if (submitted) submissions.push({ id: 'asg_sub::task::' + student, data: answer });
       const dashboard = await read(superadmin, master, { action: 'dashboard' });
+      const compact = await read(superadmin, master, { action: 'dashboard', view: 'summary' });
+      expect(compact.admins).toEqual(dashboard.admins);
+      expect(compact.raw).toEqual({ curriculumByAdmin: dashboard.raw.curriculumByAdmin });
       const summary = dashboard.admins[0];
       const instructor = await read(assignments, admin, { mode: 'admin_manage' });
       const grades = await read(assignments, admin, { mode: 'admin_submissions' });
@@ -202,6 +205,31 @@ describe('instructor isolation', () => {
 });
 
 describe('multi-page course reads', () => {
+  it('bounds the student suggestion read on focus and when searching', async () => {
+    const cookie = 'aventura_admin_token=' + signAdminToken({
+      issuedAt: Date.now(), expiresAt: Date.now() + 60_000,
+      role: 'admin', userId: 'env-admin-01', email: teacher, sessionId: 'a'
+    });
+    const students = Array.from({ length: 35 }, (_, i) => ({ email: 'student' + i + '@example.test', role: 'user' }));
+    const reads: URL[] = [];
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = new URL(input);
+      if (url.searchParams.get('select') === 'email,display_name,role') {
+        reads.push(url);
+        return Response.json(students);
+      }
+      return Response.json([]);
+    });
+    for (const q of ['', 'student']) {
+      const res = response();
+      await assignments({ method: 'GET', headers: { cookie }, query: { mode: 'registered_students', limit: '20', q } }, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json.mock.calls[0][0].students).toHaveLength(20);
+    }
+    expect(reads.map(r => r.searchParams.get('limit'))).toEqual(['20', '20']);
+    expect(reads[1].searchParams.get('and')).toContain('email.ilike.student*');
+  });
+
   const endpoint = 'https://db.example.test/rest/v1/curriculum_content?select=id';
   const page = (range: string, rows: object[]) =>
     Response.json(rows, { status: 206, headers: { 'content-range': range } });

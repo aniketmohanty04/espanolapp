@@ -59,8 +59,6 @@ import {
   fetchAdminRoster,
   saveAdminRoster,
   RegisteredStudent,
-  buildStudentPrefixIndex,
-  queryStudentPrefixIndex,
   fetchRegisteredStudents
 } from '../services/assignmentsService';
 import { 
@@ -115,11 +113,15 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   const authRevision = useRef(0);
 
-  // Check server session validity on mount
+  // The portal can have just verified this same server session during entry.
   useEffect(() => {
     let isMounted = true;
     const revision = authRevision.current;
-    checkAdminSessionServer().then((status) => {
+    const session = getActiveAdminSession();
+    const justVerified = initialScreen === 'admin-dashboard' && session?.token === 'server-verified-cookie'
+      && Date.now() - session.authenticatedAt < 5000;
+    const verification = justVerified ? Promise.resolve('valid' as const) : checkAdminSessionServer();
+    verification.then((status) => {
       if (!isMounted || authRevision.current !== revision) return;
       if (status === 'error') {
         setAuthError('Unable to verify your session right now. Please check your connection and try again.');
@@ -166,6 +168,8 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
 
   // Navigation tab
   const [activeTab, setActiveTab] = useState<'questions' | 'levels' | 'tester' | 'assignments'>('questions');
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
 
   const getCurrentAdminKey = () =>
     (getActiveAdminSession()?.email || getAdminEmail() || 'admin').trim().toLowerCase();
@@ -199,20 +203,38 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
   const [isSavingRoster, setIsSavingRoster] = useState<boolean>(false);
   const isSavingRosterRef = useRef<boolean>(false);
   const [viewingAssignmentSubmissions, setViewingAssignmentSubmissions] = useState<AssignmentItem | null>(null);
-  const [registeredStudents, setRegisteredStudents] = useState<RegisteredStudent[]>([]);
+  const [rosterResult, setRosterResult] = useState<{ query: string; students: RegisteredStudent[] } | null>(null);
   const [showRosterDropdown, setShowRosterDropdown] = useState<boolean>(false);
 
-  const studentPrefixIndex = useMemo(
-    () => buildStudentPrefixIndex(registeredStudents),
-    [registeredStudents]
-  );
+  // Search just the last address in a pasted list. Do not download the directory on every poll.
+  const rosterQuery = rosterEmailInput.split(/[,;\s]+/).pop()?.toLowerCase() || '';
+  const searching = isAuthenticated && activeTab === 'assignments' && showRosterDropdown && !isSavingRoster;
+  const rosterSuggestions = searching && rosterResult?.query === rosterQuery ? rosterResult.students : [];
+  useEffect(() => {
+    if (!searching) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      const students = await fetchRegisteredStudents(rosterQuery, controller.signal);
+      if (!controller.signal.aborted && students) setRosterResult({ query: rosterQuery, students: students.slice(0, 8) });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searching, rosterQuery]);
 
-  const rosterSuggestions = useMemo(() => {
-    if (!rosterEmailInput.trim()) return registeredStudents.slice(0, 8);
-    // Support comma-separated typing by matching the last token
-    const lastToken = rosterEmailInput.split(/[,;\s]+/).pop() || '';
-    return queryStudentPrefixIndex(studentPrefixIndex, lastToken, 8);
-  }, [rosterEmailInput, studentPrefixIndex, registeredStudents]);
+  // Load submissions only when opening the Assignments tab (avoids full submission scan on startup).
+  useEffect(() => {
+    if (!isAuthenticated || activeTab !== 'assignments' || isSyncingAssignmentsRef.current) return;
+    let active = true;
+    const epoch = submissionsEpochRef.current;
+    fetchAdminSubmissions().then((res) => {
+      if (active && submissionsEpochRef.current === epoch && res.success) {
+        setAdminSubmissions(res.submissions);
+      }
+    });
+    return () => { active = false; };
+  }, [isAuthenticated, activeTab]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -221,8 +243,6 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     const initialAsgEpoch = assignmentMutationEpochRef.current;
     const initialCurrEpoch = curriculumMutationEpochRef.current;
     const initialRosterEpoch = rosterMutationEpochRef.current;
-    const initialSubEpoch = submissionsEpochRef.current;
-    let initialRead = true;
 
     fetchAdminOwnAssignments(adminKey).then((res) => {
       if (isMounted && assignmentMutationEpochRef.current === initialAsgEpoch && res.success) {
@@ -243,20 +263,12 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         setHasCustomEdits(isCustomCurriculumActive());
       }
     });
-    fetchAdminSubmissions().then((res) => {
-      if (isMounted && initialRead && submissionsEpochRef.current === initialSubEpoch && res.success) {
-        setAdminSubmissions(res.submissions);
-      }
-    });
     fetchAdminRoster(adminKey).then((res) => {
       if (isMounted && rosterMutationEpochRef.current === initialRosterEpoch && res.success) {
         setRosterLoaded(true);
         adminRosterRef.current = res.students;
         setAdminRoster(res.students);
       }
-    });
-    fetchRegisteredStudents().then((students) => {
-      if (isMounted && initialRead && rosterMutationEpochRef.current === initialRosterEpoch && students) setRegisteredStudents(students);
     });
 
     const handleRevokedKickout = () => {
@@ -284,7 +296,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       setAdminSubmissions({});
       adminRosterRef.current = [];
       setAdminRoster([]);
-      setRegisteredStudents([]);
+      setRosterResult(null);
       setEditingAssignment(null);
       setViewingAssignmentSubmissions(null);
       setEditingQuestion(null);
@@ -317,15 +329,11 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         if (sessionStatus === 'error') {
           return;
         }
-        initialRead = false;
         await Promise.all([
-          !isSyncingAssignmentsRef.current && fetchAdminSubmissions().then((res) => {
+          activeTabRef.current === 'assignments' && !isSyncingAssignmentsRef.current && fetchAdminSubmissions().then((res) => {
             if (isMounted && submissionsEpochRef.current === pollSubEpoch && res.success) {
               setAdminSubmissions(res.submissions);
             }
-          }),
-          fetchRegisteredStudents().then((students) => {
-            if (isMounted && students && pollRosterEpoch === rosterMutationEpochRef.current) setRegisteredStudents(students);
           }),
           !isSavingRosterRef.current && fetchAdminRoster(activeKey).then((res) => {
             if (isMounted && rosterMutationEpochRef.current === pollRosterEpoch && res.success) {
@@ -418,9 +426,6 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         adminRosterRef.current = res.students;
         setAdminRoster(res.students);
         setRosterEmailInput('');
-        void fetchRegisteredStudents().then(students => {
-          if (students && authRevision.current === revision) setRegisteredStudents(students);
-        });
         if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
           const conflict = res.alreadyAssigned[0];
           setNotification({
@@ -469,9 +474,6 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
         adminRosterRef.current = res.students;
         setAdminRoster(res.students);
         setRosterEmailInput('');
-        void fetchRegisteredStudents().then(students => {
-          if (students && authRevision.current === revision) setRegisteredStudents(students);
-        });
         if (res.alreadyAssigned && res.alreadyAssigned.length > 0) {
           const listText = res.alreadyAssigned
             .map(c => `${c.email} (under ${c.adminName})`)
@@ -512,9 +514,6 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
       if (res.success) {
         adminRosterRef.current = res.students;
         setAdminRoster(res.students);
-        void fetchRegisteredStudents().then(students => {
-          if (students && authRevision.current === revision) setRegisteredStudents(students);
-        });
         setNotification({
           message: `Removed ${emailToRemove} from your teachership roster.`,
           type: 'info'
@@ -978,7 +977,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
     setAdminSubmissions({});
     adminRosterRef.current = [];
     setAdminRoster([]);
-    setRegisteredStudents([]);
+    setRosterResult(null);
     setEditingAssignment(null);
     setViewingAssignmentSubmissions(null);
     setEditingQuestion(null);
@@ -2326,7 +2325,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                   <input
                     type="text"
                     value={rosterEmailInput}
-                    onFocus={() => setShowRosterDropdown(true)}
+                    onFocus={() => { setRosterResult(null); setShowRosterDropdown(true); }}
                     onBlur={() => setTimeout(() => setShowRosterDropdown(false), 180)}
                     onChange={(e) => {
                       setRosterEmailInput(e.target.value);
@@ -2335,7 +2334,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onBackToGame, onPortal
                     placeholder="Type student name or email (e.g. aniket)..."
                     className="w-full px-3.5 py-2 rounded-xl border border-[#E0D5C7] text-xs focus:outline-hidden focus:border-[#E05615]"
                   />
-                  {showRosterDropdown && rosterSuggestions.length > 0 && (
+                  {rosterSuggestions.length > 0 && (
                     <div className="absolute left-0 right-0 top-full mt-1 z-40 bg-white border border-[#E0D5C7] rounded-xl shadow-lg max-h-56 overflow-y-auto divide-y divide-[#EFE5D8]">
                       {rosterSuggestions.map((s) => {
                         const alreadyAdded = adminRoster.includes(s.email);

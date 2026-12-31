@@ -3,6 +3,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { REWARD_CONFIG, useGame } from '../context/GameContext';
 import { BossMission, Question } from '../types';
 import { answerMatches, bossKey, bossAnswers, saveBossAnswers } from '../data/spanishPractice/bossProgress';
+import { playableBoss } from '../data/spanishPractice/bank';
 import { shuffleArray } from '../utils/shuffle';
 import { VocabularyHintDialog } from './VocabularyHintDialog';
 import { getQuestionVocabHints } from '../utils/vocabHintHelper';
@@ -36,13 +37,14 @@ interface BossMissionModalProps {
 }
 
 export const BossMissionModal: React.FC<BossMissionModalProps> = ({
-  bossMission,
+  bossMission: rawBossMission,
   cityName,
   totalCityLevels = 10,
   levelIds,
   onClose,
   onSuccess
 }) => {
+  const bossMission = useMemo(() => playableBoss(rawBossMission), [rawBossMission]);
   const { recordBossCompleted, recordBossAnswer, currentUserEmail, progress, purchaseVocabHint, setActiveQuizState, setIsChatbotOpen } = useGame();
 
   const scrollArea = React.useRef<HTMLDivElement>(null);

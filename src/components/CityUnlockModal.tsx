@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { City } from '../types';
-import { getCityById } from '../data/citiesData';
+import { getCityById } from '../data/citiesCore';
 import { Trophy, Compass, ArrowRight, Sparkles, Star, MapPin, CheckCircle2 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 

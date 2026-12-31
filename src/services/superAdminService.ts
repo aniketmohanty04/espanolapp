@@ -29,9 +29,9 @@ export interface DashboardData {
   allStudents?: { email: string; displayName: string; createdAt: string }[];
   admins: AdminSummary[];
   raw: {
-    rosters: Record<string, string[]>;
-    allAssignments: any[];
-    allSubmissions: Record<string, Record<string, any>>;
+    rosters?: Record<string, string[]>;
+    allAssignments?: any[];
+    allSubmissions?: Record<string, Record<string, any>>;
     curriculumByAdmin: Record<string, any[]>;
   };
 }
@@ -50,7 +50,7 @@ function isDashboard(value: DashboardData): boolean {
       !!a.submissions && typeof a.submissions === 'object') &&
     Array.isArray(value.unrosteredStudents) && value.unrosteredStudents.every(person) &&
     (value.allStudents === undefined || (Array.isArray(value.allStudents) && value.allStudents.every(person))) &&
-    !!value.raw && Array.isArray(value.raw.allAssignments) && !!value.raw.curriculumByAdmin;
+    !!value.raw && !!value.raw.curriculumByAdmin;
 }
 
 export async function saLogin(username: string, password: string): Promise<{ success: boolean; error?: string }> {
@@ -108,7 +108,7 @@ export async function saDashboard(): Promise<
   { ok: true; data: DashboardData } | { ok: false; unauthorized: boolean; message?: string }
 > {
   try {
-    const res = await fetch(`${BASE}?action=dashboard`, {
+    const res = await fetch(`${BASE}?action=dashboard&view=summary`, {
       credentials: 'include',
       signal: AbortSignal.timeout(15000),
       cache: 'no-store'

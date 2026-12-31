@@ -2,7 +2,7 @@ import { useGame } from '../context/GameContext';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import React, { useState } from 'react';
 import { SYLLABUS_MODULES } from '../data/syllabusData';
-import { getCityById } from '../data/citiesData';
+import { getCityById } from '../data/citiesCore';
 import { 
   X, 
   Award, 

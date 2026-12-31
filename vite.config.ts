@@ -49,6 +49,23 @@ export default defineConfig(({ mode }) => {
     build: {
       sourcemap: false,
       rollupOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30
+              },
+              {
+                name: 'spanish-bank',
+                test: /src[\\/]data[\\/]spanishPractice[\\/](bank\.ts|questions\.json|bossQuestions\.json|cityQuestions\.json|lessonDirections\.json)/,
+                includeDependenciesRecursively: false,
+                priority: 25
+              }
+            ]
+          }
+        },
         input: {
           main: resolve(import.meta.dirname, 'index.html'),
           learn: resolve(import.meta.dirname, 'learn/index.html'),

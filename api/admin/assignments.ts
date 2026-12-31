@@ -492,14 +492,15 @@ export default async function handler(req: any, res: any) {
           return res.status(503).json({ success: false, error: 'Database configuration missing on server.' });
         }
         try {
-          const qRaw = String(req.query?.q || '').trim().toLowerCase().replace(/[^a-z0-9@._\- ]/g, '');
+          const qRaw = String(req.query?.q || '').trim().toLowerCase().replace(/[^\p{L}\p{M}0-9@._+\- ]/gu, '').slice(0, 120);
           const studentRoleFilter = 'or(role.is.null,and(role.neq.admin,role.neq.superadmin))';
+          const limited = Boolean(qRaw) || req.query?.limit === '20';
           const endpoint = qRaw
-            ? `${url}/rest/v1/player_progress?select=email,display_name,role&and=(${studentRoleFilter},or(email.ilike.${encodeURIComponent(qRaw)}*,display_name.ilike.${encodeURIComponent(qRaw)}*))&order=email.asc&limit=20`
-            : `${url}/rest/v1/player_progress?select=email,display_name,role&or=(role.is.null,and(role.neq.admin,role.neq.superadmin))`;
+            ? `${url}/rest/v1/player_progress?select=email,display_name,role&and=(${studentRoleFilter},or(email.ilike.${encodeURIComponent(qRaw)}*,display_name.ilike.*${encodeURIComponent(qRaw)}*))&order=email.asc&limit=20`
+            : `${url}/rest/v1/player_progress?select=email,display_name,role&or=(role.is.null,and(role.neq.admin,role.neq.superadmin))${limited ? '&order=email.asc&limit=20' : ''}`;
           const adminKey = String(admin.email || '').trim().toLowerCase();
           const [rows, otherOwners] = await Promise.all([
-            qRaw ? fetch(endpoint, {
+            limited ? fetch(endpoint, {
               headers: { apikey: serviceKey, Authorization: 'Bearer ' + serviceKey }
             }).then(readRows) : readPages(endpoint, serviceKey),
             getOtherAdminsStudentOwners(url, serviceKey, adminKey)
@@ -527,7 +528,7 @@ export default async function handler(req: any, res: any) {
                   };
                 })
             : [];
-          return res.status(200).json({ success: true, students });
+          return res.status(200).json({ success: true, students: limited ? students.slice(0, 20) : students });
         } catch (err) {
           console.error('Failed to load registered students:', err);
           return res.status(502).json({ success: false, error: 'Failed to load students.' });

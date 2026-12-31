@@ -569,14 +569,15 @@ export async function loadRegisteredStudents(query?: string): Promise<Registered
   return (await fetchRegisteredStudents(query)) ?? [];
 }
 
-export async function fetchRegisteredStudents(query?: string): Promise<RegisteredStudent[] | null> {
+export async function fetchRegisteredStudents(query?: string, signal?: AbortSignal): Promise<RegisteredStudent[] | null> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
   try {
     const qs = query ? `&q=${encodeURIComponent(query)}` : '';
-    const res = await fetch(`/api/admin/assignments?mode=registered_students${qs}`, {
+    const res = await fetch(`/api/admin/assignments?mode=registered_students&limit=20${qs}`, {
       method: 'GET',
       credentials: 'include',
-      signal: AbortSignal.timeout(15000),
+      signal: signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
       cache: 'no-store'
     });
     if (!res.ok) return null;

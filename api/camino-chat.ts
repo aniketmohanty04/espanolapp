@@ -9,11 +9,12 @@ import { extractTokenFromRequest, verifyAdminToken, resolveAllowedCorsOrigin } f
 declare const Buffer: any;
 declare const process: any;
 
+// Prefer low-latency flash-lite models for A1 replies, falling back to full Flash when needed.
 const CANDIDATE_MODELS = [
-  'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-flash-lite-latest',
   'gemini-3.1-flash-lite',
+  'gemini-3.5-flash',
   'gemini-3-flash-preview'
 ];
 
@@ -28,6 +29,7 @@ async function checkDbRateLimit(
   try {
     const rpcRes = await fetch(`${url}/rest/v1/rpc/check_gemini_rate_limit`, {
       method: 'POST',
+      signal: AbortSignal.timeout(3500),
       headers: {
         'Content-Type': 'application/json',
         'apikey': serviceKey,
@@ -186,7 +188,33 @@ function sendJson(res: any, status: number, data: any, req?: any) {
   res.end(JSON.stringify(data));
 }
 
+// Share a deadline across fallbacks and include reading the response body in each timeout.
+// Missing models can be skipped without consuming the transient failure budget.
+async function generateContent(apiKey: string, model: string, body: string, timeoutMs: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      if (response.status === 404) return null;
+      throw new Error('Model request failed');
+    }
+    const data = await response.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    return typeof text === 'string' ? text : null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default async function handler(req: any, res: any) {
+  const startedAt = Date.now();
   // 1. CORS Preflight
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
@@ -256,49 +284,35 @@ export default async function handler(req: any, res: any) {
           ? promptText.trim().slice(0, 600)
           : 'You are an expert Spanish speech recognition transcriber. Listen carefully and output JSON: {"transcript": "Spanish words spoken", "confidence": 0.95}';
 
-      for (const model of CANDIDATE_MODELS) {
-        try {
-          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 9500);
-
-          let upstreamRes: Response;
-          try {
-            upstreamRes = await fetch(endpoint, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              signal: controller.signal,
-              body: JSON.stringify({
-                contents: [
-                  {
-                    parts: [
-                      {
-                        inlineData: {
-                          mimeType: safeMime,
-                          data: audioBase64
-                        }
-                      },
-                      {
-                        text: safePromptText
-                      }
-                    ]
-                  }
-                ],
-                generationConfig: {
-                  responseMimeType: 'application/json',
-                  temperature: 0.1,
-                  maxOutputTokens: 250
+      const requestBody = JSON.stringify({
+        contents: [
+          {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: safeMime,
+                  data: audioBase64
                 }
-              })
-            });
-          } finally {
-            clearTimeout(timeoutId);
+              },
+              {
+                text: safePromptText
+              }
+            ]
           }
-
-          if (!upstreamRes.ok) continue;
-
-          const data: any = await upstreamRes.json();
-          const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.1,
+          maxOutputTokens: 250
+        }
+      });
+      const deadline = startedAt + 9_000;
+      let transientFailures = 0;
+      for (const model of CANDIDATE_MODELS) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0 || transientFailures >= 3) break;
+        try {
+          const text = await generateContent(apiKey, model, requestBody, remaining);
           if (!text) continue;
 
           const cleaned = text.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
@@ -312,7 +326,7 @@ export default async function handler(req: any, res: any) {
             }, req);
           }
         } catch {
-          continue;
+          transientFailures++;
         }
       }
 
@@ -411,40 +425,24 @@ Output strictly a JSON object with:
         : '';
     const effectiveSystemInstruction = safeClientInstruction || defaultSystemInstruction;
 
+    const requestBody = JSON.stringify({
+      contents: contents.length > 0 ? contents : [{ parts: [{ text: prompt.trim() }] }],
+      systemInstruction: {
+        parts: [{ text: effectiveSystemInstruction }]
+      },
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.3,
+        maxOutputTokens: 2500
+      }
+    });
+    const deadline = startedAt + 25_000;
+    let transientFailures = 0;
     for (const model of CANDIDATE_MODELS) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || transientFailures >= 3) break;
       try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 12000);
-
-        let upstreamRes: Response;
-        try {
-          upstreamRes = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              contents: contents.length > 0 ? contents : [{ parts: [{ text: prompt.trim() }] }],
-              systemInstruction: {
-                parts: [{ text: effectiveSystemInstruction }]
-              },
-              generationConfig: {
-                responseMimeType: 'application/json',
-                temperature: 0.3,
-                maxOutputTokens: 2500
-              }
-            })
-          });
-        } finally {
-          clearTimeout(timeoutId);
-        }
-
-        if (!upstreamRes.ok) {
-          continue;
-        }
-
-        const data: any = await upstreamRes.json();
-        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        const rawText = await generateContent(apiKey, model, requestBody, Math.min(remaining, 12_000));
         if (!rawText) continue;
 
         let parsed: any = null;
@@ -503,7 +501,7 @@ Output strictly a JSON object with:
           source: 'gemini'
         }, req);
       } catch {
-        continue;
+        transientFailures++;
       }
     }
 

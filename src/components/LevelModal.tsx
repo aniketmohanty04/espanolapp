@@ -1,4 +1,5 @@
-import { getCityById } from '../data/citiesData';
+import { getCityById } from '../data/citiesCore';
+import { playableLevel } from '../data/spanishPractice/bank';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useGame, useLifeCountdown } from '../context/GameContext';
 import { shuffleArray } from '../utils/shuffle';
@@ -42,12 +43,13 @@ interface LevelModalProps {
 }
 
 export const LevelModal: React.FC<LevelModalProps> = ({
-  level,
+  level: rawLevel,
   cityId,
   onClose,
   onCompleteLevel,
   onOpenBoss
 }) => {
+  const level = useMemo(() => playableLevel(rawLevel), [rawLevel]);
   const { 
     progress, 
     recordQuestionResult, 

@@ -3,34 +3,88 @@ import { subscribeCloudSync } from './services/cloudSync';
 import React, { useState, useEffect, useRef } from 'react';
 import { GameProvider, useGame } from './context/GameContext';
 import { AuthScreen } from './components/AuthScreen';
-import { TutorialScreen } from './components/TutorialScreen';
 import { Navbar } from './components/Navbar';
-import { WorldMap } from './components/WorldMap';
-import { CityScreen } from './components/CityScreen';
-import { LevelModal } from './components/LevelModal';
-import { BossMissionModal } from './components/BossMissionModal';
-import { CityUnlockModal } from './components/CityUnlockModal';
-import { AssignmentsPage } from './components/AssignmentsPage';
-import { ReviewNotebookModal } from './components/ReviewNotebookModal';
-import { StudyPlanModal } from './components/StudyPlanModal';
-import { SyllabusCoverageModal } from './components/SyllabusCoverageModal';
-import { AchievementsModal } from './components/AchievementsModal';
-import { SettingsModal } from './components/SettingsModal';
-import { FinalAssessmentModal } from './components/FinalAssessmentModal';
 import { JourneyHub } from './components/JourneyHub';
 import { OutOfLivesModal } from './components/OutOfLivesModal';
-import { FloatingChatbot } from './components/FloatingChatbot';
-import { AdminScreen } from './components/AdminScreen';
-import { NotFoundScreen } from './components/NotFoundScreen';
 import { isAdminAuthenticated } from './services/adminAuthService';
 import { createPortalEntryCheck } from './services/portalEntry';
 import { loadCloudCurriculum } from './services/adminCurriculumService';
-import { playableBoss } from './data/spanishPractice/bank';
-import { getCityById, getLevelById, ALL_CITIES } from './data/citiesData';
+import { getCityById, ALL_CITIES } from './data/citiesCore';
 
-const SuperAdminScreen = React.lazy(() =>
-  import('./components/SuperAdminScreen').then((m) => ({ default: m.SuperAdminScreen }))
-);
+// Reveal each screen as soon as its module is ready. Keep the current page mounted
+// while loading a lesson, and allow another fetch if a connection drops.
+function onDemand<P extends object>(load: () => Promise<React.ComponentType<P>>) {
+  let cached: React.ComponentType<P> | undefined;
+  return function OnDemandScreen(props: P) {
+    const [Screen, setScreen] = useState(() => cached);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+      if (Screen) return;
+      let active = true;
+      load().then(component => {
+        cached = component;
+        if (active) setScreen(() => component);
+      }).catch(() => { if (active) setFailed(true); });
+      return () => { active = false; };
+    }, [Screen]);
+
+    if (Screen) return <Screen {...props} />;
+    if (failed) return (
+      <div role="alert" className="fixed inset-0 z-50 grid place-content-center gap-4 bg-white p-6">
+        <p>We couldn’t open this screen. Check your connection and reload.</p>
+        <button className="aventura-primary" onClick={() => window.location.reload()}>Reload</button>
+      </div>
+    );
+    return <div role="status" className="fixed inset-0 z-50 grid place-content-center bg-white/90">Loading…</div>;
+  };
+}
+
+const AdminScreen = onDemand(() => import('./components/AdminScreen').then(m => m.AdminScreen));
+const SuperAdminScreen = onDemand(() => import('./components/SuperAdminScreen').then(m => m.SuperAdminScreen));
+const NotFoundScreen = onDemand(() => import('./components/NotFoundScreen').then(m => m.NotFoundScreen));
+const TutorialScreen = onDemand(() => import('./components/TutorialScreen').then(m => m.TutorialScreen));
+const WorldMap = onDemand(() => import('./components/WorldMap').then(m => m.WorldMap));
+const CityScreen = onDemand(() => import('./components/CityScreen').then(m => m.CityScreen));
+const CityUnlockModal = onDemand(() => import('./components/CityUnlockModal').then(m => m.CityUnlockModal));
+const AssignmentsPage = onDemand(() => import('./components/AssignmentsPage').then(m => m.AssignmentsPage));
+const ReviewNotebookModal = onDemand(() => import('./components/ReviewNotebookModal').then(m => m.ReviewNotebookModal));
+const StudyPlanModal = onDemand(() => import('./components/StudyPlanModal').then(m => m.StudyPlanModal));
+const SyllabusCoverageModal = onDemand(() => import('./components/SyllabusCoverageModal').then(m => m.SyllabusCoverageModal));
+const AchievementsModal = onDemand(() => import('./components/AchievementsModal').then(m => m.AchievementsModal));
+const SettingsModal = onDemand(() => import('./components/SettingsModal').then(m => m.SettingsModal));
+const FinalAssessmentModal = onDemand(() => import('./components/FinalAssessmentModal').then(m => m.FinalAssessmentModal));
+const LevelModal = onDemand(() => import('./components/LevelModal').then(m => m.LevelModal));
+const BossMissionModal = onDemand(() => import('./components/BossMissionModal').then(m => m.BossMissionModal));
+
+let cachedFloatingChatbot: React.ComponentType | undefined;
+const LazyFloatingChatbot: React.FC = () => {
+  const { isChatbotOpen } = useGame();
+  const [Chatbot, setChatbot] = useState<React.ComponentType | undefined>(() => cachedFloatingChatbot);
+
+  useEffect(() => {
+    if (Chatbot) return;
+    let active = true;
+    const load = () => {
+      import('./components/FloatingChatbot')
+        .then(m => {
+          cachedFloatingChatbot = m.FloatingChatbot;
+          if (active) setChatbot(() => m.FloatingChatbot);
+        })
+        .catch(() => {});
+    };
+    if (isChatbotOpen) {
+      load();
+      return () => { active = false; };
+    }
+    const timer = window.setTimeout(load, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [Chatbot, isChatbotOpen]);
+
+  return Chatbot ? <Chatbot /> : null;
+};
 
 const PAGE_TITLES: Record<string, string> = {
   '/': '¡Aventura Española! — Interactive Spanish A1 Learning Game',
@@ -271,12 +325,14 @@ const GameMain: React.FC = () => {
   }, [isDirectAdminRoute, currentScreen, checkPortalEntry]);
 
   const studentRoute = KNOWN_STANDARD_PATHS.has(currentPathname);
+  const lastForcedCurriculumKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!studentRoute || !isRemoteSyncReady) return;
     const onUpdated = () => setCurriculumRevision(prev => prev + 1);
     const refresh = () => loadCloudCurriculum(true, currentUserEmail || undefined);
     window.addEventListener('aventura-curriculum-updated', onUpdated);
     const stop = subscribeCloudSync(refresh, ['curriculum', 'roster', 'subadmin']);
+    lastForcedCurriculumKeyRef.current = `${currentUserEmail || ''}:${studentRoute}`;
     void refresh();
     return () => {
       stop();
@@ -285,8 +341,16 @@ const GameMain: React.FC = () => {
   }, [currentUserEmail, studentRoute, isRemoteSyncReady]);
 
   // Keep cloud curriculum fresh as the student moves between pages and subpages
+  const curriculumRouteRef = useRef<string | null>(null);
   useEffect(() => {
     if (!currentUserEmail || !studentRoute || !isRemoteSyncReady) return;
+    const routeKey = `${currentUserEmail}:${activeCityId || ''}:${activeLevelId || ''}:${activeBossCityId || ''}:${isFestivalOpen}:${homeViewMode}`;
+    if (curriculumRouteRef.current === null && lastForcedCurriculumKeyRef.current === `${currentUserEmail}:${studentRoute}`) {
+      curriculumRouteRef.current = routeKey;
+      return;
+    }
+    if (curriculumRouteRef.current === routeKey) return;
+    curriculumRouteRef.current = routeKey;
     void loadCloudCurriculum(false, currentUserEmail);
   }, [
     currentUserEmail,
@@ -304,7 +368,7 @@ const GameMain: React.FC = () => {
 
   const activeCity = activeCityId ? getCityById(activeCityId) : null;
   const activeLevel = activeCity && activeLevelId && canPlayLevel(activeCity, activeLevelId, progress)
-    ? getLevelById(activeCity.id, activeLevelId) : null;
+    ? activeCity.levels.find(l => l.id === activeLevelId) ?? null : null;
   const activeBossCity = activeBossCityId && progress.unlockedCityIds.includes(activeBossCityId) ? getCityById(activeBossCityId) : null;
 
   // Secret Super-Admin path check (verified strictly server-side via SUPER_ADMIN_PATH; zero path string in client JS)
@@ -358,14 +422,12 @@ const GameMain: React.FC = () => {
     }
     if (superAdminPathVerified) {
       return (
-        <React.Suspense fallback={null}>
-          <SuperAdminScreen
-            onExit={() => {
-              setPathCheck(null);
-              navigateHomeFromOverlay();
-            }}
-          />
-        </React.Suspense>
+        <SuperAdminScreen
+          onExit={() => {
+            setPathCheck(null);
+            navigateHomeFromOverlay();
+          }}
+        />
       );
     }
     return <NotFoundScreen onBackToHome={navigateHomeFromOverlay} />;
@@ -708,7 +770,7 @@ const GameMain: React.FC = () => {
       {activeBossCity?.bossMission && (
         <BossMissionModal
           key={currentUserEmail + ':' + activeBossCity.id + ':' + remoteStudyRevision}
-          bossMission={playableBoss(activeBossCity.bossMission)}
+          bossMission={activeBossCity.bossMission}
           cityName={activeBossCity.name}
           totalCityLevels={activeBossCity.levels.length}
           levelIds={activeBossCity.levels.map(l => l.id)}
@@ -831,7 +893,7 @@ const GameMain: React.FC = () => {
       />
 
       {/* Floating Spanish Tutor AI Chatbot (Accessible across all active game pages) */}
-      <FloatingChatbot key={currentUserEmail} />
+      <LazyFloatingChatbot key={currentUserEmail} />
 
       {/* Footer */}
       <footer className="border-t border-[#EADFCF] bg-[#FAF7F2] py-4 px-6 text-center text-xs text-[#7A6B60] space-y-2">

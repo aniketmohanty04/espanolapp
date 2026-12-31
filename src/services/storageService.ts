@@ -1,6 +1,6 @@
 import { PlayerProgress, PlayerProfile, PlayerCharacter } from '../types';
 import { supabaseService } from './supabaseClient';
-import { reconcileProgression } from '../data/citiesData';
+import { reconcileProgression } from '../data/citiesCore';
 
 const STORAGE_KEY = 'aventura_espanola_progress_v2';
 const PROFILE_KEY = 'aventura_espanola_profile_v1';

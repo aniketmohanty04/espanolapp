@@ -3,10 +3,9 @@ import { caminoHistory } from '../services/caminoConversation';
 import React, { useState, useRef, useEffect } from 'react';
 import { Postcards } from './Postcards';
 import { useGame } from '../context/GameContext';
-import { ALL_CITIES, getCityById } from '../data/citiesData';
-import { askCaminoGemini } from '../services/geminiService';
-import { formatTeacherText } from './FloatingChatbot';
-import { getSpanishCardHeading } from '../services/caminoKnowledgeService';
+import { ALL_CITIES, getCityById } from '../data/citiesCore';
+import { formatTeacherText } from '../utils/formatTeacherText';
+import { getSpanishCardHeading } from '../utils/caminoCardHeading';
 import { speakSpanish as speakSpanishNative, stopSpanishSpeech } from '../services/spanishSpeechService';
 import { 
   Compass, 
@@ -61,21 +60,21 @@ interface ChatMessage {
 
 // City Curated Photos matching the editorial reference style
 const CITY_EDITORIAL_PHOTOS: Record<string, string> = {
-  madrid: 'https://images.unsplash.com/photo-1539037116277-4db20889f2d4?auto=format&fit=crop&w=800&q=80',
-  barcelona: 'https://images.unsplash.com/photo-1583422409516-2895a77efded?auto=format&fit=crop&w=800&q=80',
-  granada: 'https://images.unsplash.com/photo-1568084680786-a84f91d1153c?auto=format&fit=crop&w=800&q=80',
-  sevilla: 'https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?auto=format&fit=crop&w=800&q=80',
-  toledo: 'https://images.unsplash.com/photo-1579282240050-352db0a14c21?auto=format&fit=crop&w=800&q=80',
-  salamanca: 'https://images.unsplash.com/photo-1543783207-ec64e4d95325?auto=format&fit=crop&w=800&q=80',
-  segovia: 'https://images.unsplash.com/photo-1569676766375-098f51c23761?auto=format&fit=crop&w=800&q=80',
-  cordoba: 'https://images.unsplash.com/photo-1579282240050-352db0a14c21?auto=format&fit=crop&w=800&q=80',
-  malaga: 'https://images.unsplash.com/photo-1512470876302-972faa2aa9a4?auto=format&fit=crop&w=800&q=80',
-  cadiz: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=800&q=80',
-  valencia: 'https://images.unsplash.com/photo-1565969163767-b5139a5a2761?auto=format&fit=crop&w=800&q=80',
-  zaragoza: 'https://images.unsplash.com/photo-1568084680786-a84f91d1153c?auto=format&fit=crop&w=800&q=80',
-  bilbao: 'https://images.unsplash.com/photo-1563805042-7684c019e1cb?auto=format&fit=crop&w=800&q=80',
-  'san-sebastian': 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=800&q=80',
-  santiago: 'https://images.unsplash.com/photo-1518684079-3c830dcef090?auto=format&fit=crop&w=800&q=80'
+  madrid: 'https://images.unsplash.com/photo-1539037116277-4db20889f2d4?auto=format&fit=crop&q=76',
+  barcelona: 'https://images.unsplash.com/photo-1583422409516-2895a77efded?auto=format&fit=crop&q=76',
+  granada: 'https://images.unsplash.com/photo-1568084680786-a84f91d1153c?auto=format&fit=crop&q=76',
+  sevilla: 'https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?auto=format&fit=crop&q=76',
+  toledo: 'https://images.unsplash.com/photo-1579282240050-352db0a14c21?auto=format&fit=crop&q=76',
+  salamanca: 'https://images.unsplash.com/photo-1543783207-ec64e4d95325?auto=format&fit=crop&q=76',
+  segovia: 'https://images.unsplash.com/photo-1569676766375-098f51c23761?auto=format&fit=crop&q=76',
+  cordoba: 'https://images.unsplash.com/photo-1579282240050-352db0a14c21?auto=format&fit=crop&q=76',
+  malaga: 'https://images.unsplash.com/photo-1512470876302-972faa2aa9a4?auto=format&fit=crop&q=76',
+  cadiz: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&q=76',
+  valencia: 'https://images.unsplash.com/photo-1565969163767-b5139a5a2761?auto=format&fit=crop&q=76',
+  zaragoza: 'https://images.unsplash.com/photo-1568084680786-a84f91d1153c?auto=format&fit=crop&q=76',
+  bilbao: 'https://images.unsplash.com/photo-1563805042-7684c019e1cb?auto=format&fit=crop&q=76',
+  'san-sebastian': 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&q=76',
+  santiago: 'https://images.unsplash.com/photo-1518684079-3c830dcef090?auto=format&fit=crop&q=76'
 };
 
 // City Subtitle summaries matching the stepper
@@ -226,6 +225,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
     const chatHistory = caminoHistory(messages);
 
     try {
+      const { askCaminoGemini } = await import('../services/geminiService');
       const response = await askCaminoGemini(textToSend, {
         chatHistory,
         cityName: selectedCity.name,
@@ -589,7 +589,10 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                     <button type="button" className="trip-select"
                       aria-label={isSelected && isUnlocked ? `Open ${city.name}` : `Preview ${city.name}`}
                       aria-pressed={isSelected} />
-                    <img className="trip-photo" src={photo} alt="" loading="lazy"
+                    <img className="trip-photo" src={photo + '&w=320&h=180'}
+                      srcSet={`${photo}&w=320&h=180 320w, ${photo}&w=576&h=324 576w`}
+                      sizes="(max-width: 639px) 252px, 284px" width={284} height={160}
+                      alt="" loading="lazy" decoding="async" fetchPriority="low"
                       onError={event => { event.currentTarget.hidden = true; }} />
                     <div className="trip-shade" />
                     {/* Top Row: City Number Badge + Module Indicator + Status Icon */}
