@@ -57,16 +57,7 @@ export const CityScreen: React.FC<CityScreenProps> = ({
       </button>
       <header className="city-postcard">
         <div className="city-art">
-          {postcards[city.id] ? (
-            <img
-              src={`/game-art/${postcards[city.id]}-800.webp`}
-              srcSet={`/game-art/${postcards[city.id]}-512.webp 512w, /game-art/${postcards[city.id]}-800.webp 800w`}
-              sizes="(max-width: 800px) 152px, 340px"
-              width={800} height={642} decoding="async" alt=""
-            />
-          ) : (
-            <img src="/game-art/spain-sunset.webp" width={1024} height={576} decoding="async" alt="" />
-          )}
+          <img src={'/game-art/' + (postcards[city.id] ?? 'spain-sunset') + '.webp'} alt="" />
         </div>
         <div className="city-caption">
           <p className="course-label">Module {city.moduleIndex} · City {city.number} of {ALL_CITIES.length}</p>

@@ -83,11 +83,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <main className="entry" lang={spanish ? 'es' : 'en'}>
-      <picture className="entry-scene">
-        <source media="(max-width: 840px) and (max-height: 720px)" srcSet="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" />
-        <source media="(max-width: 840px)" srcSet="/game-art/entry-sevilla-wide.webp" />
-        <img src="/game-art/entry-sevilla.webp" alt="" fetchPriority="high" width={800} height={1000} />
-      </picture>
+      <img className="entry-scene" src="/game-art/postcard-sevilla.webp" alt="" fetchPriority="high" />
       <header className="entry-header">
         <div className="aventura-brand" translate="no">
           <img src="/favicon.svg" width="44" height="41" alt="" />

@@ -142,10 +142,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({ onSelectCity, onOpenFestival
             <li><Flag />{unlockedCount} / {ALL_CITIES.length} Cities (Ciudades)</li>
           </ul>
         </div>
-        <img src="/game-art/postcard-barcelona-800.webp"
-          srcSet="/game-art/postcard-barcelona-512.webp 512w, /game-art/postcard-barcelona-800.webp 800w"
-          sizes="(max-width: 900px) 0px, 42vw"
-          width={800} height={642} decoding="async" alt="" />
+        <img src="/game-art/postcard-barcelona.webp" alt="" />
       </section>
 
       {/* Main Map Presentation */}
