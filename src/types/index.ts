@@ -218,6 +218,11 @@ export interface CompletedBossRecord {
   completedAt: string;
 }
 
+export interface BossCheckpoint {
+  missionId: string;
+  answers: { id: string; answer: string }[];
+}
+
 export interface LessonCheckpoint {
   questionIds: string[];
   answered: number;
@@ -266,6 +271,7 @@ export interface PlayerProgress {
   profile: PlayerProfile;
   unlockedCityIds: string[];
   completedLevels: Record<string, CompletedLevelRecord>;
+  bossCheckpoints?: Record<string, BossCheckpoint>;
   lessonCheckpoints?: Record<string, LessonCheckpoint>;
   completedBosses: Record<string, CompletedBossRecord>;
   purchasedTranslations: string[]; // Question IDs

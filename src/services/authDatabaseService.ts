@@ -797,7 +797,7 @@ export const authDatabaseService = {
    * Verify server-side HttpOnly session cookie (/api/player) and restore verified email + progress.
    * Never trusts an unverified email/ID stored in localStorage.
    */
-  async restoreServerSession(): Promise<{ email: string; displayName: string; progress: PlayerProgress } | null> {
+  async restoreServerSession(signal?: AbortSignal): Promise<{ email: string; displayName: string; progress: PlayerProgress } | null> {
     if (!shouldUseServerAuthApi()) {
       const memEmail = this.getCurrentSessionEmail();
       if (!memEmail) return null;
@@ -805,33 +805,35 @@ export const authDatabaseService = {
       return { email: memEmail, displayName: prog.profile?.displayName || memEmail, progress: prog };
     }
 
-    try {
-      const res = await fetch('/api/player', {
-        method: 'GET',
-        credentials: 'include',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(15000)
-      });
-      if (!res.ok) {
-        this.setCurrentSession(null);
-        return null;
+    // Only a 401 confirms sign-out. Never initialize an empty profile after a timeout.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const timeout = AbortSignal.timeout(8000);
+        const res = await fetch('/api/player', {
+          method: 'GET', credentials: 'include', cache: 'no-store',
+          signal: signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : timeout
+        });
+        signal?.throwIfAborted();
+        if (res.status === 401) {
+          this.setCurrentSession(null);
+          return null;
+        }
+        if (!res.ok) throw new Error('Student session temporarily unavailable');
+        const data = await res.json();
+        signal?.throwIfAborted();
+        const normEmail = data?.user?.email?.trim().toLowerCase();
+        if (data?.authenticated !== true || !normEmail || !data.progress?.profile || !data.progress?.stats) {
+          throw new Error('Incomplete student profile');
+        }
+        const reconciled = reconcileProgression(data.progress);
+        memoryProgress[normEmail] = reconciled;
+        memoryCurrentEmail = normEmail;
+        return { email: normEmail, displayName: String(data.user.displayName || normEmail), progress: reconciled };
+      } catch (error) {
+        if (signal?.aborted || attempt > 0) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500));
+        signal?.throwIfAborted();
       }
-      const data = await res.json().catch(() => ({}));
-      if (!data?.authenticated || !data?.user?.email) {
-        this.setCurrentSession(null);
-        return null;
-      }
-      const normEmail = String(data.user.email).trim().toLowerCase();
-      const reconciled = reconcileProgression(data.progress || INITIAL_PROGRESS);
-      memoryProgress[normEmail] = reconciled;
-      memoryCurrentEmail = normEmail;
-      return {
-        email: normEmail,
-        displayName: String(data.user.displayName || normEmail),
-        progress: reconciled
-      };
-    } catch {
-      return null;
     }
   },
 

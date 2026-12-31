@@ -428,7 +428,7 @@ function recomputeUnlockedCitiesServer(
 // Bookmarks are display state only. They never grant stars, unlocks or XP.
 function sanitizeLessonCheckpoints(raw: unknown, unlocked: string[]) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const checkpoints: Record<string, unknown> = {};
+  const checkpoints: Record<string, { questionIds: string[]; answered: number; firstTries: number; retry: boolean }> = {};
   for (const [key, entry] of Object.entries(raw)) {
     if (!VALID_LEVEL_SET.has(key) || !unlocked.includes(key.slice(0, key.lastIndexOf('-'))) || !entry) continue;
     const { questionIds, answered, firstTries, retry } = entry;
@@ -440,6 +440,64 @@ function sanitizeLessonCheckpoints(raw: unknown, unlocked: string[]) {
     checkpoints[key] = { questionIds, answered, firstTries, retry };
   }
   return checkpoints;
+}
+
+function sanitizeBossCheckpoints(raw: unknown, unlocked: string[], levels: Record<string, unknown>, bosses: Record<string, any>) {
+  const checkpoints: Record<string, { missionId: string; answers: { id: string; answer: string }[] }> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return checkpoints;
+  for (const [city, entry] of Object.entries(raw)) {
+    if (!VALID_CITY_SET.has(city) || !unlocked.includes(city) || !entry) continue;
+    if (!bosses[city]?.passed && !Array.from({ length: 10 }, (_, i) => levels[city + '-' + (i + 1)]).every(Boolean)) continue;
+    const { missionId, answers } = entry;
+    if (typeof missionId !== 'string' || !missionId.trim() || missionId.length > 128 ||
+        !Array.isArray(answers) || !answers.length || answers.length > 50 ||
+        !answers.every(a => typeof a?.id === 'string' && a.id.trim() && a.id.length <= 128 &&
+          typeof a.answer === 'string' && a.answer.trim() && a.answer.length <= 2000) ||
+        new Set(answers.map(a => a.id)).size !== answers.length) continue;
+    checkpoints[city] = { missionId, answers: answers.map(({ id, answer }) => ({ id, answer })) };
+  }
+  return checkpoints;
+}
+
+function eventTime(value: unknown) {
+  return typeof value === 'string' && value.length <= 40 ? Date.parse(value) || 0 : 0;
+}
+
+function latestCompletion(previous: any, next: any) {
+  return eventTime(next.completedAt) > eventTime(previous?.completedAt)
+    ? next.completedAt : previous?.completedAt || new Date().toISOString();
+}
+
+// Completion identifies the attempt. An older tab cannot erase a newer draft or revive a finished one.
+function mergeDrafts<T>(
+  previous: Record<string, T>, incoming: Record<string, T>,
+  previousResults: Record<string, any>, incomingResults: Record<string, any>,
+  keepPrevious: (saved: T, next: T) => boolean
+) {
+  const merged = { ...previous };
+  for (const key of new Set([...Object.keys(previous), ...Object.keys(incoming)])) {
+    const before = previousResults[key], after = incomingResults[key];
+    const delta = eventTime(after?.completedAt) - eventTime(before?.completedAt);
+    if (before && (!after || delta < 0)) continue;
+    if (after && (!before || delta > 0)) delete merged[key];
+    if (incoming[key] && (!merged[key] || !keepPrevious(merged[key], incoming[key]))) merged[key] = incoming[key];
+  }
+  return merged;
+}
+
+function mergeNotebook(previous: unknown, incoming: unknown) {
+  const entries = new Map<string, any>();
+  for (const source of [previous, incoming]) {
+    if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
+    for (const [id, record] of Object.entries(source)) {
+      if (!record || typeof record !== 'object' || record.questionId !== id) continue;
+      const saved = entries.get(id);
+      const delta = eventTime(record.lastFailedAt) - eventTime(saved?.lastFailedAt);
+      if (!saved || delta > 0 || (delta === 0 && (record.failCount > saved.failCount ||
+          (record.failCount === saved.failCount && record.mastered && !saved.mastered)))) entries.set(id, record);
+    }
+  }
+  return Object.fromEntries(entries);
 }
 
 export function validateAndReconcileServerProgress(
@@ -510,10 +568,7 @@ export function validateAndReconcileServerProgress(
       stars: computedStars,
       scorePercent: bestScore,
       firstTryPerfect: Boolean((rawRec as any).firstTryPerfect || existingRec?.firstTryPerfect),
-      completedAt:
-        typeof (rawRec as any).completedAt === 'string' && (rawRec as any).completedAt.length <= 40
-          ? (rawRec as any).completedAt
-          : existingRec?.completedAt || new Date().toISOString()
+      completedAt: latestCompletion(existingRec, rawRec)
     };
   }
 
@@ -565,10 +620,7 @@ export function validateAndReconcileServerProgress(
     mergedCompletedBosses[cityId] = {
       scorePercent: bestScore,
       passed,
-      completedAt:
-        typeof (rawBoss as any).completedAt === 'string' && (rawBoss as any).completedAt.length <= 40
-          ? (rawBoss as any).completedAt
-          : existingBoss?.completedAt || new Date().toISOString()
+      completedAt: latestCompletion(existingBoss, rawBoss)
     };
   }
 
@@ -815,17 +867,27 @@ export function validateAndReconcileServerProgress(
     },
     unlockedCityIds: computedUnlocked,
     completedLevels: mergedCompletedLevels,
-    lessonCheckpoints: sanitizeLessonCheckpoints(incomingRaw.lessonCheckpoints ?? prev.lessonCheckpoints, computedUnlocked),
+    lessonCheckpoints: mergeDrafts(
+      sanitizeLessonCheckpoints(prev.lessonCheckpoints, computedUnlocked),
+      sanitizeLessonCheckpoints(incomingRaw.lessonCheckpoints, computedUnlocked),
+      prevCompletedLevels, inCompletedLevels,
+      (a, b) => JSON.stringify(a.questionIds) === JSON.stringify(b.questionIds) &&
+        (a.answered > b.answered || (a.answered === b.answered && a.retry))
+    ),
+    bossCheckpoints: mergeDrafts(
+      sanitizeBossCheckpoints(prev.bossCheckpoints, computedUnlocked, mergedCompletedLevels, mergedCompletedBosses),
+      sanitizeBossCheckpoints(incomingRaw.bossCheckpoints, computedUnlocked, mergedCompletedLevels, mergedCompletedBosses),
+      prevCompletedBosses, inCompletedBosses,
+      (a, b) => a.missionId === b.missionId && a.answers.length >= b.answers.length &&
+        b.answers.every((answer, index) => answer.id === a.answers[index].id)
+    ),
     completedBosses: mergedCompletedBosses,
     purchasedTranslations: validPurchasedTranslations,
     purchasedVocabHints: validPurchasedVocabHints,
     rewardedQuestionFirstTries: mergedQ,
     rewardedDialogueIds: mergedDialogues,
     rewardedCityCompletionIds: mergedCityRewards,
-    incorrectQuestions:
-      incomingRaw.incorrectQuestions && typeof incomingRaw.incorrectQuestions === 'object' && !Array.isArray(incomingRaw.incorrectQuestions)
-        ? incomingRaw.incorrectQuestions
-        : prev.incorrectQuestions || {},
+    incorrectQuestions: mergeNotebook(prev.incorrectQuestions, incomingRaw.incorrectQuestions),
     achievements:
       incomingRaw.achievements && typeof incomingRaw.achievements === 'object' && !Array.isArray(incomingRaw.achievements)
         ? incomingRaw.achievements
@@ -992,8 +1054,11 @@ export default async function handler(req: any, res: any) {
       if (!dbRes.ok) {
         return res.status(502).json({ authenticated: false, error: 'Failed to load player profile.' });
       }
-      const rows = await dbRes.json().catch(() => []);
-      const row = Array.isArray(rows) ? rows[0] : null;
+      const rows = await dbRes.json().catch(() => null);
+      if (!Array.isArray(rows) || (rows.length && !rows[0]?.email)) {
+        return res.status(502).json({ error: 'Incomplete player response.' });
+      }
+      const row = rows[0];
       if (!row) {
         clearPlayerSessionCookie(res);
         return res.status(401).json({ authenticated: false, error: 'Session no longer valid.' });
@@ -1058,55 +1123,65 @@ export default async function handler(req: any, res: any) {
         return res.status(429).json({ success: false, error: 'Too many progress updates. Please wait briefly.' });
       }
 
-      const existingRes = await fetch(
-        `${url}/rest/v1/player_progress?email=eq.${encodeURIComponent(session.email)}&select=id,email,display_name,progress`,
-        { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
-      );
-      if (!existingRes.ok) {
-        return res.status(502).json({ success: false, error: 'Failed to load current progress state.' });
-      }
-      const existingRows = await existingRes.json().catch(() => []);
-      const existingRow = Array.isArray(existingRows) ? existingRows[0] : null;
-      if (!existingRow) {
-        return res.status(401).json({ success: false, error: 'Player account not found.' });
-      }
-
-      const validation = validateAndReconcileServerProgress(existingRow.progress, body.progress);
-      if (!validation.ok) {
-        return res.status(400).json({ success: false, error: validation.error });
-      }
-
-      const updateFields: Record<string, any> = {
-        progress: validation.progress,
-        updated_at: new Date().toISOString()
-      };
-      if (
-        typeof body.displayName === 'string' &&
-        body.displayName.trim().length > 0 &&
-        body.displayName.trim() !== 'Viajero' &&
-        body.displayName.trim() !== 'years'
-      ) {
-        updateFields.display_name = body.displayName.trim().slice(0, 50);
-      }
-
-      const patchRes = await fetch(
-        `${url}/rest/v1/player_progress?email=eq.${encodeURIComponent(session.email)}`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': serviceKey,
-            'Authorization': `Bearer ${serviceKey}`,
-            'Prefer': 'return=minimal'
-          },
-          body: JSON.stringify(updateFields)
+      // A simultaneous save on another device must be merged again against the winning row.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const existingRes = await fetch(
+          `${url}/rest/v1/player_progress?email=eq.${encodeURIComponent(session.email)}&select=id,email,display_name,progress,updated_at`,
+          { headers: { 'apikey': serviceKey, 'Authorization': `Bearer ${serviceKey}` } }
+        );
+        if (!existingRes.ok) {
+          return res.status(502).json({ success: false, error: 'Failed to load current progress state.' });
         }
-      );
+        const existingRows = await existingRes.json().catch(() => null);
+        if (!Array.isArray(existingRows)) return res.status(502).json({ error: 'Incomplete player response.' });
+        const existingRow = existingRows[0];
+        if (!existingRow) {
+          return res.status(401).json({ success: false, error: 'Player account not found.' });
+        }
 
-      if (!patchRes.ok) {
-        return res.status(502).json({ success: false, error: 'Failed to save progress to database.' });
+        const validation = validateAndReconcileServerProgress(existingRow.progress, body.progress);
+        if (!validation.ok) {
+          return res.status(400).json({ success: false, error: validation.error });
+        }
+
+        const updateFields: Record<string, any> = {
+          progress: validation.progress,
+          updated_at: new Date(Math.max(Date.now(), eventTime(existingRow.updated_at) + 1)).toISOString()
+        };
+        if (
+          typeof body.displayName === 'string' &&
+          body.displayName.trim().length > 0 &&
+          body.displayName.trim() !== 'Viajero' &&
+          body.displayName.trim() !== 'years'
+        ) {
+          updateFields.display_name = body.displayName.trim().slice(0, 50);
+        }
+
+        const version = existingRow.updated_at
+          ? 'eq.' + encodeURIComponent(existingRow.updated_at) : 'is.null';
+        const patchRes = await fetch(
+          `${url}/rest/v1/player_progress?email=eq.${encodeURIComponent(session.email)}&updated_at=${version}&select=id`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              'apikey': serviceKey,
+              'Authorization': `Bearer ${serviceKey}`,
+              'Prefer': 'return=representation'
+            },
+            body: JSON.stringify(updateFields)
+          }
+        );
+
+        if (!patchRes.ok) {
+          return res.status(502).json({ success: false, error: 'Failed to save progress to database.' });
+        }
+        const changed = await patchRes.json().catch(() => null);
+        if (!Array.isArray(changed)) return res.status(502).json({ error: 'Could not verify progress save.' });
+        if (!changed.length) continue;
+        return res.status(200).json({ success: true, progress: validation.progress });
       }
-      return res.status(200).json({ success: true, progress: validation.progress });
+      return res.status(409).json({ success: false, error: 'Concurrent progress update. Please retry.' });
     }
 
     // 3. POST /api/player — login, register, reset_password, logout, save_progress

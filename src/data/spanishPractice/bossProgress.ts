@@ -1,4 +1,4 @@
-import type { BossMission } from '../../types';
+import type { BossMission, PlayerProgress } from '../../types';
 
 export type BossAnswer = { id: string; answer: string };
 
@@ -32,4 +32,16 @@ export function saveBossAnswers(key: string, rows: BossAnswer[]) {
     else localStorage.removeItem(key);
     return true;
   } catch { return false; }
+}
+
+export function bossAnswers(progress: PlayerProgress, mission: BossMission, legacyKey: string): BossAnswer[] {
+  const saved = progress.bossCheckpoints?.[mission.cityId];
+  if (!saved) {
+    // Never revive a device-only draft after a verdict on another device.
+    return progress.completedBosses[mission.cityId] ? [] : readBossAnswers(legacyKey, mission);
+  }
+  const rows = saved.answers;
+  if (saved.missionId !== mission.id || !Array.isArray(rows) || rows.length > mission.questions.length) return [];
+  return rows.every((row, index) => row?.id === mission.questions[index].id &&
+    typeof row.answer === 'string' && row.answer.trim()) ? rows : [];
 }

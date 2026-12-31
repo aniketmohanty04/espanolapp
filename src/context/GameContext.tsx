@@ -1,5 +1,5 @@
 import { resetCaminoKnowledge } from '../services/caminoKnowledgeService';
-import type { IncorrectQuestionRecord } from '../types';
+import type { BossCheckpoint, IncorrectQuestionRecord } from '../types';
 import { mergeAssignmentMistakes } from '../utils/assignmentReview';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { PlayerProgress, PlayerCharacter, PlayerProfile, GameScreen, Question, LessonCheckpoint } from '../types';
@@ -78,6 +78,7 @@ interface GameContextType {
     scorePercent: number,
     perfectFirstTry: boolean
   ) => void;
+  recordBossAnswer: (cityId: string, checkpoint: BossCheckpoint, question: Question, correct: boolean) => void;
   recordBossCompleted: (
     cityId: string,
     scorePercent: number
@@ -102,6 +103,9 @@ interface GameContextType {
   logoutUser: () => void;
   currentUserEmail: string | null;
   isRemoteSyncReady: boolean;
+  sessionUnavailable: boolean;
+  retrySession: () => void;
+  remoteStudyRevision: number;
 }
 
 export const LIFE_REFILL_COIN_COST = 500;
@@ -150,6 +154,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return false;
   });
 
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [remoteStudyRevision, setRemoteStudyRevision] = useState(0);
+  const retrySession = useCallback(() => {
+    setSessionUnavailable(false);
+    setRestoreAttempt(n => n + 1);
+  }, []);
+
   // Verify HttpOnly server session and load authoritative progress on mount (never trusts localStorage email)
   useEffect(() => {
     authDatabaseService.init().catch(err => console.warn('Auth DB init error:', err));
@@ -165,7 +177,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
 
     if (supabaseService.getConfig().isConfigured) {
-      authDatabaseService.restoreServerSession().then(restored => {
+      const controller = new AbortController();
+      authDatabaseService.restoreServerSession(controller.signal).then(restored => {
+        if (controller.signal.aborted) return;
         if (restored) {
           setCurrentUserEmail(restored.email);
           remoteSnapshot.current = reconcileProgression(restored.progress);
@@ -180,14 +194,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }
         setIsRemoteSyncReady(true);
-      }).catch(err => {
-        console.warn('Failed to verify server player session:', err);
-        setCurrentUserEmail(null);
-        if (!isAtAdminRoute) {
-          setCurrentScreen('auth');
-        }
-        setIsRemoteSyncReady(true);
+      }).catch(() => {
+        if (!controller.signal.aborted) setSessionUnavailable(true);
       });
+      return () => controller.abort();
     } else {
       const sessionEmail = authDatabaseService.getCurrentSessionEmail();
       setIsRemoteSyncReady(true);
@@ -195,7 +205,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCurrentScreen('auth');
       }
     }
-  }, []);
+  }, [restoreAttempt]);
 
   // Determine initial screen: if client is not logged in, the 1st screen is Login ('auth')
   const getInitialScreen = (): GameScreen => {
@@ -362,7 +372,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const write = async () => {
       if (pendingSave.current !== entry) return true;
       const saved = await authDatabaseService.saveUserProgress(email, snapshot);
-      if (saved && pendingSave.current === entry) pendingSave.current = null;
+      if (saved && pendingSave.current === entry) {
+        remoteSnapshot.current = snapshot;
+        pendingSave.current = null;
+      }
       return saved;
     };
     progressQueue.current = progressQueue.current.then(write, write).catch(() => false);
@@ -377,6 +390,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     storageService.saveProgress(progress);
     const studyChanged = lastStudyState.current.lessonCheckpoints !== progress.lessonCheckpoints ||
+      lastStudyState.current.bossCheckpoints !== progress.bossCheckpoints ||
+      lastStudyState.current.completedBosses !== progress.completedBosses ||
       lastStudyState.current.incorrectQuestions !== progress.incorrectQuestions;
     lastStudyState.current = progress;
     if (remoteSnapshot.current === progress) return;
@@ -420,6 +435,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const remote = await authDatabaseService.readRemoteProgress(currentUserEmail);
         if (active && remote && progressRef.current === before && !pendingSave.current &&
             JSON.stringify(remote) !== JSON.stringify(before)) {
+          // Only reinitialize the open exercise if this exercise changed on another device.
+          // Database JSON may reorder object keys, even for our own last save.
+          const levelPosition = (entry?: LessonCheckpoint) => entry &&
+            JSON.stringify([entry.answered, entry.firstTries, entry.retry, entry.questionIds]);
+          const bossPosition = (entry?: BossCheckpoint) => entry &&
+            JSON.stringify([entry.missionId, entry.answers.map(a => [a.id, a.answer])]);
+          const levelChanged = activeLevelId && levelPosition(before.lessonCheckpoints?.[activeLevelId])
+            !== levelPosition(remote.lessonCheckpoints?.[activeLevelId]);
+          const bossChanged = activeBossCityId && bossPosition(before.bossCheckpoints?.[activeBossCityId])
+            !== bossPosition(remote.bossCheckpoints?.[activeBossCityId]);
+          if (levelChanged || bossChanged) setRemoteStudyRevision(n => n + 1);
           remoteSnapshot.current = remote;
           setProgress(previous => previous === before ? remote : previous);
         }
@@ -432,14 +458,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const intervalId = window.setInterval(syncRemoteProgress, 30_000);
     window.addEventListener('focus', syncRemoteProgress);
+    window.addEventListener('online', syncRemoteProgress);
+    window.addEventListener('pageshow', syncRemoteProgress);
     document.addEventListener('visibilitychange', syncRemoteProgress);
     return () => {
       active = false;
       window.clearInterval(intervalId);
       window.removeEventListener('focus', syncRemoteProgress);
+      window.removeEventListener('online', syncRemoteProgress);
+      window.removeEventListener('pageshow', syncRemoteProgress);
       document.removeEventListener('visibilitychange', syncRemoteProgress);
     };
-  }, [currentUserEmail, isRemoteSyncReady, enqueueProgress]);
+  }, [currentUserEmail, isRemoteSyncReady, enqueueProgress, activeLevelId, activeBossCityId]);
 
   // Update streak if a new day has arrived
   useEffect(() => {
@@ -531,10 +561,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             profile: { ...loadedProgress.profile, onboardingStep: 5, tutorialCompleted: true }
           }
         : loadedProgress;
+      remoteSnapshot.current = loadedProgress;
       setProgress(nextProgress);
-      if (nextProgress !== loadedProgress) {
-        void enqueueProgress(user.email, nextProgress);
-      }
 
       // Direct user straight to their progress where they left off
       setCurrentScreen('world-map');
@@ -542,7 +570,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error al iniciar sesión.' };
     }
-  }, [enqueueProgress]);
+  }, []);
 
   // Database Auth: Register new user account and persist their initial progress directly to Supabase
   const registerUser = useCallback(async (email: string, password: string, name: string): Promise<{ success: boolean; error?: string }> => {
@@ -847,7 +875,26 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, []);
 
-  // Record boss completed, enforce mastery threshold (e.g. 80%), unlock next city
+  const recordBossAnswer = useCallback((
+    cityId: string, checkpoint: BossCheckpoint, question: Question, correct: boolean
+  ) => {
+    const failedAt = new Date().toISOString();
+    setProgress(prev => {
+      const existing = prev.incorrectQuestions[question.id];
+      const incorrectQuestions = { ...prev.incorrectQuestions };
+      if (!correct) {
+        incorrectQuestions[question.id] = {
+          questionId: question.id, cityId, levelId: checkpoint.missionId,
+          prompt: question.prompt, explanation: question.explanation,
+          failCount: (existing?.failCount ?? 0) + 1, lastFailedAt: failedAt, mastered: false
+        };
+      } else if (existing) {
+        incorrectQuestions[question.id] = { ...existing, mastered: true };
+      }
+      return { ...prev, incorrectQuestions, bossCheckpoints: { ...prev.bossCheckpoints, [cityId]: checkpoint } };
+    });
+  }, []);
+
   const recordBossCompleted = useCallback((
     cityId: string,
     scorePercent: number
@@ -875,6 +922,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     setProgress(prev => {
+      const bossCheckpoints = { ...prev.bossCheckpoints };
+      delete bossCheckpoints[cityId];
       const completedBosses = {
         ...prev.completedBosses,
         [cityId]: {
@@ -933,6 +982,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
         unlockedCityIds,
         completedBosses,
+        bossCheckpoints,
         rewardedCityCompletionIds: rewardedCities,
         achievements
       });
@@ -1163,6 +1213,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         purchaseTranslation,
         purchaseVocabHint,
         recordLevelCompleted,
+        recordBossAnswer,
         recordBossCompleted,
         markMistakeMastered,
         recordAssignmentMistakes,
@@ -1181,7 +1232,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         registerUser,
         logoutUser,
         currentUserEmail,
-        isRemoteSyncReady
+        isRemoteSyncReady,
+        sessionUnavailable,
+        retrySession,
+        remoteStudyRevision
       }}
     >
       {children}

@@ -52,7 +52,7 @@ const GameMain: React.FC = () => {
     currentUserEmail,
     logoutUser,
     setIsChatbotOpen,
-    isRemoteSyncReady,
+    isRemoteSyncReady, sessionUnavailable, retrySession, remoteStudyRevision,
     activeCityId, 
     setActiveCityId,
     activeLevelId,
@@ -424,7 +424,13 @@ const GameMain: React.FC = () => {
   if (!isRemoteSyncReady) {
     return (
       <main className="learner min-h-screen grid place-items-center">
-        <p role="status" className="font-semibold">Loading your adventure…</p>
+        {sessionUnavailable ? (
+          <div className="max-w-sm p-6 text-center space-y-4">
+            <h1 className="font-serif text-2xl">We couldn’t load your progress</h1>
+            <p role="alert">Check your connection and try again.</p>
+            <button className="aventura-primary" onClick={retrySession}>Try again</button>
+          </div>
+        ) : <p role="status" className="font-semibold">Loading your adventure…</p>}
       </main>
     );
   }
@@ -686,7 +692,7 @@ const GameMain: React.FC = () => {
       {/* Level Modal (Question Engine) */}
       {activeCity && activeLevel && (
         <LevelModal
-          key={activeLevel.id}
+          key={activeLevel.id + ':' + remoteStudyRevision}
           level={activeLevel}
           cityId={activeCity.id}
           onClose={dismissLesson}
@@ -701,7 +707,7 @@ const GameMain: React.FC = () => {
       {/* Boss Mission Modal */}
       {activeBossCity?.bossMission && (
         <BossMissionModal
-          key={currentUserEmail + ':' + activeBossCity.id}
+          key={currentUserEmail + ':' + activeBossCity.id + ':' + remoteStudyRevision}
           bossMission={playableBoss(activeBossCity.bossMission)}
           cityName={activeBossCity.name}
           totalCityLevels={activeBossCity.levels.length}

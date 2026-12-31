@@ -70,10 +70,19 @@ function PracticeLauncher({ owner, storageKey, cityId }: { owner: string; storag
     } catch { setSaveFailed(true); }
   }
 
+  useEffect(() => {
+    if (!open || book || error) return;
+    const timer = window.setTimeout(() => setError(true), 15000);
+    return () => window.clearTimeout(timer);
+  }, [open, book, error]);
+
   function start() {
     setOpen(true);
     setError(false);
-    if (!book) import('./PracticeBook').then(setBook).catch(() => setError(true));
+    if (!book) import('./PracticeBook').then(module => {
+      setBook(module);
+      setError(false);
+    }).catch(() => setError(true));
   }
 
   const mcq = questionsFor().length;
@@ -99,7 +108,7 @@ function PracticeLauncher({ owner, storageKey, cityId }: { owner: string; storag
             <button type="button" aria-label="Close practice" data-dismiss onClick={() => setOpen(false)}><X size={20} /></button>
           </header>
           {saveFailed && <p role="alert">Couldn’t save your answers on this device.</p>}
-          {error ? <p role="alert">Couldn’t open practice. <button onClick={start}>Try again</button></p>
+          {error ? <p role="alert">Couldn’t open practice. <button onClick={() => window.location.reload()}>Reload page</button></p>
             : book ? <book.PracticeBook owner={owner} cityId={cityId} attempts={attempts} onAnswer={answer} />
             : <p role="status">Opening your practice book…</p>}
         </div>

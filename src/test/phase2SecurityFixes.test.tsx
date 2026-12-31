@@ -404,8 +404,17 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       }
       if (u.includes('/rest/v1/player_progress') && init?.method === 'PATCH') {
         const patch = JSON.parse(init.body);
-        dbRows['aniket@college.edu'].progress = patch.progress;
-        return { ok: true } as any;
+        const row = dbRows['aniket@college.edu'];
+        expect(init.headers.Prefer).toBe('return=representation');
+        if (u.includes('updated_at=is.null')) {
+          // A different device wrote a review item after our SELECT.
+          row.updated_at = '2026-10-06T01:00:00.000Z';
+          row.progress.incorrectQuestions = { quiz: { questionId: 'quiz', mastered: false } };
+          return { ok: true, json: async () => [] } as any;
+        }
+        expect(decodeURIComponent(u)).toContain('updated_at=eq.' + row.updated_at);
+        row.progress = patch.progress;
+        return { ok: true, json: async () => [{ id: row.id }] } as any;
       }
       return { ok: true, json: async () => [] } as any;
     }));
@@ -475,6 +484,7 @@ describe('Phase 2 Security Audit Regression Suite (Findings 1-11)', () => {
       }
     }, validPut);
     expect(validPut.statusCode).toBe(200);
+    expect(validPut.jsonBody.progress.incorrectQuestions.quiz).toMatchObject({ mastered: false });
     expect(validPut.jsonBody.progress.unlockedCityIds).toEqual(['madrid']);
     expect(validPut.jsonBody.progress.stats.level).toBe(1);
     expect(dbRows['aniket@college.edu'].progress.stats.coins).toBe(350);
