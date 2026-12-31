@@ -17,6 +17,7 @@
   grid-row: 1 / 4;
   width: 100%;
   object-fit: cover;
+  object-position: center 15%;
   border-radius: 24px;
   align-self: stretch;
   position: sticky;
@@ -170,6 +171,7 @@
     grid-row: 2;
     height: clamp(175px, 27svh, 330px);
     min-height: 0;
+    object-position: center 68%;
     border-radius: 18px;
   }
   .entry-panel { padding-block: 26px 18px; }
