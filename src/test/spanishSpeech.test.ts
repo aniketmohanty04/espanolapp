@@ -120,7 +120,74 @@ describe('Spanish Speech Service & Text Sanitization', () => {
     });
 
     afterEach(() => {
+      stopSpanishSpeech();
+      vi.unstubAllGlobals();
       vi.useRealTimers();
+    });
+
+    it('reads every Camino grammar point including verb examples and alternatives', () => {
+      const reply = [
+        '• **Verbos en -ar** (hablar)',
+        '• Verbos en -er (comer)',
+        '• Verbos en -ir (vivir)',
+        '• Verbos ser y estar (ser / estar)'
+      ].join('\r\n');
+      expect(speakSpanish(reply, { readFullReply: true })).toBe(true);
+      vi.advanceTimersByTime(60);
+      expect(mockSpeak.mock.calls[0][0].text).toBe(
+        ', Verbos en ar, hablar. Verbos en er, comer. Verbos en ir, vivir. Verbos ser y estar, ser, estar.'
+      );
+    });
+
+    it('keeps inline bullets, numbered points, examples and actual numbers in a reply', () => {
+      speakSpanish('1. ¡Hola! • Adiós\n2. Tengo 15 años.\nEjemplo: ¿Qué tal?', { readFullReply: true });
+      vi.advanceTimersByTime(60);
+      expect(mockSpeak.mock.calls[0][0].text).toBe(', Hola! Adiós. Tengo 15 años. Ejemplo: Qué tal?');
+    });
+
+    it('plays long replies in order, then ends once, with one media element', () => {
+      const audio = {
+        src: '', setAttribute: vi.fn(), play: vi.fn(), pause: vi.fn(),
+        onended: vi.fn(), onplay: vi.fn()
+      };
+      const createElement = vi.fn(() => audio);
+      vi.stubGlobal('document', { createElement });
+      vi.stubGlobal('Audio', class {});
+      const onEnd = vi.fn();
+      const onStart = vi.fn();
+      const sentences = Array.from({ length: 22 }, (_, i) => 'El ejemplo número ' + (i + 1) + ' tiene una frase.');
+      speakSpanish(sentences.join('\n'), { readFullReply: true, onStart, onEnd });
+      const parts: string[] = [];
+      while (!onEnd.mock.calls.length && parts.length < sentences.length) {
+        const part = new URL(audio.src, 'https://example.invalid').searchParams.get('text')!;
+        expect(part.length).toBeLessThanOrEqual(180);
+        parts.push(part);
+        audio.onplay();
+        audio.onended();
+      }
+      expect(parts.join(' ')).toBe(sentences.join(' '));
+      expect(createElement).toHaveBeenCalledTimes(1);
+      expect(onStart).toHaveBeenCalledTimes(1);
+      expect(onEnd).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not restart after Stop when a stale stream ends or fails', async () => {
+      const audio = {
+        src: '', setAttribute: vi.fn(), pause: vi.fn(),
+        play: vi.fn(() => Promise.reject(new Error('interrupted'))),
+        onended: vi.fn(), onerror: vi.fn()
+      };
+      vi.stubGlobal('document', { createElement: () => audio });
+      vi.stubGlobal('Audio', class {});
+      const onEnd = vi.fn();
+      speakSpanish('Un ejemplo de gramática. '.repeat(20), { readFullReply: true, onEnd });
+      stopSpanishSpeech();
+      audio.onended();
+      audio.onerror();
+      await Promise.resolve();
+      expect(audio.play).toHaveBeenCalledTimes(1);
+      expect(audio.pause).toHaveBeenCalledTimes(1);
+      expect(onEnd).not.toHaveBeenCalled();
     });
 
     it('selects the authentic Spanish voice over the default English system voice', () => {

@@ -20,11 +20,15 @@
  *    A 60ms decoupling timer allows the browser's audio pipeline to reset cleanly.
  */
 
+function normalizeSpanish(raw: string): string {
+  return raw.normalize('NFC').replace(/ı[\u0301\u02CA\u00B4]|ı/g, 'í').replace(/i[\u0301\u02CA\u00B4]/g, 'í');
+}
+
 export function cleanSpanishTextForSpeech(raw: string): string {
   if (!raw || typeof raw !== 'string') return '';
 
   // 0. Normalize Unicode (NFC) and repair any decomposed/dotless accented letters (e.g. 'Mar ı ˊ a' -> 'María')
-  let text = raw.normalize('NFC').replace(/ı[\u0301\u02CA\u00B4]|ı/g, 'í').replace(/i[\u0301\u02CA\u00B4]/g, 'í');
+  let text = normalizeSpanish(raw);
 
   // 1. Take primary sentence before newlines
   text = text.split('\n')[0].trim();
@@ -59,7 +63,7 @@ export function cleanSpanishTextForSpeech(raw: string): string {
   text = text.replace(/[¡¿]/g, '').trim();
 
   // 10. Strip leading non-alphabetical characters (bullets, numbers, dashes, spaces)
-  text = text.replace(/^[•\-\*–—\d.)\s]+/, '').trim();
+  text = text.replace(/^[-•*–—\d.)\s]+/, '').trim();
 
   // 11. Normalize multiple spaces
   text = text.replace(/\s+/g, ' ').trim();
@@ -67,12 +71,47 @@ export function cleanSpanishTextForSpeech(raw: string): string {
   return text;
 }
 
+// Camino's Spanish field contains the whole explanation, including examples
+// and alternatives. Leave the short vocabulary/lesson cleaner above intact.
+function replyChunks(raw: string): string[] {
+  const lines = normalizeSpanish(raw)
+    .replace(/[\u{1F1E6}-\u{1FAFF}\u2600-\u27BF]|\uFE0F|\u200D/gu, ' ')
+    .replace(/[*_#\x60~"«»“”¡¿]/g, '')
+    .split(/[\r\n•●▪‣⁃∙]+|\s+(?=\d+[.)]\s)/)
+    .map(line => line.trim()
+      .replace(/^(?:[-–—]|\d+[.)])\s+/, '')
+      .replace(/(?:^|\s)-(ar|er|ir)\b/gi, ' $1')
+      .replace(/\s*[([/]\s*/g, ', ')
+      .replace(/[)\]]/g, ' ')
+      .replace(/\s+([.,!?;:])/g, '$1')
+      .replace(/\s+/g, ' ').replace(/^,\s*/, '').trim())
+    .filter(line => /[\p{L}\p{N}]/u.test(line));
+
+  // Keep short lists in a single request. Split longer answers well below
+  // the proxy's 300-character cap, preferring sentence and word boundaries.
+  const chunks: string[] = [];
+  let remaining = lines.map(line => /[.?!;:]$/.test(line) ? line : line + '.').join(' ');
+  while (remaining.length > 180) {
+    const prefix = remaining.slice(0, 181);
+    const sentence = prefix.search(/[.!?;] [^.!?;]*$/);
+    let end = sentence >= 0 ? sentence + 1 : prefix.lastIndexOf(' ');
+    if (end <= 0) end = /[\uD800-\uDBFF]/.test(remaining[179]) ? 179 : 180;
+    chunks.push(remaining.slice(0, end));
+    remaining = remaining.slice(end).trimStart();
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
+
 /**
  * Formats Spanish text to insert gentle, natural micro-pauses between words
  * so language learners hear each word distinctly without words slurring together.
  */
 export function formatSpanishWithWordPauses(raw: string): string {
-  const cleaned = cleanSpanishTextForSpeech(raw);
+  return insertWordPauses(cleanSpanishTextForSpeech(raw));
+}
+
+function insertWordPauses(cleaned: string): string {
   if (!cleaned) return '';
 
   const tokens = cleaned.split(/\s+/).filter(Boolean);
@@ -285,6 +324,7 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 }
 
 export interface SpeakSpanishOptions {
+  readFullReply?: boolean; // Read every Spanish line of a Camino reply.
   rate?: number;
   pitch?: number;
   volume?: number;
@@ -324,7 +364,7 @@ function speakViaSpeechSynthesis(
     speechTimeoutId = setTimeout(() => {
       try {
         const baseText = options.pauseBetweenWords
-          ? formatSpanishWithWordPauses(cleaned)
+          ? insertWordPauses(cleaned)
           : cleaned;
         const textToSpeak = `, ${baseText}`;
         const utterance = new SpeechSynthesisUtterance(textToSpeak);
@@ -342,17 +382,15 @@ function speakViaSpeechSynthesis(
           options.onStart?.();
         };
 
-        const cleanup = () => {
-          activeUtterance = null;
-        };
-
         utterance.onend = () => {
-          cleanup();
+          if (activeUtterance !== utterance) return;
+          activeUtterance = null;
           options.onEnd?.();
         };
 
         utterance.onerror = (evt) => {
-          cleanup();
+          if (activeUtterance !== utterance) return;
+          activeUtterance = null;
           options.onError?.(evt);
         };
 
@@ -375,13 +413,12 @@ function speakViaSpeechSynthesis(
  * Tries direct Google Translate TTS (with no-referrer), same-origin proxy, and mirrors.
  */
 function playNativeAudioStream(
+  audio: HTMLAudioElement,
   cleaned: string,
   lang: string,
   options: SpeakSpanishOptions,
   spanishVoice: SpeechSynthesisVoice | null
 ): boolean {
-  if (typeof document === 'undefined') return false;
-
   const tl = lang.toLowerCase().startsWith('es-mx') ? 'es-MX' : 'es-ES';
   const encoded = encodeURIComponent(cleaned);
 
@@ -411,10 +448,6 @@ function playNativeAudioStream(
 
     const currentUrl = candidateUrls[urlIndex++];
     try {
-      const audio = document.createElement('audio');
-      // CRITICAL: Set referrerpolicy to 'no-referrer' so media servers never reject the request!
-      audio.setAttribute('referrerpolicy', 'no-referrer');
-      (audio as any).referrerPolicy = 'no-referrer';
       audio.src = currentUrl;
       activeAudio = audio;
 
@@ -422,25 +455,23 @@ function playNativeAudioStream(
         audio.playbackRate = options.rate;
       }
 
+      // Both the media error event and play() rejection can fire for one URL.
+      // Ignore stale events from a failed source, a previous chunk or Stop.
+      const retry = () => {
+        if (activeAudio === audio && audio.onerror === retry) tryNextAudio();
+      };
+      audio.onerror = retry;
       audio.onplay = () => {
-        options.onStart?.();
+        if (activeAudio === audio && audio.onerror === retry) options.onStart?.();
       };
 
       audio.onended = () => {
-        if (activeAudio === audio) activeAudio = null;
+        if (activeAudio !== audio || audio.onerror !== retry) return;
+        activeAudio = null;
         options.onEnd?.();
       };
 
-      audio.onerror = () => {
-        tryNextAudio();
-      };
-
-      const playPromise = audio.play();
-      if (playPromise !== undefined) {
-        playPromise.catch(() => {
-          tryNextAudio();
-        });
-      }
+      audio.play()?.catch(retry);
     } catch {
       tryNextAudio();
     }
@@ -451,10 +482,10 @@ function playNativeAudioStream(
 }
 
 export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || !text) return false;
 
-  const cleaned = cleanSpanishTextForSpeech(text);
-  if (!cleaned) return false;
+  const chunks = options.readFullReply ? replyChunks(text) : [cleanSpanishTextForSpeech(text)];
+  if (!chunks[0]) return false;
 
   stopSpanishSpeech();
 
@@ -467,23 +498,29 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
     options.preferNativeAudio || !hasLocalSpanishVoice || typeof Audio !== 'undefined'
   );
 
-  if (shouldUseNativeAudio && typeof document !== 'undefined') {
-    return playNativeAudioStream(cleaned, lang, options, spanishVoice);
+  // Reuse the user-activated media element for subsequent chunks on mobile.
+  const audio = shouldUseNativeAudio && typeof document !== 'undefined'
+    ? document.createElement('audio') : null;
+  audio?.setAttribute('referrerpolicy', 'no-referrer');
+  function playChunk(index: number): boolean {
+    const handlers = {
+      ...options,
+      onStart: index === 0 ? options.onStart : undefined,
+      onEnd: index + 1 === chunks.length ? options.onEnd : () => { playChunk(index + 1); }
+    };
+    if (audio) return playNativeAudioStream(audio, chunks[index], lang, handlers, spanishVoice);
+    return Boolean(spanishVoice) && speakViaSpeechSynthesis(chunks[index], handlers, spanishVoice);
   }
-
-  if (spanishVoice) {
-    return speakViaSpeechSynthesis(cleaned, options, spanishVoice);
-  }
-
-  return false;
+  return playChunk(0);
 }
 
 export function stopSpanishSpeech(): void {
   if (activeAudio) {
+    const audio = activeAudio;
+    activeAudio = null;
     try {
-      activeAudio.pause();
-      activeAudio.currentTime = 0;
-      activeAudio = null;
+      audio.pause();
+      audio.currentTime = 0;
     } catch {
       // ignore
     }
@@ -494,10 +531,8 @@ export function stopSpanishSpeech(): void {
         clearTimeout(speechTimeoutId);
         speechTimeoutId = null;
       }
+      activeUtterance = null;
       window.speechSynthesis.cancel();
-      if (activeUtterance) {
-        activeUtterance = null;
-      }
     } catch {
       // safe fallback
     }

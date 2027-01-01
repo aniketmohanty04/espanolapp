@@ -528,7 +528,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                           </div>
                           <div className="flex items-center space-x-1 shrink-0">
                             <button
-                              onClick={() => msg.spanishText && speakSpanish(msg.spanishText)}
+                              onClick={() => msg.spanishText && speakSpanish(msg.spanishText, { readFullReply: true })}
                               title="Escuchar pronunciación en español"
                               className="p-1.5 rounded-lg bg-white hover:bg-amber-100 text-[#C2410C] shadow-xs transition hover:scale-110 cursor-pointer"
                             >

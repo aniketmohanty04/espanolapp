@@ -348,10 +348,12 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
       return;
     }
     setSpeakingMessageId(id);
-    speakSpanishNative(text, {
+    const started = speakSpanishNative(text, {
+      readFullReply: true,
       onEnd: () => setSpeakingMessageId(null),
       onError: () => setSpeakingMessageId(null)
     });
+    if (!started) setSpeakingMessageId(null);
   };
 
 
