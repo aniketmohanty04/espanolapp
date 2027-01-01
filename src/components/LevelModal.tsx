@@ -257,6 +257,9 @@ export const LevelModal: React.FC<LevelModalProps> = ({
       syllabusTopic: level.syllabusTopic,
       questionPrompt: activeQuestionPrompt,
       submittedAnswer: userVal,
+      correctAnswer: Array.isArray(currentQuestion.correctAnswer)
+        ? currentQuestion.correctAnswer.join(' ')
+        : currentQuestion.correctAnswer,
       isCorrect: correct,
       explanation: currentQuestion.explanation
     });

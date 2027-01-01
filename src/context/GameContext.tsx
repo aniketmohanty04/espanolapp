@@ -33,8 +33,10 @@ export interface ActiveQuizState {
   syllabusTopic?: string;
   questionPrompt?: string;
   submittedAnswer?: string;
+  correctAnswer?: string;
   isCorrect?: boolean;
   explanation?: string;
+  autoAskNonce?: number;
 }
 
 interface GameContextType {

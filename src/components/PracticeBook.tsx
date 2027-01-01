@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, RotateCcw, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Bot, Check, ChevronLeft, ChevronRight, RotateCcw, X } from 'lucide-react';
 import { SYLLABUS_MODULES } from '../data/syllabusData';
 import cities from '../data/spanishPractice/cities.json';
 import { questionsFor, type PaperQuestion as Question } from '../data/spanishPractice/bank';
@@ -56,22 +56,23 @@ function WritingDesk({ task, owner }: { task: Assignment; owner: string }) {
   </>;
 }
 
-function QuestionCard({ item, answer, onAnswer }: {
-  item: Question; answer?: number; onAnswer: (index: number | undefined) => void;
+function QuestionCard({ item, answer, onAnswer, onAskCamino }: {
+  item: Question; answer?: number; onAnswer: (index: number | undefined) => void; onAskCamino?: () => void;
 }) {
   const answered = answer !== undefined;
+  const wrong = answered && answer !== item.correct;
   return <>
     {item.passage && <blockquote lang="es">{readingTexts[item.passage]}</blockquote>}
     <h3>{item.prompt}</h3>
     <div className="exam-options">
       {item.choices.map((choice, i) => {
         const right = answered && i === item.correct;
-        const wrong = answer === i && !right;
+        const isWrongChoice = answer === i && !right;
         return <button type="button" key={i} aria-disabled={answered} aria-pressed={answer === i}
-          className={right ? 'right' : wrong ? 'wrong' : ''}
+          className={right ? 'right' : isWrongChoice ? 'wrong' : ''}
           onClick={() => { if (!answered) onAnswer(i); }}>
           <span>{String.fromCharCode(65 + i)}</span>{choice}
-          {right ? <Check size={18} /> : wrong ? <X size={18} /> : null}
+          {right ? <Check size={18} /> : isWrongChoice ? <X size={18} /> : null}
         </button>;
       })}
     </div>
@@ -79,10 +80,28 @@ function QuestionCard({ item, answer, onAnswer }: {
       {answered && <div className="exam-feedback">
         <strong>{answer === item.correct ? 'Correct!' : 'Correct answer · ' + item.choices[item.correct]}</strong>
         {item.tip && <p>{item.tip}</p>}
-        <button type="button" onClick={() => onAnswer(undefined)}><RotateCcw size={14} /> Retry question</button>
+        <div className="exam-feedback-actions">
+          <button type="button" onClick={() => onAnswer(undefined)}><RotateCcw size={14} /> Retry question</button>
+          {wrong && onAskCamino && (
+            <button type="button" className="exam-ask-camino" onClick={onAskCamino}>
+              <Bot size={14} aria-hidden="true" /> Ask Camino why
+            </button>
+          )}
+        </div>
       </div>}
     </div>
   </>;
+}
+
+export interface PracticeReviewContext {
+  cityId: string;
+  cityName?: string;
+  syllabusTopic: string;
+  questionPrompt: string;
+  submittedAnswer: string;
+  correctAnswer: string;
+  isCorrect: boolean;
+  explanation: string;
 }
 
 interface PracticeProps {
@@ -90,9 +109,11 @@ interface PracticeProps {
   cityId?: string;
   attempts: Attempts;
   onAnswer: (ids: string[], choice?: number, correct?: number) => void;
+  onReviewChange?: (review: PracticeReviewContext | null) => void;
+  onAskCamino?: (review: PracticeReviewContext) => void;
 }
 
-export function PracticeBook({ owner, cityId, attempts, onAnswer }: PracticeProps) {
+export function PracticeBook({ owner, cityId, attempts, onAnswer, onReviewChange, onAskCamino }: PracticeProps) {
   const questions = questionsFor();
   const [writing, setWriting] = useState(Boolean(cityId));
   const [scope, setScope] = useState('');
@@ -109,6 +130,34 @@ export function PracticeBook({ owner, cityId, attempts, onAnswer }: PracticeProp
   for (const item of list) groups.set(group(item), (groups.get(group(item)) || 0) + 1);
   const visible = filter ? list.filter(i => group(i) === filter) : list;
   const item = visible[position];
+  const currentChoice = !writing && item && 'correct' in item ? attempts[item.id]?.choice : undefined;
+  const currentReview: PracticeReviewContext | null =
+    !writing && item && 'correct' in item && currentChoice !== undefined
+      ? {
+          cityId: cityId || item.city,
+          cityName: cityNames.get(cityId || item.city),
+          syllabusTopic: topics.get(item.topic) || item.skill,
+          questionPrompt: [item.passage ? readingTexts[item.passage] : '', item.prompt].filter(Boolean).join('\n\n'),
+          submittedAnswer: item.choices[currentChoice],
+          correctAnswer: item.choices[item.correct],
+          isCorrect: currentChoice === item.correct,
+          explanation: item.tip || `Correct answer: ${item.choices[item.correct]}`
+        }
+      : null;
+  const reviewKey = currentReview
+    ? `${item.id}:${currentChoice}:${currentReview.isCorrect}`
+    : '';
+  const currentReviewRef = useRef(currentReview);
+  currentReviewRef.current = currentReview;
+
+  useEffect(() => {
+    onReviewChange?.(currentReviewRef.current);
+  }, [reviewKey, onReviewChange]);
+
+  useEffect(() => () => {
+    onReviewChange?.(null);
+  }, [onReviewChange]);
+
   const setStart = Math.floor(position / size) * size;
   const set = visible.slice(setStart, setStart + size);
   const answered = set.filter(i => attempts[i.id]?.choice !== undefined).length;
@@ -169,7 +218,8 @@ export function PracticeBook({ owner, cityId, attempts, onAnswer }: PracticeProp
       <div className="exam-location">Module {item.topic[1]} · {cityNames.get(cityId || item.city)} · {'category' in item ? item.category : item.skill}</div>
       {'category' in item ? <WritingDesk key={item.id} task={item} owner={owner} /> :
         <QuestionCard key={item.id} item={item} answer={attempts[item.id]?.choice}
-          onAnswer={value => onAnswer([item.id], value, item.correct)} />}
+          onAnswer={value => onAnswer([item.id], value, item.correct)}
+          onAskCamino={onAskCamino && currentReview ? () => onAskCamino(currentReview) : undefined} />}
       {!writing && answered === set.length && <div className="exam-result" role="status">
         <strong>Set complete · {correct} / {set.length} correct</strong>
         {missed.length > 0 && <button type="button" onClick={retryMissed}>

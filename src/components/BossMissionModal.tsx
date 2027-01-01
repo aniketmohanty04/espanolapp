@@ -250,6 +250,9 @@ export const BossMissionModal: React.FC<BossMissionModalProps> = ({
       syllabusTopic: 'Misión del Jefe de Ciudad',
       questionPrompt: activeQuestionPrompt,
       submittedAnswer: userVal,
+      correctAnswer: Array.isArray(currentQuestion.correctAnswer)
+        ? currentQuestion.correctAnswer.join(' ')
+        : currentQuestion.correctAnswer,
       isCorrect: correct,
       explanation: currentQuestion.explanation
     });

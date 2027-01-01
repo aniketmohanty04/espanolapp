@@ -26,7 +26,7 @@
 .exam-shade {
   position: fixed;
   inset: 0;
-  z-index: 10000;
+  z-index: 60;
   display: grid;
   place-items: center;
   padding: 3vh 12px;
@@ -108,9 +108,18 @@
 .exam-options .right { background: #e6f6eb; border-color: #31845f; color: #145936; }
 .exam-options .wrong { background: #fff0ee; border-color: #b73c29; color: #8a2718; }
 .exam-feedback { margin-top: 12px; }
+.exam-feedback-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.exam-ask-camino {
+  padding: 0 12px;
+  border: 1px solid #e6a87c;
+  background: #fff4eb;
+  color: #a33408;
+}
+.exam-ask-camino:hover { background: #ffe7d6; border-color: #d15615; }
 .exam-result { background: #e7f4f5; color: var(--blue); padding: 12px 16px; border-radius: 12px; }
 .exam-result button { font-size: .85rem; }
 .exam-feedback button, .exam-dialog summary { font-size: .85rem; color: var(--blue); }
+.exam-feedback button.exam-ask-camino { color: #a33408; }
 .exam-illustration { display: block; max-height: 320px; max-width: 100%; margin: 1rem auto; border-radius: 10px; }
 .exam-editor { display: block; margin: 16px 0 6px; }
 .exam-card details { margin-top: 14px; font-size: .9rem; }

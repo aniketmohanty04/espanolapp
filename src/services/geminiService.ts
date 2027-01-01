@@ -49,6 +49,7 @@ export interface CaminoContext {
   levelTitle?: string;
   questionPrompt?: string;
   submittedAnswer?: string;
+  correctAnswer?: string;
   isCorrect?: boolean;
   explanation?: string;
   chatHistory?: CaminoChatMessage[];
@@ -186,10 +187,12 @@ export async function askCaminoGemini(
   const reviewContext = context?.questionPrompt
     ? `\n\nACTIVE REVIEW CONTEXT (The student has already submitted their answer and is now reviewing feedback):
 - Question Asked: "${context.questionPrompt}"
-- Student's Submitted Answer: "${context.submittedAnswer || '(none)'}"
+- Student's Submitted Answer: "${context.submittedAnswer || '(none)'}"${context.correctAnswer ? `\n- Correct Answer: "${context.correctAnswer}"` : ''}
 - Result: ${context.isCorrect ? 'Correct ✓' : 'Incorrect ✗'}
 ${context.explanation ? `- Official Explanation: "${context.explanation}"` : ''}
-Instruction: Clarify why the answer is correct or incorrect, explain relevant grammar or vocabulary, and help the student understand. Under NO circumstances reveal or discuss answers to any other active questions.`
+Instruction: ${context.isCorrect
+  ? 'Confirm why the student’s answer is right and briefly state the Spanish grammar or vocabulary rule behind it.'
+  : 'Directly and clearly explain ALL THREE points in plain English: (1) why the student’s submitted answer is wrong, (2) what the exact correct answer is, and (3) why it is correct using the exact A1 Spanish grammar or vocabulary rule (with a short example if helpful).'} Under NO circumstances reveal or discuss answers to any other active questions.`
     : '';
 
   const systemInstruction = `You are Camino (🤖), the intelligent, friendly, and expert Spanish Teacher (Profesor de Español) for English speakers in "¡Aventura Española!".
@@ -629,14 +632,18 @@ function getFallbackCaminoResponse(
     cleanLower.includes('duda')
   )) {
     const isCorrect = Boolean(context.isCorrect);
+    const submitted = context.submittedAnswer || '';
+    const right = context.correctAnswer || '';
+    const tip = context.explanation || '';
     return {
       text: isCorrect
-        ? `Great job! Your answer "${context.submittedAnswer || ''}" is correct (es correcta). ${context.explanation || 'You applied the right grammar rule!'}`
-        : `Let's analyze your answer "${context.submittedAnswer || ''}": ${context.explanation || 'Notice the verb conjugation and agreement.'} Don't worry, mistakes help us learn!`,
-      spanishText: context.explanation || context.questionPrompt,
+        ? `Great job! Your answer "${submitted}" is correct (es correcta). ${tip || 'You applied the right Spanish rule!'}`
+        : `Your answer "${submitted}" is incorrect.${right ? ` The correct answer is "${right}".` : ''} ${tip || 'Check the Spanish meaning, verb conjugation, and gender/number agreement rule for this question.'}`,
+      spanishText: right || tip || context.questionPrompt,
       englishText: isCorrect
-        ? `You answered correctly. ${context.explanation || 'You applied the right grammar rule!'}`
-        : `Explanation: ${context.explanation || 'Notice the correct grammatical agreement and verb tense.'}`,
+        ? `You answered correctly. ${tip || 'You applied the right Spanish rule!'}`
+        : `${right ? `Correct answer: ${right}. ` : ''}${tip || 'Review the Spanish grammar rule and try another similar example.'}`,
+      correctionNotice: isCorrect ? undefined : `"${submitted}" does not match the Spanish rule for this question.${right ? ` Use "${right}" instead.` : ''}`,
       practicePrompt: '¿Te gustaría repasar otro ejemplo de este tema?',
       source: 'fallback'
     };

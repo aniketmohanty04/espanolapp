@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpenCheck, ChevronRight, NotebookPen, X } from 'lucide-react';
 import { useGame } from '../context/GameContext';
@@ -8,6 +8,8 @@ import { questionsFor } from '../data/spanishPractice/bank';
 import cities from '../data/spanishPractice/cities.json';
 import { progressKey, readAttempts, recordChoice } from '../data/spanishPractice/progress';
 import './examPractice.css';
+
+import type { PracticeReviewContext } from './PracticeBook';
 
 type PracticeModule = typeof import('./PracticeBook');
 
@@ -21,8 +23,46 @@ export function ExamPractice({ cityId }: { cityId?: string }) {
 }
 
 function PracticeLauncher({ owner, storageKey, cityId }: { owner: string; storageKey: string; cityId?: string }) {
-  const { recordAssignmentMistakes } = useGame();
+  const { recordAssignmentMistakes, setActiveQuizState, setIsChatbotOpen } = useGame();
   const [open, setOpen] = useState(false);
+
+  const handleReviewChange = useCallback((review: PracticeReviewContext | null) => {
+    if (!review) {
+      setActiveQuizState(null);
+      return;
+    }
+    setActiveQuizState({
+      isActive: true,
+      isAnswered: true,
+      cityId: review.cityId,
+      cityName: review.cityName,
+      levelTitle: 'Spanish I practice',
+      syllabusTopic: review.syllabusTopic,
+      questionPrompt: review.questionPrompt,
+      submittedAnswer: review.submittedAnswer,
+      correctAnswer: review.correctAnswer,
+      isCorrect: review.isCorrect,
+      explanation: review.explanation
+    });
+  }, [setActiveQuizState]);
+
+  const handleAskCamino = useCallback((review: PracticeReviewContext) => {
+    setActiveQuizState({
+      isActive: true,
+      isAnswered: true,
+      cityId: review.cityId,
+      cityName: review.cityName,
+      levelTitle: 'Spanish I practice',
+      syllabusTopic: review.syllabusTopic,
+      questionPrompt: review.questionPrompt,
+      submittedAnswer: review.submittedAnswer,
+      correctAnswer: review.correctAnswer,
+      isCorrect: review.isCorrect,
+      explanation: review.explanation,
+      autoAskNonce: Date.now()
+    });
+    setIsChatbotOpen(true);
+  }, [setActiveQuizState, setIsChatbotOpen]);
   const [book, setBook] = useState<PracticeModule>();
   const [error, setError] = useState(false);
   const [attempts, setAttempts] = useState(() => readAttempts(storageKey));
@@ -34,8 +74,11 @@ function PracticeLauncher({ owner, storageKey, cityId }: { owner: string; storag
     if (!open) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = previous; };
-  }, [open]);
+    return () => {
+      document.body.style.overflow = previous;
+      setActiveQuizState(null);
+    };
+  }, [open, setActiveQuizState]);
 
   useEffect(() => {
     if (!storageKey) return;
@@ -109,7 +152,8 @@ function PracticeLauncher({ owner, storageKey, cityId }: { owner: string; storag
           </header>
           {saveFailed && <p role="alert">Couldn’t save your answers on this device.</p>}
           {error ? <p role="alert">Couldn’t open practice. <button onClick={() => window.location.reload()}>Reload page</button></p>
-            : book ? <book.PracticeBook owner={owner} cityId={cityId} attempts={attempts} onAnswer={answer} />
+            : book ? <book.PracticeBook owner={owner} cityId={cityId} attempts={attempts} onAnswer={answer}
+                onReviewChange={handleReviewChange} onAskCamino={handleAskCamino} />
             : <p role="status">Opening your practice book…</p>}
         </div>
       </div>, document.body)}

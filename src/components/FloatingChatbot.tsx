@@ -98,6 +98,8 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lastAutoAskNonceRef = useRef<number | undefined>(undefined);
+  const handleSendMessageRef = useRef<(customText?: string) => Promise<void>>(async () => {});
 
   // Clear any legacy stored chat history and reset when chat is closed
   useEffect(() => {
@@ -245,6 +247,18 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
     };
   }, [isDragging]);
 
+  // Automatically ask Camino why an answer was wrong when triggered from the feedback button.
+  useEffect(() => {
+    const nonce = activeQuizState?.autoAskNonce;
+    if (!isOpen || isLocked || !nonce || !activeQuizState?.isAnswered || activeQuizState.isCorrect) return;
+    if (lastAutoAskNonceRef.current === nonce) return;
+    lastAutoAskNonceRef.current = nonce;
+    const wrongText = activeQuizState.submittedAnswer ? ` "${activeQuizState.submittedAnswer}"` : '';
+    void handleSendMessageRef.current(
+      `Why is my answer${wrongText} wrong? What is the correct answer and which Spanish rule explains it?`
+    );
+  }, [isOpen, isLocked, activeQuizState?.autoAskNonce, activeQuizState?.isAnswered, activeQuizState?.isCorrect, activeQuizState?.submittedAnswer]);
+
   // Screen exclusion rule: Never render on landing page / auth screen (evaluated after all hooks)
   if (currentScreen === 'welcome' || currentScreen === 'auth' || !currentUserEmail) {
     return null;
@@ -296,6 +310,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
     if (isQuizActive && isQuizAnswered && activeQuizState) {
       context.questionPrompt = activeQuizState.questionPrompt;
       context.submittedAnswer = activeQuizState.submittedAnswer;
+      context.correctAnswer = activeQuizState.correctAnswer;
       context.isCorrect = activeQuizState.isCorrect;
       context.explanation = activeQuizState.explanation;
     }
@@ -339,6 +354,8 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
       }
     }
   };
+
+  handleSendMessageRef.current = handleSendMessage;
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -604,29 +621,55 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
               {/* Quick suggestion chips (Contextual) */}
               <div className="px-3 py-1.5 bg-[#F2ECE1] border-t border-[#E6DAC8] flex items-center space-x-1.5 overflow-x-auto text-[11px] no-scrollbar">
                 {isQuizActive && isQuizAnswered ? (
-                  <>
-                    <button
-                      disabled={isLocked || isLoading}
-                      onClick={() => handleSendMessage('¿Por qué es correcta o incorrecta mi respuesta?')}
-                      className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
-                    >
-                      ¿Por qué mi respuesta?
-                    </button>
-                    <button
-                      disabled={isLocked || isLoading}
-                      onClick={() => handleSendMessage('Explícame la regla gramatical de esta pregunta')}
-                      className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
-                    >
-                      Explica la regla
-                    </button>
-                    <button
-                      disabled={isLocked || isLoading}
-                      onClick={() => handleSendMessage('Dame otro ejemplo similar')}
-                      className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
-                    >
-                      Otro ejemplo
-                    </button>
-                  </>
+                  activeQuizState?.isCorrect === false ? (
+                    <>
+                      <button
+                        disabled={isLocked || isLoading}
+                        onClick={() => handleSendMessage('Why is my answer wrong? What is the correct answer and which Spanish rule explains it?')}
+                        className="px-2.5 py-1 rounded-full bg-white hover:bg-orange-50 border border-orange-300 text-[#A33408] font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
+                      >
+                        Why is it wrong?
+                      </button>
+                      <button
+                        disabled={isLocked || isLoading}
+                        onClick={() => handleSendMessage('Explain the Spanish grammar rule for this question with a simple example.')}
+                        className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
+                      >
+                        Explain the rule
+                      </button>
+                      <button
+                        disabled={isLocked || isLoading}
+                        onClick={() => handleSendMessage('Give me another similar A1 Spanish example.')}
+                        className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
+                      >
+                        Another example
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        disabled={isLocked || isLoading}
+                        onClick={() => handleSendMessage('¿Por qué es correcta o incorrecta mi respuesta?')}
+                        className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
+                      >
+                        ¿Por qué mi respuesta?
+                      </button>
+                      <button
+                        disabled={isLocked || isLoading}
+                        onClick={() => handleSendMessage('Explícame la regla gramatical de esta pregunta')}
+                        className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
+                      >
+                        Explica la regla
+                      </button>
+                      <button
+                        disabled={isLocked || isLoading}
+                        onClick={() => handleSendMessage('Dame otro ejemplo similar')}
+                        className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
+                      >
+                        Otro ejemplo
+                      </button>
+                    </>
+                  )
                 ) : (
                   <>
                     <button

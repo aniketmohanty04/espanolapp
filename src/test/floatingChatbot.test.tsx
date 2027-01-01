@@ -274,4 +274,61 @@ describe('Floating AI Chatbot (Camino) Verification', () => {
     expect(html).toContain('font-bold text-[#8B2500]');
     expect(html).toContain('Rule:');
   });
+
+  it('keeps exam practice backdrop below FloatingChatbot, offers Ask Camino why on wrong answers, and explains wrong vs right with rules', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const css = fs.readFileSync(path.join(process.cwd(), 'src/components/examPractice.css'), 'utf8');
+    const zMatch = css.match(/\.exam-shade\s*\{[^}]*z-index:\s*(\d+)/);
+    expect(zMatch).not.toBeNull();
+    expect(Number(zMatch![1])).toBeLessThan(70);
+
+    const { askCaminoGemini } = await import('../services/geminiService');
+    const reply = await askCaminoGemini(
+      'Why is my answer wrong? What is the correct answer and which Spanish rule explains it?',
+      {
+        questionPrompt: '¿Qué día es pasado mañana si hoy es lunes?',
+        submittedAnswer: 'El viernes.',
+        correctAnswer: 'Pasado mañana es miércoles.',
+        isCorrect: false,
+        explanation: 'Pasado mañana means the day after tomorrow: Monday -> Tuesday -> Wednesday.'
+      }
+    );
+    expect(reply.text).toContain('El viernes.');
+    expect(reply.text).toContain('Pasado mañana es miércoles.');
+    expect(reply.text).toContain('day after tomorrow');
+    expect(reply.correctionNotice).toContain('El viernes.');
+    expect(reply.correctionNotice).toContain('Pasado mañana es miércoles.');
+
+    const { PracticeBook } = await import('../components/PracticeBook');
+    const { questionsFor } = await import('../data/spanishPractice/bank');
+    const all = questionsFor();
+    const first = all[0];
+    const wrongChoice = (first.correct + 1) % first.choices.length;
+    const allWrong = Object.fromEntries(
+      all.map(q => [q.id, { choice: (q.correct + 1) % q.choices.length, right: false, count: 1 }])
+    );
+    const wrongHtml = renderToString(
+      <PracticeBook
+        owner="tester@aventura.es"
+        attempts={{ ...allWrong, [first.id]: { choice: wrongChoice, right: false, count: 1 } }}
+        onAnswer={() => {}}
+        onAskCamino={() => {}}
+      />
+    );
+    expect(wrongHtml).toContain('Ask Camino why');
+
+    const allRight = Object.fromEntries(
+      all.map(q => [q.id, { choice: q.correct, right: true, count: 1 }])
+    );
+    const rightHtml = renderToString(
+      <PracticeBook
+        owner="tester@aventura.es"
+        attempts={allRight}
+        onAnswer={() => {}}
+        onAskCamino={() => {}}
+      />
+    );
+    expect(rightHtml).not.toContain('Ask Camino why');
+  });
 });
