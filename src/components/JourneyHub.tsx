@@ -96,6 +96,71 @@ const CITY_STEPPER_SUBTITLES: Record<string, string> = {
   santiago: 'The final pilgrim path'
 };
 
+// Native lazy loading can fetch several screens of a horizontal list at once.
+// Keep one extra card ready on each side and retain images once seen.
+function CityPhoto({ photo, rail }: {
+  photo: string;
+  rail: React.RefObject<HTMLDivElement | null>;
+}) {
+  const image = useRef<HTMLImageElement>(null);
+  const [nearby, setNearby] = useState(() => typeof IntersectionObserver === 'undefined');
+
+  useEffect(() => {
+    if (nearby || !image.current) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setNearby(true);
+    }, { root: rail.current, rootMargin: '0px 300px' });
+    observer.observe(image.current);
+    return () => observer.disconnect();
+  }, [nearby, rail]);
+
+  return (
+    <img ref={image} className="trip-photo"
+      src={nearby ? photo + '&w=320&h=180' : undefined}
+      srcSet={nearby ? `${photo}&w=320&h=180 320w, ${photo}&w=576&h=324 576w` : undefined}
+      sizes="(max-width: 639px) 252px, 284px" width={284} height={160}
+      alt="" loading="lazy" decoding="async" fetchPriority="low"
+      onError={event => { event.currentTarget.hidden = true; }} />
+  );
+}
+
+// Keep edits local so typing doesn't redraw the full city list and chat history.
+function CaminoComposer({ quizLocked, isCaminoLoading, onSend }: {
+  quizLocked?: boolean;
+  isCaminoLoading: boolean;
+  onSend: (text: string) => void;
+}) {
+  const [chatInput, setChatInput] = useState('');
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (quizLocked || isCaminoLoading || !chatInput.trim()) return;
+        onSend(chatInput);
+        setChatInput('');
+      }}
+      className="flex items-center space-x-2 mt-1"
+    >
+      <input
+        type="text"
+        value={chatInput} aria-label="Ask Camino" maxLength={500}
+        disabled={quizLocked} readOnly={isCaminoLoading}
+        onChange={(e) => setChatInput(e.target.value)}
+        placeholder={isCaminoLoading ? "Camino está respondiendo..." : "Ask Camino about Spanish, grammar or Spain..."}
+        className="min-w-0 grow px-4 py-3 rounded-full bg-[#FAF7F2] border border-[#E0D5C7] text-xs sm:text-sm text-[#24140E] placeholder-[#9E8E81] focus:outline-none focus:border-[#E05615] transition-colors disabled:opacity-60"
+      />
+      <button
+        type="submit"
+        disabled={quizLocked || isCaminoLoading || !chatInput.trim()}
+        className="w-10 h-10 rounded-full bg-[#24140E] hover:bg-[#3D251A] disabled:opacity-40 text-white flex items-center justify-center transition-transform hover:scale-105 active:scale-95 shrink-0 shadow-sm"
+        title="Enviar" aria-label="Send message"
+      >
+        <Send className="w-4 h-4 ml-0.5" />
+      </button>
+    </form>
+  );
+}
+
 export const JourneyHub: React.FC<JourneyHubProps> = ({
   onOpenMap,
   onSelectCityPath,
@@ -135,7 +200,6 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
       source: 'gemini'
     }
   ]);
-  const [chatInput, setChatInput] = useState<string>('');
   const [isCaminoLoading, setIsCaminoLoading] = useState<boolean>(false);
   const sending = useRef(false);
   const chatScrollRef = useRef<HTMLDivElement>(null);
@@ -207,8 +271,8 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
   };
 
   // Camino AI Responses
-  const handleSendChat = async (customText?: string) => {
-    const textToSend = (customText ?? chatInput).trim().slice(0, 500);
+  const handleSendChat = async (text = '') => {
+    const textToSend = text.trim().slice(0, 500);
     if (!textToSend || sending.current || quizLocked) return;
     sending.current = true;
 
@@ -219,7 +283,6 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
     };
 
     setMessages(prev => [...prev, userMsg]);
-    if (!customText) setChatInput('');
     setIsCaminoLoading(true);
 
     const chatHistory = caminoHistory(messages);
@@ -589,11 +652,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                     <button type="button" className="trip-select"
                       aria-label={isSelected && isUnlocked ? `Open ${city.name}` : `Preview ${city.name}`}
                       aria-pressed={isSelected} />
-                    <img className="trip-photo" src={photo + '&w=320&h=180'}
-                      srcSet={`${photo}&w=320&h=180 320w, ${photo}&w=576&h=324 576w`}
-                      sizes="(max-width: 639px) 252px, 284px" width={284} height={160}
-                      alt="" loading="lazy" decoding="async" fetchPriority="low"
-                      onError={event => { event.currentTarget.hidden = true; }} />
+                    <CityPhoto photo={photo} rail={stepperRef} />
                     <div className="trip-shade" />
                     {/* Top Row: City Number Badge + Module Indicator + Status Icon */}
                     <div className="flex items-center justify-between">
@@ -1346,31 +1405,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                 </button>
               </div>
 
-              {/* Chat Input Bar */}
-              <form 
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleSendChat();
-                }}
-                className="flex items-center space-x-2 mt-1"
-              >
-                <input
-                  type="text"
-                  value={chatInput} aria-label="Ask Camino" maxLength={500}
-                  disabled={quizLocked} readOnly={isCaminoLoading}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  placeholder={isCaminoLoading ? "Camino está respondiendo..." : "Ask Camino about Spanish, grammar or Spain..."}
-                  className="min-w-0 grow px-4 py-3 rounded-full bg-[#FAF7F2] border border-[#E0D5C7] text-xs sm:text-sm text-[#24140E] placeholder-[#9E8E81] focus:outline-none focus:border-[#E05615] transition-colors disabled:opacity-60"
-                />
-                <button
-                  type="submit"
-                  disabled={quizLocked || isCaminoLoading || !chatInput.trim()}
-                  className="w-10 h-10 rounded-full bg-[#24140E] hover:bg-[#3D251A] disabled:opacity-40 text-white flex items-center justify-center transition-transform hover:scale-105 active:scale-95 shrink-0 shadow-sm"
-                  title="Enviar" aria-label="Send message"
-                >
-                  <Send className="w-4 h-4 ml-0.5" />
-                </button>
-              </form>
+              <CaminoComposer quizLocked={quizLocked} isCaminoLoading={isCaminoLoading} onSend={handleSendChat} />
             </div>
           </div>
         </div>

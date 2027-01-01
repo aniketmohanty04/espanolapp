@@ -9,9 +9,15 @@ const cities = [
 
 export function Postcards({ spanish = false, start = 0 }: { spanish?: boolean; start?: number }) {
   const [index, setIndex] = useState(start);
+  const [shown, setShown] = useState(start);
+  const [loaded, setLoaded] = useState<number[]>([]);
   const touch = useRef<{ x: number; y: number } | null>(null);
-  const move = (step: number) => setIndex(i => (i + step + cities.length) % cities.length);
-  const city = cities[index];
+  const select = (next: number) => {
+    setIndex(next);
+    if (loaded.includes(next)) setShown(next);
+  };
+  const move = (step: number) => select((index + step + cities.length) % cities.length);
+  const city = cities[shown];
 
   return (
     <section
@@ -33,9 +39,15 @@ export function Postcards({ spanish = false, start = 0 }: { spanish?: boolean; s
         touch.current = null;
       }}
     >
-      {cities.map((item, i) => (
-        <img key={item.name} className={i === index ? 'shown' : ''} src={item.image}
-          alt="" draggable={false} fetchPriority={i === start ? 'high' : 'low'} />
+      {/* Keep the current art visible until a requested slide loads. Reuse it on later visits. */}
+      {cities.map((item, i) => (i === index || i === shown || loaded.includes(i)) && (
+        <img key={item.name} className={i === shown ? 'shown' : ''} src={item.image}
+          alt="" draggable={false} fetchPriority={i === index ? 'high' : 'low'}
+          onLoad={() => {
+            setLoaded(previous => previous.includes(i) ? previous : [...previous, i]);
+            if (i === index) setShown(i);
+          }}
+          onError={() => { if (i === index) setIndex(shown); }} />
       ))}
       <div className="postcard-strip">
         <span className="postcard-caption" lang="es" translate="no" aria-live="polite" aria-atomic="true">
@@ -44,8 +56,8 @@ export function Postcards({ spanish = false, start = 0 }: { spanish?: boolean; s
         </span>
         <div className="postcard-dots">
           {cities.map((item, i) => (
-            <button key={item.name} type="button" aria-label={item.name} aria-pressed={i === index}
-              onClick={() => setIndex(i)} />
+            <button key={item.name} type="button" aria-label={item.name} aria-pressed={i === shown}
+              onClick={() => select(i)} />
           ))}
         </div>
         <div className="postcard-arrows">
