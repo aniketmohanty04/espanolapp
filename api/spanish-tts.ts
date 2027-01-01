@@ -5,7 +5,6 @@
 import { applyAdminCors, checkActionRateLimitDb, extractTokenFromRequest, verifyAdminToken } from './admin/requireAdmin.js';
 import { extractPlayerSession, getClientIp, getSupabaseServerEnv } from './player.js';
 
-declare const Buffer: any;
 declare const process: any;
 
 const TTS_MAX_PER_IP = 40;
@@ -125,6 +124,8 @@ export default async function handler(req: any, res: any) {
     const googleTtsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${locale}&client=tw-ob&q=${encodeURIComponent(cleanedText)}`;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 7000);
+    const onClose = () => controller.abort();
+    res.once('close', onClose);
 
     try {
       const upstreamRes = await fetch(googleTtsUrl, {
@@ -135,20 +136,36 @@ export default async function handler(req: any, res: any) {
         }
       });
 
-      if (!upstreamRes.ok) {
+      if (!upstreamRes.ok || !upstreamRes.body) {
         throw new Error(`Upstream TTS status ${upstreamRes.status}`);
       }
 
-      const buffer = await upstreamRes.arrayBuffer();
-
+      // Start playback as soon as audio arrives. Wait for the first bytes
+      // before sending success so an empty response can still return 502.
+      const reader = upstreamRes.body.getReader();
+      const first = await reader.read();
+      if (first.done) throw new Error('No speech audio received');
       res.statusCode = 200;
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
-      res.end(Buffer.from(buffer));
+      res.write(first.value);
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        res.write(chunk.value);
+      }
+      res.end();
     } finally {
+      res.off('close', onClose);
       clearTimeout(timeoutId);
     }
   } catch {
+    if (res.destroyed) return;
+    if (res.headersSent) {
+      // Never append JSON to a partial MP3 or cache it as a finished file.
+      res.destroy();
+      return;
+    }
     res.statusCode = 502;
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ error: 'Failed to synthesize Spanish speech' }));

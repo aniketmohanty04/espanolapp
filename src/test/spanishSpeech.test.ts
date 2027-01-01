@@ -190,6 +190,55 @@ describe('Spanish Speech Service & Text Sanitization', () => {
       expect(onEnd).not.toHaveBeenCalled();
     });
 
+    it('prepares only the next part during playback and releases it after use', async () => {
+      const audio = {
+        src: '', setAttribute: vi.fn(), play: vi.fn(), pause: vi.fn(),
+        onplaying: vi.fn(), onended: vi.fn()
+      };
+      vi.stubGlobal('document', { createElement: () => audio });
+      vi.stubGlobal('Audio', class {});
+      const fetchNext = vi.fn(async () => new Response('sample', { headers: { 'Content-Type': 'audio/mpeg' } }));
+      vi.stubGlobal('fetch', fetchNext);
+      const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sample');
+      const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      try {
+        const onEnd = vi.fn();
+        speakSpanish('Una frase corta. '.repeat(10) + 'Último ejemplo.', { readFullReply: true, onEnd });
+        expect(fetchNext).not.toHaveBeenCalled();
+        audio.onplaying();
+        await vi.runAllTimersAsync();
+        expect(fetchNext).toHaveBeenCalledTimes(1);
+        audio.onended();
+        expect(audio.src).toBe('blob:sample');
+        expect(onEnd).not.toHaveBeenCalled();
+        audio.onplaying();
+        audio.onended();
+        expect(fetchNext).toHaveBeenCalledTimes(1);
+        expect(revoke).toHaveBeenCalledWith('blob:sample');
+        expect(onEnd).toHaveBeenCalledTimes(1);
+      } finally {
+        create.mockRestore();
+        revoke.mockRestore();
+      }
+    });
+
+    it('cancels an in-flight next section when the learner presses Stop', () => {
+      const audio = {
+        src: '', setAttribute: vi.fn(), play: vi.fn(), pause: vi.fn(), onplaying: vi.fn()
+      };
+      vi.stubGlobal('document', { createElement: () => audio });
+      vi.stubGlobal('Audio', class {});
+      const request = vi.fn((_url: string, _opts: RequestInit) => Promise.resolve(new Response(null)));
+      vi.stubGlobal('fetch', request);
+      speakSpanish('Hay otro ejemplo. '.repeat(24), { readFullReply: true, lang: 'es-MX' });
+      audio.onplaying();
+      const [url, options] = request.mock.calls[0];
+      expect(url).toContain('lang=es-MX');
+      expect(options.signal?.aborted).toBe(false);
+      stopSpanishSpeech();
+      expect(options.signal?.aborted).toBe(true);
+    });
+
     it('selects the authentic Spanish voice over the default English system voice', () => {
       const voice = getBestSpanishVoice();
       expect(voice).toBeDefined();

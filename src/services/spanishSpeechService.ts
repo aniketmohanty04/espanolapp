@@ -310,6 +310,7 @@ export function getSpanishAudioUrl(text: string, lang: string = 'es-ES'): string
 // Keep active reference to prevent Chromium garbage collection from abruptly cutting speech
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let activeAudio: HTMLAudioElement | null = null;
+let releaseReplyAudio: (() => void) | null = null;
 let speechTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
 if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -408,16 +409,18 @@ function speakViaSpeechSynthesis(
   }
 }
 
-/**
- * Plays authentic native Spanish audio using direct audio streaming.
- * Tries direct Google Translate TTS (with no-referrer), same-origin proxy, and mirrors.
- */
+function speechEndpoint(text: string, lang: string): string {
+  const locale = lang.toLowerCase().startsWith('es-mx') ? 'es-MX' : 'es-ES';
+  return `/api/spanish-tts?text=${encodeURIComponent(text)}&lang=${locale}`;
+}
+
 function playNativeAudioStream(
   audio: HTMLAudioElement,
   cleaned: string,
   lang: string,
   options: SpeakSpanishOptions,
-  spanishVoice: SpeechSynthesisVoice | null
+  spanishVoice: SpeechSynthesisVoice | null,
+  preparedUrl?: string
 ): boolean {
   const tl = lang.toLowerCase().startsWith('es-mx') ? 'es-MX' : 'es-ES';
   const encoded = encodeURIComponent(cleaned);
@@ -427,7 +430,8 @@ function playNativeAudioStream(
   // 2. Direct Google Translate TTS with no-referrer
   // 3. Alternative global mirror
   const candidateUrls = [
-    `/api/spanish-tts?text=${encoded}&lang=${tl}`,
+    ...(preparedUrl ? [preparedUrl] : []),
+    speechEndpoint(cleaned, lang),
     `https://translate.google.com/translate_tts?ie=UTF-8&tl=${tl}&client=tw-ob&q=${encoded}`,
     `https://translate.google.com.hk/translate_tts?ie=UTF-8&tl=${tl}&client=tw-ob&q=${encoded}`
   ];
@@ -502,19 +506,57 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
   const audio = shouldUseNativeAudio && typeof document !== 'undefined'
     ? document.createElement('audio') : null;
   audio?.setAttribute('referrerpolicy', 'no-referrer');
-  function playChunk(index: number): boolean {
+  function playChunk(index: number, prepared?: Blob): boolean {
+    if (!audio || chunks.length === 1) {
+      if (audio) return playNativeAudioStream(audio, chunks[index], lang, options, spanishVoice);
+      return Boolean(spanishVoice) && speakViaSpeechSynthesis(chunks[index], {
+        ...options,
+        onStart: index === 0 ? options.onStart : undefined,
+        onEnd: index + 1 === chunks.length ? options.onEnd : () => { playChunk(index + 1); }
+      }, spanishVoice);
+    }
+
+    // Only prepare the next part once the learner is actually listening.
+    // Keep the same media element for mobile autoplay restrictions.
+    const url = prepared ? URL.createObjectURL(prepared) : undefined;
+    const controller = new AbortController();
+    const next = chunks[index + 1];
+    let ready: Blob | undefined;
+    audio.onplaying = () => {
+      audio.onplaying = null;
+      if (!next || controller.signal.aborted) return;
+      void fetch(speechEndpoint(next, lang), { signal: controller.signal })
+        .then(res => res.ok && res.headers.get('content-type')?.startsWith('audio/') ? res.blob() : null)
+        .then(blob => { if (blob?.size && !controller.signal.aborted) ready = blob; })
+        .catch(() => { /* Normal playback will retry if preparation failed. */ });
+    };
+    const release = () => {
+      controller.abort();
+      audio.onplaying = null;
+      if (url) URL.revokeObjectURL(url);
+      releaseReplyAudio = null;
+    };
+    releaseReplyAudio = release;
     const handlers = {
       ...options,
       onStart: index === 0 ? options.onStart : undefined,
-      onEnd: index + 1 === chunks.length ? options.onEnd : () => { playChunk(index + 1); }
+      onEnd: () => {
+        release();
+        if (next) playChunk(index + 1, ready);
+        else options.onEnd?.();
+      },
+      onError: (error?: unknown) => {
+        release();
+        options.onError?.(error);
+      }
     };
-    if (audio) return playNativeAudioStream(audio, chunks[index], lang, handlers, spanishVoice);
-    return Boolean(spanishVoice) && speakViaSpeechSynthesis(chunks[index], handlers, spanishVoice);
+    return playNativeAudioStream(audio, chunks[index], lang, handlers, spanishVoice, url);
   }
   return playChunk(0);
 }
 
 export function stopSpanishSpeech(): void {
+  releaseReplyAudio?.();
   if (activeAudio) {
     const audio = activeAudio;
     activeAudio = null;
