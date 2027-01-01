@@ -31,22 +31,34 @@ function PracticeLauncher({ owner, storageKey, cityId }: { owner: string; storag
       setActiveQuizState(null);
       return;
     }
-    setActiveQuizState({
-      isActive: true,
-      isAnswered: true,
-      cityId: review.cityId,
-      cityName: review.cityName,
-      levelTitle: 'Spanish I practice',
-      syllabusTopic: review.syllabusTopic,
-      questionPrompt: review.questionPrompt,
-      submittedAnswer: review.submittedAnswer,
-      correctAnswer: review.correctAnswer,
-      isCorrect: review.isCorrect,
-      explanation: review.explanation
-    });
+    setActiveQuizState(
+      review.isAnswered
+        ? {
+            isActive: true,
+            isAnswered: true,
+            cityId: review.cityId,
+            cityName: review.cityName,
+            levelTitle: 'Spanish I practice',
+            syllabusTopic: review.syllabusTopic,
+            questionPrompt: review.questionPrompt,
+            submittedAnswer: review.submittedAnswer,
+            correctAnswer: review.correctAnswer,
+            isCorrect: review.isCorrect,
+            explanation: review.explanation
+          }
+        : {
+            isActive: true,
+            isAnswered: false,
+            cityId: review.cityId,
+            cityName: review.cityName,
+            levelTitle: 'Spanish I practice',
+            syllabusTopic: review.syllabusTopic
+          }
+    );
   }, [setActiveQuizState]);
 
   const handleAskCamino = useCallback((review: PracticeReviewContext) => {
+    if (!review.isAnswered) return;
     setActiveQuizState({
       isActive: true,
       isAnswered: true,

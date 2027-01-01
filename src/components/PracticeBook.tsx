@@ -94,14 +94,15 @@ function QuestionCard({ item, answer, onAnswer, onAskCamino }: {
 }
 
 export interface PracticeReviewContext {
+  isAnswered: boolean;
   cityId: string;
   cityName?: string;
   syllabusTopic: string;
-  questionPrompt: string;
-  submittedAnswer: string;
-  correctAnswer: string;
-  isCorrect: boolean;
-  explanation: string;
+  questionPrompt?: string;
+  submittedAnswer?: string;
+  correctAnswer?: string;
+  isCorrect?: boolean;
+  explanation?: string;
 }
 
 interface PracticeProps {
@@ -132,20 +133,30 @@ export function PracticeBook({ owner, cityId, attempts, onAnswer, onReviewChange
   const item = visible[position];
   const currentChoice = !writing && item && 'correct' in item ? attempts[item.id]?.choice : undefined;
   const currentReview: PracticeReviewContext | null =
-    !writing && item && 'correct' in item && currentChoice !== undefined
-      ? {
-          cityId: cityId || item.city,
-          cityName: cityNames.get(cityId || item.city),
-          syllabusTopic: topics.get(item.topic) || item.skill,
-          questionPrompt: [item.passage ? readingTexts[item.passage] : '', item.prompt].filter(Boolean).join('\n\n'),
-          submittedAnswer: item.choices[currentChoice],
-          correctAnswer: item.choices[item.correct],
-          isCorrect: currentChoice === item.correct,
-          explanation: item.tip || `Correct answer: ${item.choices[item.correct]}`
-        }
+    !writing && item && 'correct' in item
+      ? currentChoice !== undefined
+        ? {
+            isAnswered: true,
+            cityId: cityId || item.city,
+            cityName: cityNames.get(cityId || item.city),
+            syllabusTopic: topics.get(item.topic) || item.skill,
+            questionPrompt: [item.passage ? readingTexts[item.passage] : '', item.prompt].filter(Boolean).join('\n\n'),
+            submittedAnswer: item.choices[currentChoice],
+            correctAnswer: item.choices[item.correct],
+            isCorrect: currentChoice === item.correct,
+            explanation: item.tip || `Correct answer: ${item.choices[item.correct]}`
+          }
+        : {
+            isAnswered: false,
+            cityId: cityId || item.city,
+            cityName: cityNames.get(cityId || item.city),
+            syllabusTopic: topics.get(item.topic) || item.skill
+          }
       : null;
   const reviewKey = currentReview
-    ? `${item.id}:${currentChoice}:${currentReview.isCorrect}`
+    ? currentReview.isAnswered
+      ? `${item.id}:${currentChoice}:${currentReview.isCorrect}`
+      : `${item.id}:unanswered`
     : '';
   const currentReviewRef = useRef(currentReview);
   currentReviewRef.current = currentReview;
@@ -219,7 +230,7 @@ export function PracticeBook({ owner, cityId, attempts, onAnswer, onReviewChange
       {'category' in item ? <WritingDesk key={item.id} task={item} owner={owner} /> :
         <QuestionCard key={item.id} item={item} answer={attempts[item.id]?.choice}
           onAnswer={value => onAnswer([item.id], value, item.correct)}
-          onAskCamino={onAskCamino && currentReview ? () => onAskCamino(currentReview) : undefined} />}
+          onAskCamino={onAskCamino && currentReview?.isAnswered ? () => onAskCamino(currentReview) : undefined} />}
       {!writing && answered === set.length && <div className="exam-result" role="status">
         <strong>Set complete · {correct} / {set.length} correct</strong>
         {missed.length > 0 && <button type="button" onClick={retryMissed}>
