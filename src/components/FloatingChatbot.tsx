@@ -399,10 +399,10 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
       {showLockedToast && (
         <div 
           data-testid="locked-toast"
-          className="fixed bottom-24 right-5 sm:bottom-24 sm:right-6 z-[90] bg-[#24140E] text-white px-4 py-2.5 rounded-2xl shadow-2xl border border-amber-500/40 text-xs sm:text-sm font-semibold flex items-center space-x-2 animate-bounce"
+          className="fixed bottom-24 right-5 sm:bottom-24 sm:right-6 z-[90] max-w-[min(92vw,34rem)] bg-[#24140E] text-white px-4 py-2.5 rounded-2xl shadow-2xl border border-amber-500/40 text-xs sm:text-sm font-semibold flex items-center space-x-2 animate-bounce leading-snug"
         >
           <Lock className="w-4 h-4 text-amber-400 shrink-0" />
-          <span>🔒 Consulta al tutor bloqueada durante la pregunta activa. ¡Responde primero!</span>
+          <span>Tutor locked during this question — answer first! · Consulta al tutor bloqueada. ¡Responde primero!</span>
         </div>
       )}
 
@@ -709,8 +709,8 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                   onKeyDown={handleKeyDown}
                   placeholder={
                     isLocked 
-                      ? '🔒 Responde la pregunta para consultar...' 
-                      : 'Pregunta sobre vocabulario o gramática...'
+                      ? 'Answer first to ask Camino... / Responde primero...' 
+                      : 'Ask about vocabulary or grammar... / Pregunta sobre español...'
                   }
                   className="min-w-0 flex-1 bg-[#FAF7F2] border border-[#E0D5C7] rounded-xl px-3 py-2 text-xs sm:text-sm text-[#24140E] placeholder:text-[#94877D] focus:outline-hidden focus:border-[#E05615] focus:ring-1 focus:ring-[#E05615] disabled:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-400"
                 />
@@ -719,7 +719,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                   disabled={isLocked || isLoading || !inputValue.trim()}
                   onClick={() => handleSendMessage()}
                   className="p-2.5 rounded-xl bg-gradient-to-r from-[#C2410C] to-[#E05615] hover:from-[#A33408] hover:to-[#C2410C] text-white shadow-md disabled:opacity-40 disabled:cursor-not-allowed transition hover:scale-105 active:scale-95 cursor-pointer shrink-0"
-                  title={isLocked ? 'Bloqueado durante pregunta activa' : 'Enviar mensaje'}
+                  title={isLocked ? 'Locked during active question · Bloqueado durante la pregunta' : 'Send message · Enviar mensaje'}
                 >
                   <Send className="w-4 h-4" />
                 </button>
@@ -736,11 +736,11 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
             ? 'bottom-5 right-5 sm:bottom-6 sm:right-6'
             : 'bottom-6 right-6 sm:bottom-8 sm:right-8'
         }`}
-        title={isLocked ? '🔒 Consulta al tutor bloqueada durante la pregunta activa' : 'Pregunta al tutor Camino (IA)'}
+        title={isLocked ? 'Tutor locked during this question — answer first · Consulta al tutor bloqueada' : 'Ask Camino AI · Pregunta al tutor Camino (IA)'}
       >
         <button
           data-testid="floating-chatbot-btn"
-          aria-label={isLocked ? 'Tutor bloqueado' : 'Pregunta al tutor Camino'}
+          aria-label={isLocked ? 'Tutor locked / Tutor bloqueado' : 'Ask Camino / Pregunta al tutor Camino'}
           aria-disabled={isLocked}
           onClick={handleIconClick}
           className={`relative group p-3.5 sm:p-4 rounded-full shadow-2xl transition-all duration-300 transform cursor-pointer ${
@@ -780,7 +780,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
 
           {/* Hover Tooltip */}
           <div className="absolute right-full mr-3 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center px-3 py-1.5 bg-[#24140E] text-white text-xs font-bold rounded-xl shadow-xl whitespace-nowrap pointer-events-none border border-amber-500/30 animate-fadeIn">
-            <span>{isLocked ? '🔒 Tutor bloqueado en pregunta' : 'Pregunta al tutor Camino (IA)'}</span>
+            <span>{isLocked ? 'Tutor locked — answer first · Tutor bloqueado' : 'Ask Camino AI · Pregunta a Camino (IA)'}</span>
             <span className="absolute left-full top-1/2 -translate-y-1/2 border-4 border-transparent border-l-[#24140E]" />
           </div>
         </button>
