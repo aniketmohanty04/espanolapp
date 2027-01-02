@@ -6,7 +6,7 @@ import { useGame } from '../context/GameContext';
 import { ALL_CITIES, getCityById } from '../data/citiesCore';
 import { formatTeacherText } from '../utils/formatTeacherText';
 import { getSpanishCardHeading } from '../utils/caminoCardHeading';
-import { speakSpanish as speakSpanishNative, stopSpanishSpeech } from '../services/spanishSpeechService';
+import { CaminoListenButton } from './CaminoListenButton';
 import { 
   Compass, 
   MapPin, 
@@ -26,7 +26,6 @@ import {
   Settings, 
   User,
   Heart,
-  Volume2,
   RotateCcw,
   AlertCircle
 } from 'lucide-react';
@@ -338,24 +337,6 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
       setIsCaminoLoading(false);
     }
   };
-
-  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
-
-  const handleSpeak = (id: string, text: string) => {
-    if (speakingMessageId === id) {
-      stopSpanishSpeech();
-      setSpeakingMessageId(null);
-      return;
-    }
-    setSpeakingMessageId(id);
-    const started = speakSpanishNative(text, {
-      readFullReply: true,
-      onEnd: () => setSpeakingMessageId(null),
-      onError: () => setSpeakingMessageId(null)
-    });
-    if (!started) setSpeakingMessageId(null);
-  };
-
 
   return (
     <div className="min-h-screen bg-[#FAF7F2] text-[#24140E] font-sans selection:bg-[#E05615] selection:text-white pb-16">
@@ -1223,19 +1204,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                               })()}
                             </span>
 
-                            <button
-                              type="button"
-                              onClick={() => handleSpeak(msg.id, msg.spanishText!)}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition-all shadow-2xs cursor-pointer ${
-                                speakingMessageId === msg.id
-                                  ? 'bg-[#E05615] text-white ring-2 ring-orange-300 scale-105 shadow-md'
-                                  : 'bg-white hover:bg-orange-50 active:bg-orange-100 border border-orange-200 text-[#C9470C] hover:scale-105 active:scale-95'
-                              }`}
-                              title={speakingMessageId === msg.id ? 'Detener pronunciación' : 'Escuchar en español (Listen in Spanish)'}
-                            >
-                              <Volume2 className={`w-3.5 h-3.5 ${speakingMessageId === msg.id ? 'text-white animate-pulse' : 'text-[#E05615]'}`} />
-                              <span>{speakingMessageId === msg.id ? 'Reproduciendo...' : 'Escuchar'}</span>
-                            </button>
+                            <CaminoListenButton text={msg.spanishText} englishText={msg.englishText} />
                           </div>
 
                           {/* The Prominent Spanish Answer */}

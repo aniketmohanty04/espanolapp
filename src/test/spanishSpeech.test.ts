@@ -145,10 +145,80 @@ describe('Spanish Speech Service & Text Sanitization', () => {
       expect(mockSpeak.mock.calls[0][0].text).toBe(', Hola! Adiós. Tengo 15 años. Ejemplo: Qué tal?');
     });
 
+    it('reads all the Spanish words but skips embedded English glosses', () => {
+      speakSpanish('• Hablar (To speak)\n• Comer (To eat)\n• Vivir (To live)\n• Agua (Water)\n• Verbos en -ir (vivir)', {
+        readFullReply: true, englishText: 'To speak, to eat, to live, water'
+      });
+      vi.advanceTimersByTime(60);
+      expect(mockSpeak.mock.calls[0][0].text).toBe(', Hablar. Comer. Vivir. Agua. Verbos en ir, vivir.');
+    });
+
+    function stream() {
+      const audio = {
+        src: '', currentTime: 0, setAttribute: vi.fn(), play: vi.fn(), pause: vi.fn(),
+        onplaying: vi.fn(), onended: vi.fn(), onerror: vi.fn()
+      };
+      vi.stubGlobal('document', { createElement: () => audio });
+      return audio;
+    }
+
+    it('waits for actual playback and recovers a silent first request only once', () => {
+      const audio = stream();
+      const onStart = vi.fn(), onRetry = vi.fn(), onEnd = vi.fn();
+      speakSpanish('¿Dónde está la estación de tren?', { readFullReply: true, onStart, onRetry, onEnd });
+      const latePlay = audio.onplaying, lateEnd = audio.onended;
+      vi.advanceTimersByTime(3500);
+      expect(onRetry).toHaveBeenCalledOnce();
+      expect(audio.play).toHaveBeenCalledTimes(2);
+      latePlay();
+      lateEnd();
+      expect(onStart).not.toHaveBeenCalled();
+      expect(onEnd).not.toHaveBeenCalled();
+      audio.onplaying();
+      expect(onStart).toHaveBeenCalledOnce();
+      audio.currentTime = 3;
+      vi.advanceTimersByTime(3500);
+      audio.onended();
+      vi.advanceTimersByTime(10000);
+      expect(onEnd).toHaveBeenCalledOnce();
+      expect(audio.play).toHaveBeenCalledTimes(2);
+    });
+
+    it('offers another manual attempt after a bounded retry and cancels on Stop', () => {
+      const audio = stream();
+      const onError = vi.fn(), onCancel = vi.fn();
+      speakSpanish('Estación', { onError });
+      vi.advanceTimersByTime(15000);
+      expect(onError).toHaveBeenCalledOnce();
+      expect(audio.play).toHaveBeenCalledTimes(2);
+      speakSpanish('Hola', { onCancel });
+      stopSpanishSpeech();
+      vi.advanceTimersByTime(10000);
+      expect(onCancel).toHaveBeenCalledOnce();
+      expect(audio.play).toHaveBeenCalledTimes(3);
+    });
+
+    it('starts an installed matching voice locally and uses streaming if the voice stalls', () => {
+      const audio = stream();
+      mockGetVoices.mockReturnValue([
+        { name: 'Google Español', lang: 'es-ES', localService: false },
+        { name: 'Offline', lang: 'es-ES', localService: true }
+      ]);
+      speakSpanish('Hola');
+      vi.advanceTimersByTime(60);
+      expect(mockSpeak.mock.calls[0][0].voice.name).toBe('Offline');
+      expect(audio.play).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1500);
+      expect(audio.play).toHaveBeenCalledOnce();
+      expect(audio.src).toContain('lang=es-ES');
+      speakSpanish('Hola', { lang: 'es-MX' });
+      expect(audio.src).toContain('lang=es-MX');
+    });
+
     it('plays long replies in order, then ends once, with one media element', () => {
       const audio = {
         src: '', setAttribute: vi.fn(), play: vi.fn(), pause: vi.fn(),
-        onended: vi.fn(), onplay: vi.fn()
+        onended: vi.fn(), onplaying: vi.fn()
       };
       const createElement = vi.fn(() => audio);
       vi.stubGlobal('document', { createElement });
@@ -162,7 +232,7 @@ describe('Spanish Speech Service & Text Sanitization', () => {
         const part = new URL(audio.src, 'https://example.invalid').searchParams.get('text')!;
         expect(part.length).toBeLessThanOrEqual(180);
         parts.push(part);
-        audio.onplay();
+        audio.onplaying();
         audio.onended();
       }
       expect(parts.join(' ')).toBe(sentences.join(' '));
@@ -206,7 +276,8 @@ describe('Spanish Speech Service & Text Sanitization', () => {
         speakSpanish('Una frase corta. '.repeat(10) + 'Último ejemplo.', { readFullReply: true, onEnd });
         expect(fetchNext).not.toHaveBeenCalled();
         audio.onplaying();
-        await vi.runAllTimersAsync();
+        // Resolve the prefetch without advancing through the playback watchdog.
+        await vi.advanceTimersByTimeAsync(0);
         expect(fetchNext).toHaveBeenCalledTimes(1);
         audio.onended();
         expect(audio.src).toBe('blob:sample');

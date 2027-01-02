@@ -2,7 +2,7 @@ import { caminoHistory } from '../services/caminoConversation';
 import React, { useState, useEffect, useRef } from 'react';
 import { useGame, ActiveQuizState } from '../context/GameContext';
 import type { CaminoResponse, CaminoContext } from '../services/geminiService';
-import { speakSpanish } from '../services/spanishSpeechService';
+import { CaminoListenButton } from './CaminoListenButton';
 import { getSpanishCardHeading } from '../utils/caminoCardHeading';
 import { getCityById } from '../data/citiesCore';
 import { formatTeacherText } from '../utils/formatTeacherText';
@@ -13,7 +13,6 @@ import {
   Send, 
   X, 
   Minus, 
-  Volume2, 
   Lock, 
   CheckCircle2, 
   AlertCircle, 
@@ -544,13 +543,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                             )}
                           </div>
                           <div className="flex items-center space-x-1 shrink-0">
-                            <button
-                              onClick={() => msg.spanishText && speakSpanish(msg.spanishText, { readFullReply: true })}
-                              title="Escuchar pronunciación en español"
-                              className="p-1.5 rounded-lg bg-white hover:bg-amber-100 text-[#C2410C] shadow-xs transition hover:scale-110 cursor-pointer"
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                            </button>
+                            <CaminoListenButton compact text={msg.spanishText} englishText={msg.englishText} />
                           </div>
                         </div>
                       )}

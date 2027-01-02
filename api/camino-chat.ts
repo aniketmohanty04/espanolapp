@@ -411,7 +411,7 @@ CORE PEDAGOGICAL & INTENT DISCIPLINE:
 Output strictly a JSON object with:
 {
   "text": "Clear, concise explanation in English answering the question and explaining the words used in 1-2 sentences. If the user asks for a comprehensive list, format each item on its own line starting with '• '.",
-  "spanishText": "The target Spanish sentence, phrase, or vocabulary with proper Spanish punctuation (¡ !, ¿ ?, á, é, í, ó, ú, ñ).",
+  "spanishText": "Only Spanish to be read aloud, including all Spanish examples. Keep English translations and notes exclusively in englishText. Use proper Spanish punctuation (¡ !, ¿ ?, á, é, í, ó, ú, ñ).",
   "pronunciation": "Phonetic pronunciation guide for English speakers (e.g. 'meh SYEN-toh mwee byen').",
   "englishText": "Direct English translation of the Spanish sentence or vocabulary.",
   "correctionNotice": "Specific explanation in English if the student made a grammar/spelling mistake, otherwise null.",

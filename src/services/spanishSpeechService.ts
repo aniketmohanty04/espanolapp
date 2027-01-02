@@ -73,12 +73,21 @@ export function cleanSpanishTextForSpeech(raw: string): string {
 
 // Camino's Spanish field contains the whole explanation, including examples
 // and alternatives. Leave the short vocabulary/lesson cleaner above intact.
-function replyChunks(raw: string): string[] {
+function replyChunks(raw: string, englishText = ''): string[] {
+  // Older cards sometimes repeat the English meaning inside the Spanish field.
+  // Match whole glosses so examples such as "(hablar)" and "(ser / estar)" survive.
+  const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const translations = new Set(englishText.split(/[\n•,;|/()]+/).map(normalize).filter(Boolean));
+  const isTranslation = (s: string) => translations.has(normalize(s))
+    || /^(?:to\s+[a-z]|the\s+|an\s+|english\s*:|meaning\s*:|i (?:am|have|want|like)\b)/i.test(s.trim());
   const lines = normalizeSpanish(raw)
     .replace(/[\u{1F1E6}-\u{1FAFF}\u2600-\u27BF]|\uFE0F|\u200D/gu, ' ')
     .replace(/[*_#\x60~"«»“”¡¿]/g, '')
+    .replace(/\(([^()\n]+)\)|\[([^\]\n]+)\]/g, (match, parens, brackets) =>
+      isTranslation(parens ?? brackets) ? '' : match)
     .split(/[\r\n•●▪‣⁃∙]+|\s+(?=\d+[.)]\s)/)
     .map(line => line.trim()
+      .replace(/\s+(?:[–—=-]|:)\s+(.+)$/, (match, gloss) => isTranslation(gloss) ? '' : match)
       .replace(/^(?:[-–—]|\d+[.)])\s+/, '')
       .replace(/(?:^|\s)-(ar|er|ir)\b/gi, ' $1')
       .replace(/\s*[([/]\s*/g, ', ')
@@ -138,6 +147,9 @@ export function getBestSpanishVoice(preferredLang?: string): SpeechSynthesisVoic
     if (!voices || voices.length === 0) return null;
 
     const isMexico = preferredLang?.toLowerCase().startsWith('es-mx');
+    const installed = voices.find(v => v.localService &&
+      v.lang.replace('_', '-').toLowerCase() === (isMexico ? 'es-mx' : 'es-es'));
+    if (installed) return installed;
 
     // 1. If Mexico is preferred, search for Mexican Spanish voices
     if (isMexico) {
@@ -310,7 +322,7 @@ export function getSpanishAudioUrl(text: string, lang: string = 'es-ES'): string
 // Keep active reference to prevent Chromium garbage collection from abruptly cutting speech
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let activeAudio: HTMLAudioElement | null = null;
-let releaseReplyAudio: (() => void) | null = null;
+let cancelPlayback: (() => void) | null = null;
 let speechTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
 if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -326,261 +338,201 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 
 export interface SpeakSpanishOptions {
   readFullReply?: boolean; // Read every Spanish line of a Camino reply.
+  englishText?: string; // Matching translations are for display only.
   rate?: number;
   pitch?: number;
   volume?: number;
   lang?: string; // e.g. 'es-ES' or 'es-MX'
   pauseBetweenWords?: boolean; // When true, inserts slight micro-pauses between words for distinct clarity
-  preferNativeAudio?: boolean; // When true or when no native Spanish OS voice is found, uses audio stream
+  preferNativeAudio?: boolean; // Force the streamed recording, even when an offline voice is available.
   onStart?: () => void;
+  onRetry?: () => void;
+  onCancel?: () => void;
   onEnd?: () => void;
   onError?: (err?: unknown) => void;
 }
 
-function speakViaSpeechSynthesis(
-  cleaned: string,
-  options: SpeakSpanishOptions,
-  spanishVoice: SpeechSynthesisVoice | null
-): boolean {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
-
-  // STRICT GUARD: If no genuine Spanish voice exists, never let an English synthesizer (like Microsoft David)
-  // butcher Spanish words with an American English accent.
-  const voice = spanishVoice || getBestSpanishVoice(options.lang);
-  if (!voice) {
-    options.onError?.(new Error('No authentic Spanish voice available in speechSynthesis.'));
-    return false;
-  }
-
-  try {
-    if (speechTimeoutId) {
-      clearTimeout(speechTimeoutId);
-      speechTimeoutId = null;
-    }
-
-    // Cancel any previous speech
-    window.speechSynthesis.cancel();
-
-    // Chromium audio pipeline reset delay (60ms)
-    speechTimeoutId = setTimeout(() => {
-      try {
-        const baseText = options.pauseBetweenWords
-          ? insertWordPauses(cleaned)
-          : cleaned;
-        const textToSpeak = `, ${baseText}`;
-        const utterance = new SpeechSynthesisUtterance(textToSpeak);
-
-        utterance.voice = voice;
-        utterance.lang = voice.lang;
-
-        // Calibrated beginner rate: slower, calmer cadence (0.74 if pauseBetweenWords, 0.80 standard)
-        const defaultRate = options.pauseBetweenWords ? 0.74 : 0.80;
-        utterance.rate = options.rate ?? defaultRate;
-        utterance.pitch = options.pitch ?? 1.0;
-        utterance.volume = options.volume ?? 1.0;
-
-        utterance.onstart = () => {
-          options.onStart?.();
-        };
-
-        utterance.onend = () => {
-          if (activeUtterance !== utterance) return;
-          activeUtterance = null;
-          options.onEnd?.();
-        };
-
-        utterance.onerror = (evt) => {
-          if (activeUtterance !== utterance) return;
-          activeUtterance = null;
-          options.onError?.(evt);
-        };
-
-        activeUtterance = utterance;
-        window.speechSynthesis.speak(utterance);
-      } catch (err) {
-        options.onError?.(err);
-      }
-    }, 60);
-
-    return true;
-  } catch (err) {
-    options.onError?.(err);
-    return false;
-  }
-}
-
 function speechEndpoint(text: string, lang: string): string {
-  const locale = lang.toLowerCase().startsWith('es-mx') ? 'es-MX' : 'es-ES';
-  return `/api/spanish-tts?text=${encodeURIComponent(text)}&lang=${locale}`;
+  return `/api/spanish-tts?text=${encodeURIComponent(text)}&lang=${lang}`;
 }
 
-function playNativeAudioStream(
-  audio: HTMLAudioElement,
-  cleaned: string,
-  lang: string,
-  options: SpeakSpanishOptions,
-  spanishVoice: SpeechSynthesisVoice | null,
-  preparedUrl?: string
-): boolean {
-  const tl = lang.toLowerCase().startsWith('es-mx') ? 'es-MX' : 'es-ES';
-  const encoded = encodeURIComponent(cleaned);
-
-  // Candidate URLs in priority order:
-  // 1. Same-origin backend proxy (/api/spanish-tts) - direct native MP3 stream with zero CORS/referrer issues
-  // 2. Direct Google Translate TTS with no-referrer
-  // 3. Alternative global mirror
-  const candidateUrls = [
-    ...(preparedUrl ? [preparedUrl] : []),
-    speechEndpoint(cleaned, lang),
-    `https://translate.google.com/translate_tts?ie=UTF-8&tl=${tl}&client=tw-ob&q=${encoded}`,
-    `https://translate.google.com.hk/translate_tts?ie=UTF-8&tl=${tl}&client=tw-ob&q=${encoded}`
-  ];
-
-  let urlIndex = 0;
-
-  function tryNextAudio() {
-    if (urlIndex >= candidateUrls.length) {
-      if (activeAudio) activeAudio = null;
-      // If candidate audio streams failed, check if a genuine Spanish OS voice exists
-      if (spanishVoice) {
-        speakViaSpeechSynthesis(cleaned, options, spanishVoice);
-      } else {
-        options.onError?.(new Error('Audio playback failed'));
-      }
-      return;
-    }
-
-    const currentUrl = candidateUrls[urlIndex++];
-    try {
-      audio.src = currentUrl;
-      activeAudio = audio;
-
-      if (options.rate && options.rate !== 1.0) {
-        audio.playbackRate = options.rate;
-      }
-
-      // Both the media error event and play() rejection can fire for one URL.
-      // Ignore stale events from a failed source, a previous chunk or Stop.
-      const retry = () => {
-        if (activeAudio === audio && audio.onerror === retry) tryNextAudio();
-      };
-      audio.onerror = retry;
-      audio.onplay = () => {
-        if (activeAudio === audio && audio.onerror === retry) options.onStart?.();
-      };
-
-      audio.onended = () => {
-        if (activeAudio !== audio || audio.onerror !== retry) return;
-        activeAudio = null;
-        options.onEnd?.();
-      };
-
-      audio.play()?.catch(retry);
-    } catch {
-      tryNextAudio();
-    }
-  }
-
-  tryNextAudio();
-  return true;
-}
+const STREAM_WAIT_MS = 3500;
+const VOICE_WAIT_MS = 1500;
 
 export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): boolean {
   if (typeof window === 'undefined' || !text) return false;
-
-  const chunks = options.readFullReply ? replyChunks(text) : [cleanSpanishTextForSpeech(text)];
+  const chunks = options.readFullReply ? replyChunks(text, options.englishText) : [cleanSpanishTextForSpeech(text)];
   if (!chunks[0]) return false;
 
   stopSpanishSpeech();
-
-  const lang = options.lang || 'es-ES';
-  const spanishVoice = getBestSpanishVoice(lang);
-
-  // ALWAYS prefer authentic native audio stream unless an authentic Spanish OS voice is specifically requested
-  const hasLocalSpanishVoice = Boolean(spanishVoice);
-  const shouldUseNativeAudio = Boolean(
-    options.preferNativeAudio || !hasLocalSpanishVoice || typeof Audio !== 'undefined'
-  );
-
-  // Reuse the user-activated media element for subsequent chunks on mobile.
-  const audio = shouldUseNativeAudio && typeof document !== 'undefined'
-    ? document.createElement('audio') : null;
+  const lang = options.lang?.toLowerCase() === 'es-mx' ? 'es-MX' : 'es-ES';
+  const voice = getBestSpanishVoice(lang);
+  // Use an installed, matching Spanish voice without a round trip. Remote
+  // browser voices and other dialects should not replace the requested accent.
+  const local = !options.preferNativeAudio && voice?.localService
+    && voice.lang.replace('_', '-').toLowerCase() === lang.toLowerCase();
+  const audio = typeof document !== 'undefined' ? document.createElement('audio') : null;
+  if (!audio && !voice) return false;
   audio?.setAttribute('referrerpolicy', 'no-referrer');
-  function playChunk(index: number, prepared?: Blob): boolean {
-    if (!audio || chunks.length === 1) {
-      if (audio) return playNativeAudioStream(audio, chunks[index], lang, options, spanishVoice);
-      return Boolean(spanishVoice) && speakViaSpeechSynthesis(chunks[index], {
-        ...options,
-        onStart: index === 0 ? options.onStart : undefined,
-        onEnd: index + 1 === chunks.length ? options.onEnd : () => { playChunk(index + 1); }
-      }, spanishVoice);
+
+  let stopped = false;
+  let attempt = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let preparing: AbortController | undefined;
+  let prepared: Blob | undefined;
+  let objectUrl: string | undefined;
+
+  function clearAttempt() {
+    attempt++;
+    clearTimeout(timer);
+    clearTimeout(speechTimeoutId ?? undefined);
+    speechTimeoutId = null;
+    if (activeUtterance) {
+      activeUtterance = null;
+      window.speechSynthesis.cancel();
+    }
+    if (audio && activeAudio === audio) {
+      activeAudio = null;
+      audio.pause();
+      audio.removeAttribute?.('src');
+      audio.load?.();
+    }
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = undefined;
+  }
+
+  function finish() {
+    stopped = true;
+    cancelPlayback = null;
+    preparing?.abort();
+    clearAttempt();
+  }
+
+  cancelPlayback = () => {
+    finish();
+    options.onCancel?.();
+  };
+
+  function playChunk(index: number, buffered?: Blob) {
+    const part = chunks[index];
+    const next = chunks[index + 1];
+    let announced = false;
+    let retried = false;
+
+    function start() {
+      const id = ++attempt;
+      const current = () => !stopped && id === attempt;
+      const useVoice = voice && (!audio || (local && !retried));
+      const failed = (error?: unknown) => {
+        if (!current()) return;
+        if (retried || !audio || (error instanceof Error && error.name === 'NotAllowedError')) {
+          finish();
+          options.onError?.(error);
+          return;
+        }
+        clearAttempt();
+        retried = true;
+        options.onRetry?.();
+        start();
+      };
+      const ended = () => {
+        if (!current()) return;
+        if (!next) {
+          finish();
+          options.onEnd?.();
+          return;
+        }
+        const ready = prepared;
+        preparing?.abort();
+        preparing = undefined;
+        prepared = undefined;
+        clearAttempt();
+        playChunk(index + 1, ready);
+      };
+      const playing = () => {
+        if (!current() || announced) return;
+        announced = true;
+        if (index === 0 || retried) options.onStart?.();
+        if (!current() || !next || useVoice || preparing) return;
+        // Keep just one following clip ready, only after playback begins.
+        const controller = new AbortController();
+        preparing = controller;
+        void fetch(speechEndpoint(next, lang), { signal: controller.signal })
+          .then(res => res.ok && res.headers.get('content-type')?.startsWith('audio/') ? res.blob() : null)
+          .then(blob => { if (blob?.size && !controller.signal.aborted) prepared = blob; })
+          .catch(() => { /* The normal request will run if preparation failed. */ });
+      };
+
+      announced = false;
+      if (useVoice && voice) {
+        // Chromium can drop an utterance sent immediately after cancel().
+        window.speechSynthesis.cancel();
+        speechTimeoutId = setTimeout(() => {
+          if (!current()) return;
+          speechTimeoutId = null;
+          try {
+            const words = options.pauseBetweenWords ? insertWordPauses(part) : part;
+            const utterance = new SpeechSynthesisUtterance(`, ${words}`);
+            activeUtterance = utterance;
+            utterance.voice = voice;
+            utterance.lang = voice.lang;
+            utterance.rate = options.rate ?? (options.pauseBetweenWords ? 0.74 : 0.80);
+            utterance.pitch = options.pitch ?? 1;
+            utterance.volume = options.volume ?? 1;
+            utterance.onstart = () => {
+              if (!current()) return;
+              clearTimeout(timer);
+              timer = setTimeout(failed, Math.max(10000, part.length * 300));
+              playing();
+            };
+            utterance.onend = ended;
+            utterance.onerror = failed;
+            timer = setTimeout(failed, VOICE_WAIT_MS);
+            window.speechSynthesis.speak(utterance);
+          } catch (error) { failed(error); }
+        }, 60);
+        return;
+      }
+      if (!audio) return failed();
+
+      // A request may stay pending forever without firing error or rejecting
+      // play(). Watch actual playhead progress, including stalls after startup.
+      let position = 0;
+      const checkProgress = () => {
+        if (!current()) return;
+        if (audio.currentTime > position) {
+          position = audio.currentTime;
+          timer = setTimeout(checkProgress, STREAM_WAIT_MS);
+        } else {
+          failed();
+        }
+      };
+      try {
+        activeAudio = audio;
+        if (buffered && !retried) objectUrl = URL.createObjectURL(buffered);
+        audio.onplaying = playing;
+        audio.onended = ended;
+        audio.onerror = failed;
+        audio.src = objectUrl || (retried && !local && !buffered
+          ? `https://translate.google.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encodeURIComponent(part)}`
+          : speechEndpoint(part, lang));
+        audio.playbackRate = options.rate ?? 1;
+        timer = setTimeout(checkProgress, STREAM_WAIT_MS);
+        audio.play()?.catch(failed);
+      } catch (error) { failed(error); }
     }
 
-    // Only prepare the next part once the learner is actually listening.
-    // Keep the same media element for mobile autoplay restrictions.
-    const url = prepared ? URL.createObjectURL(prepared) : undefined;
-    const controller = new AbortController();
-    const next = chunks[index + 1];
-    let ready: Blob | undefined;
-    audio.onplaying = () => {
-      audio.onplaying = null;
-      if (!next || controller.signal.aborted) return;
-      void fetch(speechEndpoint(next, lang), { signal: controller.signal })
-        .then(res => res.ok && res.headers.get('content-type')?.startsWith('audio/') ? res.blob() : null)
-        .then(blob => { if (blob?.size && !controller.signal.aborted) ready = blob; })
-        .catch(() => { /* Normal playback will retry if preparation failed. */ });
-    };
-    const release = () => {
-      controller.abort();
-      audio.onplaying = null;
-      if (url) URL.revokeObjectURL(url);
-      releaseReplyAudio = null;
-    };
-    releaseReplyAudio = release;
-    const handlers = {
-      ...options,
-      onStart: index === 0 ? options.onStart : undefined,
-      onEnd: () => {
-        release();
-        if (next) playChunk(index + 1, ready);
-        else options.onEnd?.();
-      },
-      onError: (error?: unknown) => {
-        release();
-        options.onError?.(error);
-      }
-    };
-    return playNativeAudioStream(audio, chunks[index], lang, handlers, spanishVoice, url);
+    start();
   }
-  return playChunk(0);
+
+  playChunk(0);
+  return true;
 }
 
 export function stopSpanishSpeech(): void {
-  releaseReplyAudio?.();
-  if (activeAudio) {
-    const audio = activeAudio;
-    activeAudio = null;
-    try {
-      audio.pause();
-      audio.currentTime = 0;
-    } catch {
-      // ignore
-    }
-  }
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    try {
-      if (speechTimeoutId) {
-        clearTimeout(speechTimeoutId);
-        speechTimeoutId = null;
-      }
-      activeUtterance = null;
-      window.speechSynthesis.cancel();
-    } catch {
-      // safe fallback
-    }
-  }
+  cancelPlayback?.();
 }
 
 export function isSpanishSpeechActive(): boolean {
-  return Boolean(activeAudio || activeUtterance);
+  return Boolean(cancelPlayback);
 }
