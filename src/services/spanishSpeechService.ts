@@ -339,6 +339,7 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 export interface SpeakSpanishOptions {
   readFullReply?: boolean; // Read every Spanish line of a Camino reply.
   englishText?: string; // Matching translations are for display only.
+  preparedAudio?: HTMLAudioElement;
   rate?: number;
   pitch?: number;
   volume?: number;
@@ -357,7 +358,28 @@ function speechEndpoint(text: string, lang: string): string {
 }
 
 const STREAM_WAIT_MS = 3500;
+const CAMINO_RETRY_WAIT_MS = 6000;
 const VOICE_WAIT_MS = 1500;
+const preparationTimes = new WeakMap<HTMLAudioElement, number>();
+
+function matchesOfflineVoice(voice: SpeechSynthesisVoice | null, lang: string) {
+  return voice?.localService && voice.lang.replace('_', '-').toLowerCase() === lang.toLowerCase();
+}
+
+// Prepare only the first clip. Keeping the same media element lets a tap
+// continue an in-flight download synchronously, including on mobile Safari.
+export function prepareCaminoAudio(text: string, englishText?: string): HTMLAudioElement | null {
+  if (typeof document === 'undefined' || document.hidden ||
+      (globalThis.navigator as Navigator & { connection?: { saveData?: boolean } })?.connection?.saveData ||
+      matchesOfflineVoice(getBestSpanishVoice('es-ES'), 'es-ES')) return null;
+  const [first] = replyChunks(text, englishText);
+  if (!first) return null;
+  const audio = document.createElement('audio');
+  audio.preload = 'auto';
+  preparationTimes.set(audio, performance.now());
+  audio.src = speechEndpoint(first, 'es-ES');
+  return audio;
+}
 
 export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): boolean {
   if (typeof window === 'undefined' || !text) return false;
@@ -369,9 +391,15 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
   const voice = getBestSpanishVoice(lang);
   // Use an installed, matching Spanish voice without a round trip. Remote
   // browser voices and other dialects should not replace the requested accent.
-  const local = !options.preferNativeAudio && voice?.localService
-    && voice.lang.replace('_', '-').toLowerCase() === lang.toLowerCase();
-  const audio = typeof document !== 'undefined' ? document.createElement('audio') : null;
+  const local = !options.preferNativeAudio && matchesOfflineVoice(voice, lang);
+  const warm = options.preparedAudio;
+  const reuse = !local && warm && !warm.error &&
+    warm.getAttribute('src') === speechEndpoint(chunks[0], lang);
+  if (warm && !reuse) {
+    warm.removeAttribute('src');
+    warm.load();
+  }
+  const audio = reuse ? warm : typeof document !== 'undefined' ? document.createElement('audio') : null;
   if (!audio && !voice) return false;
   audio?.setAttribute('referrerpolicy', 'no-referrer');
 
@@ -520,11 +548,26 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
         };
         audio.onended = ended;
         audio.onerror = failed;
-        audio.src = objectUrl || (retried && !local && !buffered
-          ? `https://translate.google.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encodeURIComponent(part)}`
-          : speechEndpoint(part, lang));
+        let startupWait = retried && options.readFullReply ? CAMINO_RETRY_WAIT_MS : STREAM_WAIT_MS;
+        if (reuse && index === 0 && !retried) {
+          // Count time already spent waiting for a stalled preload. A browser
+          // that deferred loading until the tap still gets the full window.
+          const since = preparationTimes.get(audio);
+          if (since !== undefined && audio.readyState === 0 && audio.networkState === audio.NETWORK_LOADING) {
+            startupWait = Math.max(500, STREAM_WAIT_MS - (performance.now() - since));
+          }
+        } else {
+          // Some browsers block third-party media. Retry Camino through
+          // our own endpoint, with a distinct URL for a stalled download.
+          const retryStream = retried && !local && !buffered;
+          if (retryStream && !options.readFullReply) {
+            audio.src = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encodeURIComponent(part)}`;
+          } else {
+            audio.src = objectUrl || speechEndpoint(part, lang) + (retryStream ? '&retry=1' : '');
+          }
+        }
         audio.playbackRate = options.rate ?? 1;
-        timer = setTimeout(checkProgress, STREAM_WAIT_MS);
+        timer = setTimeout(checkProgress, startupWait);
         audio.play()?.catch(failed);
       } catch (error) { failed(error); }
     }

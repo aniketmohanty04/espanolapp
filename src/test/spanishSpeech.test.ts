@@ -5,6 +5,7 @@ import {
   getBestSpanishVoice,
   getSpanishPhoneticGuide,
   getSpanishAudioUrl,
+  prepareCaminoAudio,
   speakSpanish,
   stopSpanishSpeech
 } from '../services/spanishSpeechService';
@@ -162,6 +163,66 @@ describe('Spanish Speech Service & Text Sanitization', () => {
       return audio;
     }
 
+    it('plays the prepared first clip without resetting its download, even before it is ready', () => {
+      const audio = stream();
+      let audioUrl = '';
+      const src = vi.fn((url: string) => { audioUrl = url; });
+      Object.defineProperty(audio, 'src', { get: () => audioUrl, set: src });
+      Object.assign(audio, { getAttribute: () => audio.src, readyState: 0 });
+      const reply = 'Hablar (To speak)\nComer (To eat)\nVivir (To live)';
+      const preparedAudio = prepareCaminoAudio(reply)!;
+      expect(preparedAudio.preload).toBe('auto');
+      expect(decodeURIComponent(audio.src)).toContain('Hablar. Comer. Vivir.');
+      expect(audio.play).not.toHaveBeenCalled();
+      const createElement = vi.fn();
+      vi.stubGlobal('document', { createElement });
+      speakSpanish(reply, { readFullReply: true, preparedAudio });
+      expect(createElement).not.toHaveBeenCalled();
+      expect(src).toHaveBeenCalledOnce();
+      expect(audio.play).toHaveBeenCalledOnce();
+    });
+
+    it('counts a stalled preload toward the timeout and gives the final retry time to recover', () => {
+      const audio = stream();
+      Object.assign(audio, { getAttribute: () => audio.src, readyState: 0, networkState: 2, NETWORK_LOADING: 2 });
+      const preparedAudio = prepareCaminoAudio('Hola')!;
+      vi.advanceTimersByTime(4000);
+      const onRetry = vi.fn(), onError = vi.fn(), onEnd = vi.fn();
+      speakSpanish('Hola', { preparedAudio, readFullReply: true, onRetry, onError, onEnd });
+      vi.advanceTimersByTime(500);
+      expect(onRetry).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(4500);
+      audio.onplaying();
+      audio.onended();
+      expect(onError).not.toHaveBeenCalled();
+      expect(onEnd).toHaveBeenCalledOnce();
+    });
+
+    it('discards a stale preparation instead of reading the previous answer', () => {
+      const first = stream();
+      Object.assign(first, { getAttribute: () => first.src, removeAttribute: vi.fn(), load: vi.fn() });
+      const preparedAudio = prepareCaminoAudio('Hola')!;
+      const second = stream();
+      speakSpanish('Gracias', { readFullReply: true, preparedAudio });
+      expect(preparedAudio.load).toHaveBeenCalledOnce();
+      expect(first.play).not.toHaveBeenCalled();
+      expect(second.src).toContain('Gracias');
+      expect(second.play).toHaveBeenCalledOnce();
+    });
+
+    it('skips speculative downloads for hidden pages, data saving, and local voices', () => {
+      const createElement = vi.fn();
+      vi.stubGlobal('document', { hidden: true, createElement });
+      expect(prepareCaminoAudio('Hola')).toBeNull();
+      vi.stubGlobal('document', { hidden: false, createElement });
+      vi.stubGlobal('navigator', { connection: { saveData: true } });
+      expect(prepareCaminoAudio('Hola')).toBeNull();
+      vi.stubGlobal('navigator', {});
+      mockGetVoices.mockReturnValue([{ name: 'Local', lang: 'es-ES', localService: true }]);
+      expect(prepareCaminoAudio('Hola')).toBeNull();
+      expect(createElement).not.toHaveBeenCalled();
+    });
+
     it('waits for actual playback and recovers a silent first request only once', () => {
       const audio = stream();
       const onStart = vi.fn(), onRetry = vi.fn(), onEnd = vi.fn();
@@ -169,6 +230,7 @@ describe('Spanish Speech Service & Text Sanitization', () => {
       const latePlay = audio.onplaying, lateEnd = audio.onended;
       vi.advanceTimersByTime(3500);
       expect(onRetry).toHaveBeenCalledOnce();
+      expect(audio.src).toMatch(/^\/api\/spanish-tts\?.*&retry=1$/);
       expect(audio.play).toHaveBeenCalledTimes(2);
       latePlay();
       lateEnd();

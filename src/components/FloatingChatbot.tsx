@@ -543,7 +543,7 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({ quizContextOve
                             )}
                           </div>
                           <div className="flex items-center space-x-1 shrink-0">
-                            <CaminoListenButton compact text={msg.spanishText} englishText={msg.englishText} />
+                            <CaminoListenButton compact latest={msg === messages[messages.length - 1]} text={msg.spanishText} englishText={msg.englishText} />
                           </div>
                         </div>
                       )}

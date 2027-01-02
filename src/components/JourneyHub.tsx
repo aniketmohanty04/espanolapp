@@ -1204,7 +1204,7 @@ export const JourneyHub: React.FC<JourneyHubProps> = ({
                               })()}
                             </span>
 
-                            <CaminoListenButton text={msg.spanishText} englishText={msg.englishText} />
+                            <CaminoListenButton latest={msg === messages[messages.length - 1]} text={msg.spanishText} englishText={msg.englishText} />
                           </div>
 
                           {/* The Prominent Spanish Answer */}

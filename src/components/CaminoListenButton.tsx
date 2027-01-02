@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, RotateCcw, Volume2 } from 'lucide-react';
-import { speakSpanish, stopSpanishSpeech } from '../services/spanishSpeechService';
+import { prepareCaminoAudio, speakSpanish, stopSpanishSpeech } from '../services/spanishSpeechService';
 
 const labels = {
   idle: 'Escuchar',
@@ -10,11 +10,13 @@ const labels = {
   failed: 'Reintentar'
 };
 
-type Props = { text: string; englishText?: string; compact?: boolean };
+type Props = { text: string; englishText?: string; compact?: boolean; latest?: boolean };
 
-export function CaminoListenButton({ text, englishText, compact }: Props) {
+export function CaminoListenButton({ text, englishText, compact, latest }: Props) {
   const [state, setState] = useState<keyof typeof labels>('idle');
   const ownsPlayer = useRef(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const prepared = useRef<HTMLAudioElement | null>(null);
   const loading = state === 'loading' || state === 'retrying';
   const active = loading || state === 'playing';
   const Icon = loading ? LoaderCircle : state === 'failed' ? RotateCcw : Volume2;
@@ -22,6 +24,22 @@ export function CaminoListenButton({ text, englishText, compact }: Props) {
   useEffect(() => () => {
     if (ownsPlayer.current) stopSpanishSpeech();
   }, []);
+
+  useEffect(() => {
+    if (!latest || !button.current || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      if (!ownsPlayer.current) prepared.current = prepareCaminoAudio(text, englishText);
+    });
+    observer.observe(button.current);
+    return () => {
+      observer.disconnect();
+      prepared.current?.removeAttribute('src');
+      prepared.current?.load();
+      prepared.current = null;
+    };
+  }, [latest, text, englishText]);
 
   function toggle() {
     if (ownsPlayer.current) {
@@ -34,8 +52,10 @@ export function CaminoListenButton({ text, englishText, compact }: Props) {
     };
     ownsPlayer.current = true;
     setState('loading');
+    const preparedAudio = prepared.current ?? undefined;
+    prepared.current = null;
     const started = speakSpanish(text, {
-      readFullReply: true, englishText,
+      readFullReply: true, englishText, preparedAudio,
       onStart: () => setState('playing'),
       onRetry: () => setState('retrying'),
       onEnd: () => reset('idle'),
@@ -48,7 +68,7 @@ export function CaminoListenButton({ text, englishText, compact }: Props) {
   const title = active ? 'Detener pronunciación' : state === 'failed' ? 'Reintentar pronunciación'
     : compact ? 'Escuchar pronunciación en español' : 'Escuchar en español (Listen in Spanish)';
   return (
-    <button type="button" onClick={toggle} title={title} aria-busy={loading}
+    <button ref={button} type="button" onClick={toggle} title={title} aria-busy={loading}
       aria-label={compact ? title : undefined} aria-live="polite"
       className={compact
         ? 'p-1.5 rounded-lg bg-white hover:bg-amber-100 text-[#C2410C] shadow-xs transition hover:scale-110 cursor-pointer'
