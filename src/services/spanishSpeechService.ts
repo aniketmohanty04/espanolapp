@@ -340,6 +340,7 @@ export interface SpeakSpanishOptions {
   readFullReply?: boolean; // Read every Spanish line of a Camino reply.
   englishText?: string; // Matching translations are for display only.
   preparedAudio?: HTMLAudioElement;
+  replay?: CaminoReplay;
   rate?: number;
   pitch?: number;
   volume?: number;
@@ -361,6 +362,35 @@ const STREAM_WAIT_MS = 3500;
 const CAMINO_RETRY_WAIT_MS = 6000;
 const VOICE_WAIT_MS = 1500;
 const preparationTimes = new WeakMap<HTMLAudioElement, number>();
+
+// Owned by one reply, never persisted or shared between accounts.
+export class CaminoReplay {
+  private first?: { url: string; audio: HTMLAudioElement };
+  readonly later = new Map<string, Blob>();
+
+  keep(url: string, audio: HTMLAudioElement) {
+    audio.onplaying = audio.onended = audio.onerror = null;
+    this.first = { url, audio };
+  }
+
+  take(url: string) {
+    const first = this.first;
+    if (!first) return;
+    if (first.url !== url || first.audio.error) {
+      this.clear();
+      return;
+    }
+    this.first = undefined;
+    return first.audio;
+  }
+
+  clear() {
+    this.first?.audio.removeAttribute('src');
+    this.first?.audio.load();
+    this.first = undefined;
+    this.later.clear();
+  }
+}
 
 function matchesOfflineVoice(voice: SpeechSynthesisVoice | null, lang: string) {
   return voice?.localService && voice.lang.replace('_', '-').toLowerCase() === lang.toLowerCase();
@@ -392,14 +422,16 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
   // Use an installed, matching Spanish voice without a round trip. Remote
   // browser voices and other dialects should not replace the requested accent.
   const local = !options.preferNativeAudio && matchesOfflineVoice(voice, lang);
-  const warm = options.preparedAudio;
-  const reuse = !local && warm && !warm.error &&
-    warm.getAttribute('src') === speechEndpoint(chunks[0], lang);
+  const firstUrl = speechEndpoint(chunks[0], lang);
+  const replay = options.replay;
+  const saved = !local && replay?.take(firstUrl);
+  const warm = saved || options.preparedAudio;
+  const reuse = saved || (!local && warm && !warm.error && warm.getAttribute('src') === firstUrl);
   if (warm && !reuse) {
     warm.removeAttribute('src');
     warm.load();
   }
-  const audio = reuse ? warm : typeof document !== 'undefined' ? document.createElement('audio') : null;
+  let audio = reuse ? warm : typeof document !== 'undefined' ? document.createElement('audio') : null;
   if (!audio && !voice) return false;
   audio?.setAttribute('referrerpolicy', 'no-referrer');
 
@@ -409,6 +441,17 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
   let preparing: AbortController | undefined;
   let prepared: Blob | undefined;
   let objectUrl: string | undefined;
+  let firstPlaying = false;
+
+  function saveFirstClip() {
+    if (!replay || !firstPlaying || !audio || audio !== activeAudio || audio.error) return;
+    if (audio.readyState < 2 && !audio.ended) return;
+    audio.pause();
+    replay.keep(firstUrl, audio);
+    activeAudio = null;
+    firstPlaying = false;
+    audio = null;
+  }
 
   function clearAttempt() {
     attempt++;
@@ -437,6 +480,7 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
   }
 
   cancelPlayback = () => {
+    saveFirstClip();
     finish();
     options.onCancel?.();
   };
@@ -445,26 +489,30 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
     const part = chunks[index];
     const next = chunks[index + 1];
     let announced = false;
-    let retried = false;
+    let retries = 0;
 
     function start() {
       const id = ++attempt;
+      const retried = retries > 0;
       const current = () => !stopped && id === attempt;
       const useVoice = voice && (!audio || (local && !retried));
       const failed = (error?: unknown) => {
         if (!current()) return;
-        if (retried || !audio || (error instanceof Error && error.name === 'NotAllowedError')) {
+        if (retries >= (replay ? 2 : 1) || !audio || (error instanceof Error && error.name === 'NotAllowedError')) {
           finish();
           options.onError?.(error);
           return;
         }
         clearAttempt();
-        retried = true;
+        firstPlaying = false;
+        retries++;
         options.onRetry?.();
-        start();
+        if (retries === 1) start();
+        else timer = setTimeout(start, 400);
       };
       const ended = () => {
         if (!current()) return;
+        if (index === 0) saveFirstClip();
         if (!next) {
           finish();
           options.onEnd?.();
@@ -475,19 +523,28 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
         preparing = undefined;
         prepared = undefined;
         clearAttempt();
+        if (!audio && replay) audio = document.createElement('audio');
         playChunk(index + 1, ready);
       };
       const playing = () => {
         if (!current() || announced) return;
         announced = true;
+        firstPlaying = index === 0 && !useVoice;
         if (index === 0 || retried) options.onStart?.();
         if (!current() || !next || useVoice || preparing) return;
         // Keep just one following clip ready, only after playback begins.
+        const nextUrl = speechEndpoint(next, lang);
+        prepared = replay?.later.get(nextUrl);
+        if (prepared) return;
         const controller = new AbortController();
         preparing = controller;
-        void fetch(speechEndpoint(next, lang), { signal: controller.signal })
+        void fetch(nextUrl, { signal: controller.signal })
           .then(res => res.ok && res.headers.get('content-type')?.startsWith('audio/') ? res.blob() : null)
-          .then(blob => { if (blob?.size && !controller.signal.aborted) prepared = blob; })
+          .then(blob => {
+            if (!blob?.size || controller.signal.aborted) return;
+            prepared = blob;
+            if (replay && replay.later.size < 12) replay.later.set(nextUrl, blob);
+          })
           .catch(() => { /* The normal request will run if preparation failed. */ });
       };
 
@@ -527,7 +584,7 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
       // play(). Watch actual playhead progress, including stalls after startup.
       let position = 0;
       const checkProgress = () => {
-        if (!current()) return;
+        if (!current() || !audio) return;
         if (audio.currentTime > position) {
           position = audio.currentTime;
           timer = setTimeout(checkProgress, STREAM_WAIT_MS);
@@ -550,6 +607,7 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
         audio.onerror = failed;
         let startupWait = retried && options.readFullReply ? CAMINO_RETRY_WAIT_MS : STREAM_WAIT_MS;
         if (reuse && index === 0 && !retried) {
+          if (saved) audio.currentTime = 0;
           // Count time already spent waiting for a stalled preload. A browser
           // that deferred loading until the tap still gets the full window.
           const since = preparationTimes.get(audio);
@@ -563,7 +621,7 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
           if (retryStream && !options.readFullReply) {
             audio.src = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encodeURIComponent(part)}`;
           } else {
-            audio.src = objectUrl || speechEndpoint(part, lang) + (retryStream ? '&retry=1' : '');
+            audio.src = objectUrl || speechEndpoint(part, lang) + (retryStream ? '&retry=' + retries : '');
           }
         }
         audio.playbackRate = options.rate ?? 1;

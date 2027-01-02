@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  CaminoReplay,
   cleanSpanishTextForSpeech,
   formatSpanishWithWordPauses,
   getBestSpanishVoice,
@@ -156,12 +157,59 @@ describe('Spanish Speech Service & Text Sanitization', () => {
 
     function stream() {
       const audio = {
-        src: '', currentTime: 0, setAttribute: vi.fn(), play: vi.fn(), pause: vi.fn(),
+        src: '', currentTime: 0, readyState: 4, load: vi.fn(), removeAttribute: vi.fn(),
+        setAttribute: vi.fn(), play: vi.fn(), pause: vi.fn(),
         onplaying: vi.fn(), onended: vi.fn(), onerror: vi.fn()
       };
       vi.stubGlobal('document', { createElement: () => audio });
       return audio;
     }
+
+    it('rewinds the original recording after completion and Stop without requesting it again', () => {
+      const audio = stream();
+      const replay = new CaminoReplay();
+      const opts = { readFullReply: true, replay };
+      speakSpanish('¿Dónde está la estación?', opts);
+      audio.onplaying();
+      audio.currentTime = 3;
+      audio.onended();
+      const createElement = vi.fn();
+      vi.stubGlobal('document', { createElement });
+      speakSpanish('¿Dónde está la estación?', opts);
+      expect(audio.currentTime).toBe(0);
+      audio.onplaying();
+      audio.currentTime = 1;
+      stopSpanishSpeech();
+      speakSpanish('¿Dónde está la estación?', opts);
+      expect(audio.currentTime).toBe(0);
+      audio.onplaying();
+      audio.onended();
+      expect(createElement).not.toHaveBeenCalled();
+      expect(audio.play).toHaveBeenCalledTimes(3);
+      expect(audio.load).not.toHaveBeenCalled();
+      replay.clear();
+      expect(audio.load).toHaveBeenCalledOnce();
+    });
+
+    it('automatically recovers after two errors and cancels delayed retries on Stop', () => {
+      const audio = stream();
+      const opts = { readFullReply: true, replay: new CaminoReplay(), onError: vi.fn(), onEnd: vi.fn() };
+      speakSpanish('Gracias', opts);
+      audio.onerror();
+      audio.onerror();
+      vi.advanceTimersByTime(400);
+      expect(audio.src).toContain('&retry=2');
+      audio.onplaying();
+      audio.onended();
+      expect(opts.onEnd).toHaveBeenCalledOnce();
+      expect(opts.onError).not.toHaveBeenCalled();
+      speakSpanish('Hola', opts);
+      audio.onerror();
+      audio.onerror();
+      stopSpanishSpeech();
+      vi.advanceTimersByTime(15000);
+      expect(audio.play).toHaveBeenCalledTimes(5);
+    });
 
     it('plays the prepared first clip without resetting its download, even before it is ready', () => {
       const audio = stream();

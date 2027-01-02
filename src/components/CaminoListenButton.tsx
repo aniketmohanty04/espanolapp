@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, RotateCcw, Volume2 } from 'lucide-react';
-import { prepareCaminoAudio, speakSpanish, stopSpanishSpeech } from '../services/spanishSpeechService';
+import { CaminoReplay, prepareCaminoAudio, speakSpanish, stopSpanishSpeech } from '../services/spanishSpeechService';
 
 const labels = {
   idle: 'Escuchar',
@@ -11,9 +11,12 @@ const labels = {
 };
 
 type Props = { text: string; englishText?: string; compact?: boolean; latest?: boolean };
+const showTiming = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('audioTiming') === '1';
 
 export function CaminoListenButton({ text, englishText, compact, latest }: Props) {
   const [state, setState] = useState<keyof typeof labels>('idle');
+  const [replay] = useState(() => new CaminoReplay());
+  const [elapsed, setElapsed] = useState<number>();
   const ownsPlayer = useRef(false);
   const button = useRef<HTMLButtonElement>(null);
   const prepared = useRef<HTMLAudioElement | null>(null);
@@ -23,7 +26,8 @@ export function CaminoListenButton({ text, englishText, compact, latest }: Props
 
   useEffect(() => () => {
     if (ownsPlayer.current) stopSpanishSpeech();
-  }, []);
+    replay.clear();
+  }, [replay, text, englishText]);
 
   useEffect(() => {
     if (!latest || !button.current || typeof IntersectionObserver === 'undefined') return;
@@ -42,6 +46,7 @@ export function CaminoListenButton({ text, englishText, compact, latest }: Props
   }, [latest, text, englishText]);
 
   function toggle() {
+    const clicked = performance.now();
     if (ownsPlayer.current) {
       stopSpanishSpeech();
       return;
@@ -52,11 +57,17 @@ export function CaminoListenButton({ text, englishText, compact, latest }: Props
     };
     ownsPlayer.current = true;
     setState('loading');
+    if (showTiming) setElapsed(undefined);
+    let startedOnce = false;
     const preparedAudio = prepared.current ?? undefined;
     prepared.current = null;
     const started = speakSpanish(text, {
-      readFullReply: true, englishText, preparedAudio,
-      onStart: () => setState('playing'),
+      readFullReply: true, englishText, preparedAudio, replay,
+      onStart: () => {
+        if (showTiming && !startedOnce) setElapsed(Math.round(performance.now() - clicked));
+        startedOnce = true;
+        setState('playing');
+      },
       onRetry: () => setState('retrying'),
       onEnd: () => reset('idle'),
       onCancel: () => reset('idle'),
@@ -78,6 +89,7 @@ export function CaminoListenButton({ text, englishText, compact, latest }: Props
         }`}>
       <Icon className={`w-3.5 h-3.5 ${loading ? 'motion-safe:animate-spin' : active ? 'motion-safe:animate-pulse' : ''}`} />
       {!compact && <span>{labels[state]}</span>}
+      {showTiming && elapsed !== undefined && <span>{elapsed} ms</span>}
     </button>
   );
 }
