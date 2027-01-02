@@ -510,7 +510,14 @@ export function speakSpanish(text: string, options: SpeakSpanishOptions = {}): b
       try {
         activeAudio = audio;
         if (buffered && !retried) objectUrl = URL.createObjectURL(buffered);
-        audio.onplaying = playing;
+        audio.onplaying = () => {
+          if (!current() || announced) return;
+          // A slow download can finish just before the startup deadline.
+          // Give the playhead a full interval to advance after audio starts.
+          clearTimeout(timer);
+          timer = setTimeout(checkProgress, STREAM_WAIT_MS);
+          playing();
+        };
         audio.onended = ended;
         audio.onerror = failed;
         audio.src = objectUrl || (retried && !local && !buffered

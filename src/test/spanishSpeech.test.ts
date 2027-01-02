@@ -184,6 +184,21 @@ describe('Spanish Speech Service & Text Sanitization', () => {
       expect(audio.play).toHaveBeenCalledTimes(2);
     });
 
+    it('does not restart a slow stream that starts just before the initial deadline', () => {
+      const audio = stream();
+      const onRetry = vi.fn(), onEnd = vi.fn();
+      speakSpanish('Hablar. Comer. Vivir.', { readFullReply: true, onRetry, onEnd });
+      vi.advanceTimersByTime(3380);
+      audio.onplaying();
+      vi.advanceTimersByTime(300);
+      expect(onRetry).not.toHaveBeenCalled();
+      audio.currentTime = 2;
+      vi.advanceTimersByTime(3200);
+      audio.onended();
+      expect(onEnd).toHaveBeenCalledOnce();
+      expect(audio.play).toHaveBeenCalledOnce();
+    });
+
     it('offers another manual attempt after a bounded retry and cancels on Stop', () => {
       const audio = stream();
       const onError = vi.fn(), onCancel = vi.fn();
